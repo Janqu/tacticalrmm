@@ -496,6 +496,7 @@ class AutomatedTask(BaseAuditModel):
         return (
             has_autotask_notification
             or has_alert_template_notification
+            or (alert_template and alert_template.matrix_channels.filter(enabled=True).exists())
             or has_webhook(alert_template, "task")
             or has_script_actions(alert_template, "task")
         )

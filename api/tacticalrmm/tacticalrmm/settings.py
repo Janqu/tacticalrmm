@@ -22,6 +22,10 @@ FREEBSD_AGENT_SCRIPT = BASE_DIR / "core" / "agent_freebsd.sh"
 # freebsd build) — served ourselves via nginx's internal /private/ location,
 # see agents.views.FreebsdAgentDownload
 FREEBSD_AGENT_DIR = BASE_DIR / "tacticalrmm/private/freebsd_agent"
+# service account JSON from Firebase console -> Project settings -> Service
+# accounts; not checked into the repo. Push notifications (agents.push) are
+# a silent no-op until this file actually exists.
+FIREBASE_CREDENTIALS_FILE = BASE_DIR / "tacticalrmm" / "private" / "firebase-credentials.json"
 
 MAC_UNINSTALL = BASE_DIR / "core" / "mac_uninstall.sh"
 
@@ -35,7 +39,7 @@ WEB_VERSION = "0.101.64"
 
 # bump this version everytime vue code is changed
 # to alert user they need to manually refresh their browser
-APP_VER = "0.0.203"
+APP_VER = "0.0.205"
 
 # https://github.com/amidaware/rmmagent
 LATEST_AGENT_VER = "2.11.0"
@@ -242,6 +246,7 @@ INSTALLED_APPS = [
     "services",
     "winupdate",
     "qdt_reports",
+    "qdt_inventory",
     "qdt_mcp",
     "qdt_snmp",
     "software",

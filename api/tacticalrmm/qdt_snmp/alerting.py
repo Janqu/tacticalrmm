@@ -27,6 +27,13 @@ DEFAULT_THRESHOLDS = {
         "battery.minutes_remaining": {"warning": 15, "error": 5, "direction": "below"},
         "output.load_percent": {"warning": 80, "error": 95, "direction": "above"},
     },
+    "server": {
+        # CPQHLTH-MIB Condition (HPE iLO): 1=other, 2=ok, 3=degraded, 4=failed.
+        "health.": {"warning": 3, "error": 4, "direction": "above"},
+        # Dell ObjectStatusEnum (iDRAC): 1=other 2=unknown 3=ok 4=nonCritical
+        # 5=critical 6=nonRecoverable.
+        "idrac.": {"warning": 4, "error": 5, "direction": "above"},
+    },
 }
 
 # metric name used for "the device did not answer at all"
@@ -85,14 +92,20 @@ def _open(device: SnmpDevice, metric: str, severity: str, message: str) -> None:
     except IntegrityError:
         # the concurrent link wins; our duplicate alert goes away
         alert.delete()
+        return
+
+    from alerts.matrix import queue_matrix_alert
+    queue_matrix_alert(alert, device.matrix_channels.all())
 
     if device.email_alerts:
-        _notify(device, probe, message)
+        transaction.on_commit(lambda: _notify(device, probe, message))
 
 
 def _close_alert(link: SnmpAlert) -> None:
     if link.alert and not link.alert.resolved:
         link.alert.resolve()
+        from alerts.matrix import queue_matrix_alert
+        queue_matrix_alert(link.alert, link.device.matrix_channels.all(), resolved=True)
 
 
 def _resolve(device: SnmpDevice, metric: str) -> None:
@@ -132,6 +145,8 @@ def evaluate(device: SnmpDevice, metrics: dict, reachable: bool) -> list[str]:
     _resolve(device, UNREACHABLE_METRIC)
 
     for metric, value in metrics.items():
+        if value is None:
+            continue  # Missing data cannot resolve or raise a threshold alert.
         spec = thresholds_for(device, metric)
         if not spec:
             continue

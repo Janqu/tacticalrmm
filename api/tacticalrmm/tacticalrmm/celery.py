@@ -21,6 +21,11 @@ app.conf.broker_connection_retry_on_startup = True
 app.autodiscover_tasks()
 
 app.conf.beat_schedule = {
+    "matrix-pending-notifications": {"task": "alerts.tasks.dispatch_pending_matrix", "schedule": crontab()},
+    "qdt-report-deliveries": {
+        "task": "qdt_reports.tasks.send_due_reports",
+        "schedule": crontab(),
+    },
     "auto-approve-win-updates": {
         "task": "winupdate.tasks.auto_approve_updates_task",
         "schedule": crontab(minute=2, hour="*/8"),
@@ -60,6 +65,10 @@ app.conf.beat_schedule = {
     "snmp-prune-readings": {
         "task": "qdt_snmp.tasks.prune_old_readings",
         "schedule": crontab(minute=17, hour=3),
+    },
+    "inventory-maintenance-digest": {
+        "task": "qdt_inventory.tasks.send_maintenance_due_digest",
+        "schedule": crontab(minute=30, hour=6),
     },
     "sync-mesh-perms-task": {
         "task": "core.tasks.sync_mesh_perms_task",

@@ -38,6 +38,9 @@ func TestSNMPProbeReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if string(body) != snmpProvisionPayload {
+		t.Fatal("refresh embedded SNMP payload from the Python source")
+	}
 	if !snmpProbeScriptCurrent(string(body)) || snmpProbeScriptCurrent(string(body)+"\n") {
 		t.Fatal("update snmpProbeSHA256 when the shipped remote-agent script changes")
 	}

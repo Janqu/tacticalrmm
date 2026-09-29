@@ -24,32 +24,59 @@ import (
 const productVersion = "0.1.0-dev"
 
 type Server struct {
-	DB                     *gorm.DB
-	Logger                 *slog.Logger
-	Auth                   accounts.Authenticator
-	TOTPIssuer             string
-	Login                  LoginConfig
-	RootUser               string
-	Cache                  *redis.Client // Django cache (db 10); agent check summaries
-	NATS                   *agentbus.Client
-	LatestAgentVersion     string
-	NushellEnableConfig    bool
-	DenoDefaultPermissions string
+	InventoryAttachmentKeyFile string
+	PushDeliveriesEnabled      bool
+	PushSender                 *PushSender
+	MatrixDeliveriesEnabled    bool
+	EmailDeliveriesEnabled     bool
+	TaskDispatchEnabled        bool
+	AgentAPIURL                string
+	AgentArtifactBaseURL       string
+	BackupS3                   *BackupS3Config
+	DB                         *gorm.DB
+	Logger                     *slog.Logger
+	Auth                       accounts.Authenticator
+	TOTPIssuer                 string
+	Login                      LoginConfig
+	RootUser                   string
+	Cache                      *redis.Client // Django cache (db 10); agent check summaries
+	NATS                       *agentbus.Client
+	LatestAgentVersion         string
+	NushellEnableConfig        bool
+	DenoDefaultPermissions     string
 }
 
 type Config struct {
-	Origins                []string
-	Login                  LoginConfig
-	RootUser               string
-	Cache                  *redis.Client
-	NATS                   *agentbus.Client
-	LatestAgentVersion     string
-	NushellEnableConfig    bool
-	DenoDefaultPermissions *string
+	InventoryAttachmentKeyFile string
+	PushDeliveriesEnabled      bool
+	PushSender                 *PushSender
+	MatrixDeliveriesEnabled    bool
+	EmailDeliveriesEnabled     bool
+	TaskDispatchEnabled        bool
+	AgentAPIURL                string
+	AgentArtifactBaseURL       string
+	BackupS3                   *BackupS3Config
+	Origins                    []string
+	Login                      LoginConfig
+	RootUser                   string
+	Cache                      *redis.Client
+	NATS                       *agentbus.Client
+	LatestAgentVersion         string
+	NushellEnableConfig        bool
+	DenoDefaultPermissions     *string
 }
 
 func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS}
+	s.AgentAPIURL = config.AgentAPIURL
+	s.InventoryAttachmentKeyFile = config.InventoryAttachmentKeyFile
+	s.PushDeliveriesEnabled = config.PushDeliveriesEnabled
+	s.PushSender = config.PushSender
+	s.MatrixDeliveriesEnabled = config.MatrixDeliveriesEnabled
+	s.EmailDeliveriesEnabled = config.EmailDeliveriesEnabled
+	s.TaskDispatchEnabled = config.TaskDispatchEnabled
+	s.AgentArtifactBaseURL = config.AgentArtifactBaseURL
+	s.BackupS3 = config.BackupS3
 	s.LatestAgentVersion = config.LatestAgentVersion
 	s.NushellEnableConfig = config.NushellEnableConfig
 	s.DenoDefaultPermissions = "--allow-all"
@@ -66,16 +93,23 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		}
 	}
 	app := fiber.New(fiber.Config{
-		AppName:       "QDT RMM Go API",
-		StrictRouting: true,
-		CaseSensitive: true,
-		BodyLimit:     4 * 1024 * 1024,
-		ReadTimeout:   30 * time.Second,
-		WriteTimeout:  200 * time.Second,
-		IdleTimeout:   60 * time.Second,
-		ErrorHandler:  s.handleError,
+		AppName:                      "QDT RMM Go API",
+		StrictRouting:                true,
+		CaseSensitive:                true,
+		BodyLimit:                    11 * 1024 * 1024,
+		DisablePreParseMultipartForm: true,
+		ReadTimeout:                  30 * time.Second,
+		WriteTimeout:                 200 * time.Second,
+		IdleTimeout:                  60 * time.Second,
+		ErrorHandler:                 s.handleError,
 	})
 	app.Use(requestid.New(), recover.New())
+	app.Use(func(c fiber.Ctx) error {
+		if len(c.Body()) > 4*1024*1024 && !largeUpload(c.Method(), c.Path()) {
+			return fiber.ErrRequestEntityTooLarge
+		}
+		return c.Next()
+	})
 	if len(origins) > 0 {
 		app.Use(cors.New(cors.Config{
 			AllowOrigins:     origins,
@@ -96,6 +130,9 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	app.Get("/core/version/", s.authenticate, func(c fiber.Ctx) error {
 		return c.JSON(productVersion)
 	})
+	app.Post("/frontend-errors/", func(c fiber.Ctx) error {
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 	app.Post("/logout/", s.tokenAuthentication, s.logout)
 	app.Post("/v2/checkcreds/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/v2/login/", s.optionalAuth, s.loginThrottle, s.login)
@@ -103,11 +140,30 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	app.Get("/_allauth/browser/v1/config/", s.allauthConfig)
 	s.registerDashboard(app, config.Origins)
 	s.registerSNMPReads(app)
+	s.registerSNMPHistory(app)
+	s.registerSNMPPresetWrites(app)
+	s.registerSNMPDiscover(app)
+	s.registerSNMPWrites(app)
+	s.registerSNMPProvision(app)
+	s.registerSNMPScan(app)
 	s.registerAgentInstaller(app)
 	s.registerAgentEnrollment(app)
+	s.registerSnmpProbeDevices(app)
 	s.registerInventoryReads(app)
+	s.registerInventoryWrites(app)
+	s.registerInventoryProfiles(app)
+	s.registerInventoryTransfer(app)
+	s.registerInventoryNameplate(app)
+	s.RegisterInventorySourceReads(app)
+	s.registerInventorySourceWrites(app)
+	s.registerInventoryAttachments(app)
+	s.registerBackupRoutes(app)
 	s.registerAlertChannelOptions(app)
+	s.registerMatrixTestMessage(app)
 	s.registerReportReads(app)
+	s.registerReportWrites(app)
+	s.registerReportArchive(app)
+	s.registerReportDeliveries(app)
 	s.registerServerMaintenance(app)
 	readMethods := []string{fiber.MethodGet, fiber.MethodHead}
 	for _, path := range []string{"/clients/", "/clients/:pk<regex(^[0-9]+$)>/"} {
@@ -140,12 +196,17 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		app.Add([]string{fiber.MethodPost, fiber.MethodPut}, path, s.authenticate, s.userAction)
 	}
 	s.coreRoutes(app)
-	s.registerAgentReads(app)
 	s.registerAgentVersions(app)
-	s.registerTerminalDefaults(app)
+	s.registerAgentMeshCentral(app)
+	s.registerPushTokens(app)
 	s.registerScriptHistory(app)
+	s.registerAgentReads(app)
+	s.registerTerminalDefaults(app)
 	s.registerAgentCommands(app)
+	s.registerAgentWOL(app)
 	s.registerAgentCallbacks(app)
+	s.registerCheckResults(app)
+	s.registerTaskRunner(app)
 	s.registerRawCommands(app)
 	s.registerScriptExecution(app)
 	s.registerHistoryCallbacks(app)
@@ -204,6 +265,13 @@ func (s *Server) authenticateWith(c fiber.Ctx, tokenOnly bool) error {
 // Agent operations have different bounded reply times. Extend only exact routes,
 // leaving every other request under the default deadline.
 func timeoutForRequest(method, path string) time.Duration {
+	if method == fiber.MethodPost && strings.HasPrefix(path, "/qdt_backup/runs/") && strings.HasSuffix(path, "/inspect/") {
+		return 70 * time.Second
+	}
+
+	if method == fiber.MethodPost && path == "/qdt_snmp/discover/" {
+		return 130 * time.Second
+	}
 	if method != fiber.MethodPost && method != fiber.MethodGet && method != fiber.MethodDelete {
 		return 30 * time.Second
 	}

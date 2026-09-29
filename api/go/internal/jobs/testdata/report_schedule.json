@@ -1,0 +1,137 @@
+[
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-03-28T23:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-03-30T00:30:00+00:00"
+  },
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-10-24T23:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-10-25T00:30:00+00:00"
+  },
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-10-25T00:30:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-10-26T01:30:00+00:00"
+  },
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-10-25T01:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-10-26T01:30:00+00:00"
+  },
+  {
+    "timezone": "America/New_York",
+    "after": "2026-03-08T05:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-03-09T06:30:00+00:00"
+  },
+  {
+    "timezone": "America/New_York",
+    "after": "2026-11-01T04:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "01:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-11-01T05:30:00+00:00"
+  },
+  {
+    "timezone": "Australia/Lord_Howe",
+    "after": "2026-10-03T12:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "02:15",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-10-04T15:15:00+00:00"
+  },
+  {
+    "timezone": "Australia/Lord_Howe",
+    "after": "2026-04-04T12:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "01:45",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-04-04T14:45:00+00:00"
+  },
+  {
+    "timezone": "Pacific/Apia",
+    "after": "2011-12-29T22:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "09:00",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2011-12-30T19:00:00+00:00"
+  },
+  {
+    "timezone": "UTC",
+    "after": "2026-01-31T12:00:00+00:00",
+    "frequency": "monthly",
+    "run_time": "12:00",
+    "weekday": 0,
+    "month_day": 31,
+    "expected": "2026-03-31T12:00:00+00:00"
+  },
+  {
+    "timezone": "UTC",
+    "after": "2028-02-01T00:00:00+00:00",
+    "frequency": "monthly",
+    "run_time": "12:00",
+    "weekday": 0,
+    "month_day": 29,
+    "expected": "2028-02-29T12:00:00+00:00"
+  },
+  {
+    "timezone": "UTC",
+    "after": "2026-09-24T00:00:00+00:00",
+    "frequency": "weekly",
+    "run_time": "08:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-09-28T08:30:00+00:00"
+  },
+  {
+    "timezone": "Asia/Kathmandu",
+    "after": "2026-09-24T00:00:00+00:00",
+    "frequency": "daily",
+    "run_time": "08:30",
+    "weekday": 0,
+    "month_day": 1,
+    "expected": "2026-09-24T02:45:00+00:00"
+  },
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-03-28T23:00:00+00:00",
+    "frequency": "weekly",
+    "run_time": "02:30",
+    "weekday": 6,
+    "month_day": 1,
+    "expected": "2026-04-05T00:30:00+00:00"
+  },
+  {
+    "timezone": "Europe/Berlin",
+    "after": "2026-03-28T23:00:00+00:00",
+    "frequency": "monthly",
+    "run_time": "02:30",
+    "weekday": 0,
+    "month_day": 29,
+    "expected": "2026-04-29T00:30:00+00:00"
+  }
+]

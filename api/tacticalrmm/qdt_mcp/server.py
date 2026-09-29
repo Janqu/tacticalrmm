@@ -11,7 +11,7 @@ dashboard websocket, so a blocking call would freeze the UI for its whole durati
 import contextvars
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -21,6 +21,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from tacticalrmm.util_settings import get_backend_url
+
+from .safety import check_not_destructive
 
 API_URL = get_backend_url(
     settings.ALLOWED_HOSTS[0], settings.TRMM_PROTO, settings.TRMM_BACKEND_PORT
@@ -461,6 +463,179 @@ async def list_scripts(search: str | None = None) -> list[dict]:
     return picked
 
 
+@mcp.tool(annotations=READ)
+async def get_script(script_id: int) -> dict:
+    """Read one saved script, including its script_body.
+
+    list_scripts leaves the body out. Fetch it here before editing a script with
+    save_script, so the update keeps what it is not meant to change.
+    """
+    return await _api("GET", f"/scripts/{script_id}/")
+
+
+# --------------------------------------------------------- manager tools
+
+
+@mcp.tool(annotations=READ)
+async def list_automation_policies() -> Any:
+    """Automation Manager: list policies, activation, enforcement and patch settings."""
+    return await _api("GET", "/automation/policies/")
+
+
+@mcp.tool(annotations=READ)
+async def get_automation_policy(policy_id: int) -> dict:
+    """Read a policy with its checks, scheduled tasks and affected assignments.
+
+    Read this before editing: policy changes can affect many agents.
+    """
+    base = f"/automation/policies/{policy_id}/"
+    return {
+        "policy": await _api("GET", base),
+        "checks": await _api("GET", base + "checks/"),
+        "tasks": await _api("GET", base + "tasks/"),
+        "related": await _api("GET", base + "related/"),
+    }
+
+
+@mcp.tool(annotations=READ)
+async def get_automation_overview() -> Any:
+    """Show server/workstation policy assignments for clients and sites."""
+    return await _api("GET", "/automation/policies/overview/")
+
+
+@mcp.tool(annotations=WRITE)
+async def save_automation_policy(data: dict, policy_id: int | None = None) -> Any:
+    """Create or partially update an Automation Manager policy.
+
+    data fields: name, desc, active, enforced, alert_template (ID or null),
+    excluded_agents/sites/clients (lists of database IDs). Creating requires name;
+    optional copyId copies checks and tasks from another policy. Existing fields
+    omitted from data stay unchanged. Read get_automation_policy before editing.
+    """
+    if policy_id is None and not data.get("name"):
+        raise ValueError("name is required to create a policy")
+    return await _api(
+        "POST" if policy_id is None else "PUT",
+        "/automation/policies/" if policy_id is None else f"/automation/policies/{policy_id}/",
+        json=data,
+    )
+
+
+@mcp.tool(annotations=WRITE)
+async def delete_automation_policy(policy_id: int) -> Any:
+    """Delete a policy and its policy checks/tasks. Inspect related assignments first."""
+    return await _api("DELETE", f"/automation/policies/{policy_id}/")
+
+
+@mcp.tool(annotations=READ)
+async def get_automation_item(
+    kind: Literal["check", "task"], item_id: int, status: bool = False
+) -> Any:
+    """Read a check/task definition, or its per-agent policy results with status=true."""
+    resource = "checks" if kind == "check" else "tasks"
+    path = f"/automation/{resource}/{item_id}/status/" if status else f"/{resource}/{item_id}/"
+    return await _api("GET", path)
+
+
+@mcp.tool(annotations=WRITE)
+async def save_automation_item(
+    kind: Literal["check", "task"], data: dict, item_id: int | None = None
+) -> Any:
+    """Create or partially update a policy check or scheduled task.
+
+    Read get_automation_item first when editing. Creation needs policy (ID).
+    Checks need check_type and type-specific fields (e.g. disk/threshold).
+    Tasks need name, task_type and actions: [{type: "script", script: ID,
+    script_args: [], timeout: 90}] or [{type: "cmd", command: "whoami",
+    shell: "powershell", timeout: 90}]. Scheduled types also need run_time_date
+    and interval fields. Include task_type when changing scheduling fields;
+    otherwise the API ignores them. Use enabled=false to disable a task.
+    The backend validates fields; a policy change propagates to its agents.
+    """
+    if item_id is None and not data.get("policy"):
+        raise ValueError("policy is required to create a policy check/task")
+    if item_id is None and not data.get("check_type" if kind == "check" else "task_type"):
+        raise ValueError("check_type/task_type is required")
+    for action in data.get("actions", []):
+        check_not_destructive(action.get("command"))
+    resource = "checks" if kind == "check" else "tasks"
+    return await _api(
+        "POST" if item_id is None else "PUT",
+        f"/{resource}/" if item_id is None else f"/{resource}/{item_id}/",
+        json=data,
+    )
+
+
+@mcp.tool(annotations=WRITE)
+async def delete_automation_item(kind: Literal["check", "task"], item_id: int) -> Any:
+    """Delete a check/task, including its deployment through the policy."""
+    resource = "checks" if kind == "check" else "tasks"
+    return await _api("DELETE", f"/{resource}/{item_id}/")
+
+
+@mcp.tool(annotations=WRITE)
+async def run_automation_task(task_id: int, agent_id: str) -> Any:
+    """Run a saved task on one explicitly selected agent; does not run fleet-wide."""
+    return await _api("POST", f"/tasks/{task_id}/run/", json={"agent_id": agent_id})
+
+
+@mcp.tool(annotations=READ)
+async def list_alert_templates() -> Any:
+    """Alerts Manager: list notification templates and their settings."""
+    return await _api("GET", "/alerts/templates/")
+
+
+@mcp.tool(annotations=READ)
+async def get_alert_template(template_id: int) -> dict:
+    """Read all template fields and its policy/client/site assignments before editing."""
+    base = f"/alerts/templates/{template_id}/"
+    return {"template": await _api("GET", base), "related": await _api("GET", base + "related/")}
+
+
+@mcp.tool(annotations=WRITE)
+async def save_alert_template(data: dict, template_id: int | None = None) -> Any:
+    """Create or partially update an Alerts Manager template.
+
+    Creation requires name. Use field names returned by get_alert_template;
+    data may include matrix_channels (channel IDs), email/SMS settings and
+    check/task/agent notification rules. Omitted fields stay unchanged, null
+    explicitly clears nullable fields. Changes affect every assigned resource.
+    """
+    if template_id is None and not data.get("name"):
+        raise ValueError("name is required to create an alert template")
+    return await _api(
+        "POST" if template_id is None else "PUT",
+        "/alerts/templates/" if template_id is None else f"/alerts/templates/{template_id}/",
+        json=data,
+    )
+
+
+@mcp.tool(annotations=WRITE)
+async def delete_alert_template(template_id: int) -> Any:
+    """Delete an alert template. Inspect its related assignments first."""
+    return await _api("DELETE", f"/alerts/templates/{template_id}/")
+
+
+@mcp.tool(annotations=READ)
+async def get_alert(alert_id: int) -> Any:
+    """Read one alert's full details, status and timestamps."""
+    return await _api("GET", f"/alerts/{alert_id}/")
+
+
+@mcp.tool(annotations=WRITE)
+async def update_alert(
+    alert_id: int, action: Literal["resolve", "snooze", "unsnooze"],
+    snooze_days: int | None = None,
+) -> Any:
+    """Resolve, snooze or unsnooze an alert. Snoozing requires positive snooze_days."""
+    data = {"type": action}
+    if action == "snooze":
+        if snooze_days is None or snooze_days < 1:
+            raise ValueError("snooze_days must be positive")
+        data["snooze_days"] = snooze_days
+    return await _api("PUT", f"/alerts/{alert_id}/", json=data)
+
+
 # ----------------------------------------------------------------- mutating
 
 
@@ -477,6 +652,7 @@ async def run_command(
     shell must match the platform: "powershell" or "cmd" on Windows, "bash" on Linux
     and macOS. Check the agent's "plat" field first. timeout is in seconds.
     """
+    check_not_destructive(command)
     return await _api(
         "POST",
         f"/agents/{agent_id}/cmd/",
@@ -534,6 +710,7 @@ async def run_script_code(
     names differ from run_command's, which uses "bash" rather than "shell".
     Returns stdout, stderr, retcode and execution_time.
     """
+    check_not_destructive(code)
     return await _api(
         "POST",
         f"/scripts/{agent_id}/test/",
@@ -549,6 +726,74 @@ async def run_script_code(
 
 
 @mcp.tool(annotations=WRITE)
+async def save_script(
+    name: str | None = None,
+    script_body: str | None = None,
+    shell: str | None = None,
+    script_id: int | None = None,
+    description: str | None = None,
+    category: str | None = None,
+    default_timeout: int | None = None,
+    args: list[str] | None = None,
+    env_vars: list[str] | None = None,
+    supported_platforms: list[str] | None = None,
+    run_as_user: bool | None = None,
+    syntax: str | None = None,
+    filename: str | None = None,
+    favorite: bool | None = None,
+    hidden: bool | None = None,
+) -> Any:
+    """Save a script to the script library: creates one, or updates it with script_id.
+
+    Use this for logic that has to be run again later or on many devices; run_script_code
+    stays the right tool for a one-off. Creating needs name, script_body and shell.
+    Updating merges only the fields passed here into the existing script, so read it with
+    get_script first and resend anything that must survive; community (built in) scripts
+    accept no change but favorite and hidden.
+
+    shell is "powershell", "cmd", "python", "shell" (posix sh), "nushell" or "deno".
+    args are the default arguments run_script passes, env_vars entries are "KEY=VALUE"
+    strings, and run_as_user runs the script as the logged on user instead of the
+    agent's system account. supported_platforms limits it to e.g. ["windows"];
+    left empty the script offers itself on every platform.
+    """
+    check_not_destructive(script_body)
+    payload = {
+        key: value
+        for key, value in {
+            "name": name,
+            "script_body": script_body,
+            "shell": shell,
+            "description": description,
+            "category": category,
+            "default_timeout": default_timeout,
+            "args": args,
+            "env_vars": env_vars,
+            "supported_platforms": supported_platforms,
+            "run_as_user": run_as_user,
+            "syntax": syntax,
+            "filename": filename,
+            "favorite": favorite,
+            "hidden": hidden,
+        }.items()
+        if value is not None
+    }
+
+    if script_id:
+        return await _api("PUT", f"/scripts/{script_id}/", json=payload)
+
+    if not name or not script_body or not shell:
+        raise RuntimeError("name, script_body and shell are required to create a script")
+
+    await _api("POST", "/scripts/", json=payload)
+    # POST answers with a message rather than the object, so hand back the id the
+    # caller needs for run_script
+    scripts = await _api("GET", "/scripts/")
+    created = [s for s in scripts if s.get("name") == name]
+    return created[-1] if created else {"ok": True, "name": name}
+
+
+@mcp.tool(annotations=WRITE)
 async def create_snmp_device(
     site_id: int,
     name: str,
@@ -561,7 +806,7 @@ async def create_snmp_device(
 ) -> Any:
     """Register an SNMP device (printer, UPS, switch) at a site.
 
-    device_type is "printer", "ups", "switch", "firewall", "nas" or "other". Get
+    device_type is "printer", "ups", "switch", "firewall", "nas", "server" or "other". Get
     site_id from list_clients. Run discover_snmp_device first and base metric_map on
     its suggestion rather than inventing OIDs; leaving metric_map empty falls back to
     a generic profile that works but may miss vendor specific supplies.
@@ -658,6 +903,52 @@ async def discover_snmp_device(
 
 
 @mcp.tool(annotations=WRITE)
+async def scan_snmp_subnet(
+    agent_id: str, cidr: str, community: str = "public", port: int = 161
+) -> Any:
+    """Sweep a subnet from a probe agent for SNMP-speaking devices, up to a /22.
+
+    Each responder comes back with its IP and sysDescr/sysName; HPE iLO and Dell
+    iDRAC management cards are recognized automatically and get "device_type":
+    "server" plus a "vendor" hint ("ilo" or "idrac") so they can be registered
+    straight away. Use create_snmp_device for the ones worth monitoring, and for
+    a recognized vendor pass its metric_map from list_snmp_device_presets rather
+    than inventing OIDs; for anything else run discover_snmp_device first.
+    """
+    for value in (cidr, community):
+        if "{{" in value:
+            raise RuntimeError("template syntax ({{...}}) is not allowed in cidr or community")
+
+    script = _PROBE_SCRIPT.read_text()
+    result = await run_script_code(
+        agent_id=agent_id,
+        code=script,
+        shell="python",
+        args=["--scan", cidr, "--community", community, "--port", str(port)],
+        timeout=120,
+    )
+    if isinstance(result, dict) and result.get("stdout"):
+        try:
+            return json.loads(result["stdout"])
+        except ValueError:
+            pass
+    return result
+
+
+@mcp.tool(annotations=READ)
+async def list_snmp_device_presets(device_type: str | None = None) -> Any:
+    """List saved metric_map/thresholds presets, optionally filtered by device_type.
+
+    A preset was saved from a device that was already discovered, so it can be
+    applied to every later device of the same model without guessing OIDs again -
+    the escape hatch for vendors (QNAP, firewalls) whose MIB varies too much per
+    model for a safe built-in default.
+    """
+    params = {"device_type": device_type} if device_type else {}
+    return await _api("GET", "/qdt_snmp/presets/", params=params)
+
+
+@mcp.tool(annotations=WRITE)
 async def kill_process(agent_id: str, pid: int) -> Any:
     """Terminate a process on a device by its pid."""
     return await _api("DELETE", f"/agents/{agent_id}/processes/{pid}/")
@@ -736,6 +1027,30 @@ def register_snmp_device(ip: str, site_hint: str = "") -> str:
         "Then tell them to compare the first reported fill levels against the "
         "device's own display, because a plausible looking but wrong OID mapping "
         "produces numbers that are quietly meaningless."
+    )
+
+
+@mcp.prompt(title="Find iLO/iDRAC management cards")
+def find_management_cards(cidr: str = "", site_hint: str = "") -> str:
+    """Sweep a subnet for HPE iLO and Dell iDRAC cards and offer to register them."""
+    scope = f" at: {site_hint}" if site_hint else ""
+    target = f" over {cidr}" if cidr else ""
+    return (
+        f"Find HPE iLO and Dell iDRAC management cards{target}{scope}.\n\n"
+        "1. list_clients to find the client and site_id, and list_agents to pick an "
+        "online agent at that site (same network as the cards) to scan from.\n"
+        "2. scan_snmp_subnet with that agent and the CIDR (ask for one if missing; "
+        "max /22). Community defaults to \"public\" - ask if that is wrong for this "
+        "network rather than guessing.\n"
+        "3. Group the responders by \"vendor\": \"ilo\" and \"idrac\" are the "
+        "management cards; everything else just answered SNMP for some other reason "
+        "and is not part of this task unless the user asks about it too.\n"
+        "4. list_snmp_device_presets(device_type=\"server\") and show which of the "
+        "found cards already have a matching preset (there always is one for ilo "
+        "and idrac - it ships built in) versus which have none.\n"
+        "5. Show the user the list (ip, sys_descr, vendor) and let them pick which "
+        "to register before calling create_snmp_device for each - do not register "
+        "anything without confirmation, and never invent a metric_map yourself."
     )
 
 

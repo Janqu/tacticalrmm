@@ -1,4 +1,5 @@
 import json
+from datetime import timezone
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -12,6 +13,17 @@ from .models import SnmpAlert, SnmpDevice, SnmpReading
 from .serializers import validate_metric_map, validate_thresholds
 
 BASE = "/qdt_snmp"
+
+
+def probe_client(site):
+    from accounts.models import APIKey
+    from rest_framework.test import APIClient
+    from .provisioning import ensure_api_key
+    ensure_api_key(site)
+    key = APIKey.objects.get(name=f"snmp-probe-{site.pk}")
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.key)
+    return client
 
 
 class TestSnmpDevices(TacticalTestCase):
@@ -121,6 +133,96 @@ class TestSnmpDevices(TacticalTestCase):
         self.assertEqual(self.printer_a.name, "Drucker A neu")
 
 
+class TestSnmpDevicePresets(TacticalTestCase):
+    """Reusable metric_map/thresholds, saved once and applied to every device of
+    the same model - the escape hatch for vendors we cannot safely hardcode."""
+
+    def setUp(self):
+        self.setup_coresettings()
+        self.authenticate()
+        self.preset = baker.make(
+            "qdt_snmp.SnmpDevicePreset", name="QNAP TS-x53D", device_type="nas",
+            metric_map={"disk.temp_c": {"oid": "1.3.6.1.4.1.24681.1.2.11.1.3.1"}},
+            thresholds={"disk.temp_c": {"warning": 45, "error": 55, "direction": "above"}},
+        )
+
+    def test_not_authenticated(self):
+        self.check_not_authenticated("get", f"{BASE}/presets/")
+
+    def test_read_permission_is_required(self):
+        user = self.create_user_with_roles([])
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.get(f"{BASE}/presets/").status_code, 403)
+
+    def test_write_permission_is_required(self):
+        user = self.create_user_with_roles(["can_list_sites"])
+        self.client.force_authenticate(user=user)
+        r = self.client.post(
+            f"{BASE}/presets/",
+            {"name": "Fortigate", "device_type": "firewall", "metric_map": {}},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_list_and_filter_by_device_type(self):
+        baker.make("qdt_snmp.SnmpDevicePreset", name="Fortigate 60F", device_type="firewall")
+        r = self.client.get(f"{BASE}/presets/")
+        self.assertEqual(r.status_code, 200)
+        # 2 saved presets + HPE iLO, Dell iDRAC, UniFi USW.
+        self.assertEqual(len(r.data), 5)
+        r = self.client.get(f"{BASE}/presets/?device_type=nas")
+        self.assertEqual(len(r.data), 1)
+        self.assertEqual(r.data[0]["name"], "QNAP TS-x53D")
+
+    def test_builtin_presets_are_included_for_server_type(self):
+        r = self.client.get(f"{BASE}/presets/?device_type=server")
+        self.assertEqual(r.status_code, 200)
+        vendors = {p["vendor"] for p in r.data}
+        self.assertEqual(vendors, {"ilo", "idrac"})
+        self.assertTrue(all(p["built_in"] for p in r.data))
+
+    def test_create_validates_metric_map_and_thresholds(self):
+        user = self.create_user_with_roles(["can_list_sites", "can_manage_sites", "can_edit_core_settings"])
+        self.client.force_authenticate(user=user)
+        r = self.client.post(
+            f"{BASE}/presets/",
+            {
+                "name": "Fortigate 60F", "device_type": "firewall",
+                "metric_map": {"cpu.percent": {"oid": "not-an-oid"}},
+            },
+            format="json",
+        )
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(
+            f"{BASE}/presets/",
+            {
+                "name": "  ", "device_type": "firewall",
+                "metric_map": {"cpu.percent": {"oid": "1.3.6.1.2.1.25.3.3.1.2.1"}},
+            },
+            format="json",
+        )
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(
+            f"{BASE}/presets/",
+            {
+                "name": "Fortigate 60F", "device_type": "firewall",
+                "metric_map": {"cpu.percent": {"oid": "1.3.6.1.2.1.25.3.3.1.2.1"}},
+                "thresholds": {"cpu.percent": {"warning": 80, "error": 95, "direction": "above"}},
+            },
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201, r.data)
+
+    def test_delete_requires_write_permission(self):
+        user = self.create_user_with_roles(["can_list_sites"])
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.delete(f"{BASE}/presets/{self.preset.pk}/").status_code, 403)
+
+        user = self.create_user_with_roles(["can_list_sites", "can_manage_sites", "can_edit_core_settings"])
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.delete(f"{BASE}/presets/{self.preset.pk}/").status_code, 200)
+
+
 class TestMetricMapValidation(TacticalTestCase):
     """A bad map would not fail loudly, it would quietly produce wrong readings."""
 
@@ -154,7 +256,8 @@ class TestMetricMapValidation(TacticalTestCase):
         self.assertEqual(SnmpDevice.objects.get(pk=r.data["id"]).metric_map, good)
 
         agent = baker.make_recipe("agents.agent", site=self.site)
-        r = self.client.get(f"{BASE}/probe/{agent.agent_id}/devices/")
+        SnmpDevice.objects.filter(pk=r.data["id"]).update(probe_agent=agent)
+        r = probe_client(self.site).get(f"{BASE}/probe/{agent.agent_id}/devices/")
         self.assertEqual(r.data[0]["metric_map"], good)
 
     def test_bad_maps_are_rejected(self):
@@ -207,7 +310,7 @@ class TestSnmpProbe(TacticalTestCase):
         self.probe = baker.make_recipe("agents.agent", site=self.site_a)
 
         self.printer_a = baker.make(
-            "qdt_snmp.SnmpDevice", site=self.site_a, name="Drucker A", ip="10.0.0.10"
+            "qdt_snmp.SnmpDevice", site=self.site_a, probe_agent=self.probe, name="Drucker A", ip="10.0.0.10"
         )
         self.disabled = baker.make(
             "qdt_snmp.SnmpDevice", site=self.site_a, name="Aus", ip="10.0.0.11",
@@ -217,12 +320,37 @@ class TestSnmpProbe(TacticalTestCase):
             "qdt_snmp.SnmpDevice", site=self.site_b, name="Drucker B", ip="10.0.1.10"
         )
 
+        self.client = probe_client(self.site_a)
+
     def test_probe_only_gets_its_own_sites_enabled_devices(self):
         r = self.client.get(f"{BASE}/probe/{self.probe.agent_id}/devices/")
         self.assertEqual(r.status_code, 200)
         self.assertEqual([d["name"] for d in r.data], ["Drucker A"])
         # the probe needs the community in the clear to talk snmp
         self.assertEqual(r.data[0]["community"], self.printer_a.community)
+
+    def test_switch_snapshot_scope_precision_and_limits(self):
+        from copy import deepcopy
+        self.printer_a.device_type = "switch"
+        self.printer_a.save(update_fields=["device_type"])
+        snapshot = {"ports": [{"index": 47, "name": "Port 47", "in_octets": "18446744073709551615", "oper_status": 1}],
+                    "poe_ports": [{"group": 1, "port": 7, "status": 3}], "poe_power": [], "incomplete": False}
+        url = f"{BASE}/probe/{self.probe.agent_id}/devices/"
+        payload = {"id": self.printer_a.pk, "reachable": True, "switch_snapshot": snapshot}
+        self.assertEqual(self.client.post(url, [payload], format="json").status_code, 200)
+        self.printer_a.refresh_from_db()
+        self.assertEqual(self.printer_a.switch_snapshot["ports"], snapshot["ports"])
+        self.assertIn("collected_at", self.printer_a.switch_snapshot)
+        self.assertEqual(self.client.post(url, [{**payload, "id": self.printer_b.pk}], format="json").status_code, 400)
+        for bad_ports in ([snapshot["ports"][0]] * 257, snapshot["ports"] * 2,
+                          [{"index": 1, "name": "x", "in_octets": 9007199254740993}],
+                          [{"index": True, "name": "x"}], [{"index": 1, "name": "x", "oper_status": 0}]):
+            bad = deepcopy(payload)
+            bad["switch_snapshot"]["ports"] = bad_ports
+            self.assertEqual(self.client.post(url, [bad], format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, [{"id": self.printer_a.pk, "reachable": False}], format="json").status_code, 200)
+        self.printer_a.refresh_from_db()
+        self.assertEqual(self.printer_a.switch_snapshot["ports"], snapshot["ports"])
 
     def test_ingest_updates_the_device_and_stores_readings(self):
         r = self.client.post(
@@ -262,7 +390,7 @@ class TestSnmpProbe(TacticalTestCase):
         self.printer_a.refresh_from_db()
         self.assertEqual(self.printer_a.last_error, "timeout")
         self.assertIsNone(self.printer_a.last_seen)
-        self.assertEqual(self.printer_a.status, "pending")
+        self.assertEqual(self.printer_a.status, "offline")
 
     def test_probe_cannot_write_readings_for_another_site(self):
         r = self.client.post(
@@ -322,8 +450,10 @@ class TestThresholdAlerting(TacticalTestCase):
         self.site = baker.make("clients.Site")
         self.probe = baker.make_recipe("agents.agent", site=self.site)
         self.printer = baker.make(
-            "qdt_snmp.SnmpDevice", site=self.site, name="Drucker", device_type="printer"
+            "qdt_snmp.SnmpDevice", site=self.site, probe_agent=self.probe, name="Drucker", device_type="printer"
         )
+
+        self.client = probe_client(self.site)
 
     def _ingest(self, metrics=None, reachable=True):
         return self.client.post(
@@ -392,6 +522,27 @@ class TestThresholdAlerting(TacticalTestCase):
         r = self._ingest({"pages.total": 15234.0})
         self.assertEqual(r.data["alerts"], [])
         self.assertFalse(self._open_alerts().exists())
+
+    def test_server_health_condition_default_thresholds(self):
+        # CPQHLTH-MIB Condition scalars: 1=other 2=ok 3=degraded 4=failed
+        server = baker.make(
+            "qdt_snmp.SnmpDevice", site=self.site, probe_agent=self.probe,
+            name="ESXi Host", device_type="server",
+        )
+
+        def ingest(value):
+            return self.client.post(
+                f"{BASE}/probe/{self.probe.agent_id}/devices/",
+                [{"id": server.pk, "reachable": True, "metrics": {"health.fan": value}}],
+                format="json",
+            )
+
+        ingest(3.0)
+        self.assertEqual(SnmpAlert.objects.get(device=server).severity, "warning")
+        ingest(4.0)
+        self.assertEqual(SnmpAlert.objects.get(device=server).severity, "error")
+        ingest(2.0)
+        self.assertFalse(SnmpAlert.objects.filter(device=server).exists())
 
 
 class TestThresholdValidation(TacticalTestCase):
@@ -602,21 +753,21 @@ class TestScanSnmpSubnet(TacticalTestCase):
         ]
         nats_cmd.return_value = {"stdout": json.dumps(responders), "stderr": "", "retcode": 0}
 
-        r = self._post(community="secret")
+        r = self._post(community="private-test-community-619")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data, responders)
 
         data = nats_cmd.call_args.args[0]
         self.assertEqual(
             data["script_args"],
-            ["--scan", "10.0.0.0/29", "--community", "secret", "--port", "161"],
+            ["--scan", "10.0.0.0/29", "--community", "private-test-community-619", "--port", "161"],
         )
 
         # the community must not land in the audit log in the clear
         from logs.models import AuditLog
 
         entry = AuditLog.objects.order_by("-id").first()
-        self.assertNotIn("secret", str(entry.before_value))
+        self.assertNotIn("private-test-community-619", str(entry.before_value))
 
 
 @patch("qdt_snmp.provisioning.create_win_task_schedule")
@@ -630,7 +781,8 @@ class TestProbeProvisioning(TacticalTestCase):
         self.agent = baker.make_recipe("agents.online_agent", site=self.site)
 
     def _post(self, site_id=None):
-        return self.client.post(f"{BASE}/sites/{site_id or self.site.pk}/probe/")
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(f"{BASE}/sites/{site_id or self.site.pk}/probe/")
 
     def test_provisions_script_key_and_task(self, sched):
         r = self._post()
@@ -645,14 +797,14 @@ class TestProbeProvisioning(TacticalTestCase):
         self.assertEqual(script.shell, "python")
         self.assertIn("SNMP poller", script.script_body)
 
-        store = GlobalKVStore.objects.get(name="snmp_api_key")
-        api_key = APIKey.objects.get(name="snmp-probe")
+        store = GlobalKVStore.objects.get(name=f"snmp_api_key_{self.site.pk}")
+        api_key = APIKey.objects.get(name=f"snmp-probe-{self.site.pk}")
         self.assertEqual(store.value, api_key.key)
 
         # the key belongs to a minimal service user, not to the provisioning admin:
         # it may read sites and post readings, nothing else
         service = api_key.user
-        self.assertEqual(service.username, "snmp-probe")
+        self.assertEqual(service.username, f"snmp-probe-{self.site.pk}")
         self.assertTrue(service.block_dashboard_login)
         self.assertFalse(service.has_usable_password())
         self.assertTrue(service.role.can_list_sites)
@@ -671,7 +823,7 @@ class TestProbeProvisioning(TacticalTestCase):
                 "--agent-id",
                 "{{agent.agent_id}}",
                 "--api-key",
-                "{{global.snmp_api_key}}",
+                f"{{{{global.snmp_api_key_{self.site.pk}}}}}",
             ],
         )
         self.assertEqual(task.actions[0]["script"], script.pk)
@@ -683,8 +835,11 @@ class TestProbeProvisioning(TacticalTestCase):
         self.assertEqual(
             r.data,
             {
+                "agents": [{"id": self.agent.pk, "hostname": self.agent.hostname, "online": True}],
+                "agent_id": self.agent.pk,
                 "script": True,
                 "api_key": True,
+                "needs_repair": False,
                 "online_agent": self.agent.hostname,
                 "task": {"enabled": True, "agent": self.agent.hostname},
             },
@@ -751,11 +906,12 @@ class TestProbeProvisioning(TacticalTestCase):
     def test_adding_the_first_device_provisions_the_site(self, sched):
         from autotasks.models import AutomatedTask
 
-        r = self.client.post(
-            f"{BASE}/devices/",
-            {"site": self.site.pk, "name": "Drucker", "ip": "10.0.0.10"},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client.post(
+                f"{BASE}/devices/",
+                {"site": self.site.pk, "name": "Drucker", "ip": "10.0.0.10"},
+                format="json",
+            )
         self.assertEqual(r.status_code, 200)
         self.assertNotIn("probe_warning", r.data)
         self.assertEqual(AutomatedTask.objects.count(), 1)
@@ -880,7 +1036,7 @@ class TestSnmpDeviceCounters(TacticalTestCase):
             "qdt_snmp.SnmpReading", device=self.device, metric="pages.total", value=value
         )
         SnmpReading.objects.filter(pk=reading.pk).update(
-            timestamp=djangotime.datetime(year, month, day, tzinfo=djangotime.utc)
+            timestamp=djangotime.datetime(year, month, day, tzinfo=timezone.utc)
         )
 
     def test_monthly_deltas_use_the_last_reading_of_each_month(self):
@@ -936,3 +1092,234 @@ class TestSnmpReadingPrune(TacticalTestCase):
         baker.make("qdt_snmp.SnmpReading", device=device, metric="t", value=1.0)
 
         self.assertEqual(prune_old_readings(), "pruned 0")
+
+
+class TestSnmpReliability(TacticalTestCase):
+    def setUp(self):
+        self.setup_coresettings()
+        self.authenticate()
+        self.site = baker.make("clients.Site")
+        self.agent = baker.make_recipe("agents.online_agent", site=self.site)
+        self.device = baker.make("qdt_snmp.SnmpDevice", site=self.site,
+                                 name="Printer", device_type="printer", ip="10.0.0.5", probe_agent=self.agent)
+
+    def ingest(self, metrics, reachable=True):
+        return probe_client(self.site).post(f"{BASE}/probe/{self.agent.agent_id}/devices/",
+            [{"id": self.device.pk, "reachable": reachable, "metrics": metrics}],
+            format="json")
+
+    def test_null_and_failed_poll_do_not_clear_or_raise_supply_alerts(self):
+        self.assertEqual(self.ingest({"supply.black": 5}).status_code, 200)
+        link = SnmpAlert.objects.get(device=self.device)
+        self.assertEqual(self.ingest({"supply.black": None}).status_code, 200)
+        self.assertEqual(SnmpAlert.objects.get(device=self.device).pk, link.pk)
+        count = SnmpReading.objects.count()
+        self.assertEqual(self.ingest({"supply.black": 100}, reachable=False).status_code, 200)
+        self.assertEqual(SnmpReading.objects.count(), count)
+        self.assertTrue(SnmpAlert.objects.filter(pk=link.pk).exists())
+
+    def test_connection_validation_and_period_bounds(self):
+        for payload in [{"port": 0}, {"port": 65536}, {"ip": "--dump"},
+                        {"community": "{{global.snmp_api_key}}"}, {"offline_minutes": 0}]:
+            r = self.client.put(f"{BASE}/devices/{self.device.pk}/", payload, format="json")
+            self.assertEqual(r.status_code, 400, payload)
+        for endpoint, field in [("readings", "days"), ("counters", "months")]:
+            self.assertEqual(self.client.get(
+                f"{BASE}/devices/{self.device.pk}/{endpoint}/", {field: 0}).status_code, 400)
+        self.assertEqual(self.client.post(f"{BASE}/scan/", {
+            "site": self.site.pk, "cidr": "::/120"}, format="json").status_code, 400)
+
+    @patch("qdt_snmp.provisioning.create_win_task_schedule")
+    def test_site_keys_cannot_cross_sites_and_old_key_is_blocked(self, scheduler):
+        from accounts.models import APIKey
+        from core.models import GlobalKVStore
+        other_site = baker.make("clients.Site")
+        other_agent = baker.make_recipe("agents.online_agent", site=other_site)
+        for site in (self.site, other_site):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(
+                    f"{BASE}/sites/{site.pk}/probe/").status_code, 200)
+        key = APIKey.objects.get(name=f"snmp-probe-{self.site.pk}")
+        other_key = APIKey.objects.get(name=f"snmp-probe-{other_site.pk}")
+        self.assertNotEqual(key.key, other_key.key)
+        self.assertEqual(list(key.user.role.can_view_sites.all()), [self.site])
+        self.assertFalse(GlobalKVStore.objects.filter(name="snmp_api_key").exists())
+        self.client.force_authenticate(user=key.user, token=key.key)
+        self.assertEqual(self.client.get(
+            f"{BASE}/probe/{self.agent.agent_id}/devices/").status_code, 200)
+        self.assertEqual(self.client.get(
+            f"{BASE}/probe/{other_agent.agent_id}/devices/").status_code, 403)
+        # Binding is enforced even if someone accidentally broadens the service role.
+        key.user.role.can_view_sites.clear()
+        self.assertEqual(self.client.get(
+            f"{BASE}/probe/{other_agent.agent_id}/devices/").status_code, 403)
+        legacy = baker.make("accounts.User", username="snmp-probe", role=key.user.role)
+        self.client.force_authenticate(user=legacy)
+        self.assertEqual(self.client.get(
+            f"{BASE}/probe/{self.agent.agent_id}/devices/").status_code, 403)
+
+    @patch("agents.models.Agent.nats_cmd")
+    def test_probe_errors_redact_community_from_response_and_audit(self, nats):
+        from logs.models import AuditLog
+        nats.return_value = {"stdout": "", "stderr": "community private-123 failed", "retcode": 1}
+        result = self.client.post(f"{BASE}/discover/", {
+            "site": self.site.pk, "ip": "10.0.0.5", "community": "private-123",
+        }, format="json")
+        self.assertEqual(result.status_code, 400)
+        self.assertNotIn("private-123", str(result.data))
+        self.assertNotIn("private-123", str(AuditLog.objects.latest("id").after_value))
+
+    def test_monthly_counters_detect_resets_inside_month_and_gaps(self):
+        for month, day, value in [(1, 31, 100), (2, 1, 10), (2, 28, 200), (4, 30, 400)]:
+            reading = SnmpReading.objects.create(device=self.device, metric="pages.total", value=value)
+            SnmpReading.objects.filter(pk=reading.pk).update(
+                timestamp=djangotime.datetime(2026, month, day, tzinfo=timezone.utc))
+        data = self.client.get(f"{BASE}/devices/{self.device.pk}/counters/").data
+        self.assertTrue(data[1]["reset"])
+        self.assertIsNone(data[1]["pages"])
+        self.assertIsNone(data[2]["pages"])
+
+
+class TestPollerReliability(SimpleTestCase):
+    def test_empty_responses_and_optional_printer_oids(self):
+        from .probe import snmp_probe as probe
+        with patch.object(probe, "snmp_get", return_value={}):
+            with self.assertRaises(TimeoutError):
+                probe.poll_generic("x", 161, "public", 1, 0)
+        with patch.object(probe, "snmp_get", side_effect=[
+            {probe.SYS_DESCR: "Printer", probe.PRT_PAGES: 5},
+            TimeoutError("supplies unsupported"), TimeoutError("trays unsupported"),
+        ]):
+            descr, _, metrics = probe.poll_printer("x", 161, "public", 1, 0)
+        self.assertEqual(descr, "Printer")
+        self.assertEqual(metrics, {"pages.total": 5})
+
+    def test_request_id_and_error_status_are_checked(self):
+        from .probe import snmp_probe as p
+        for request_id, error in [(2, 0), (1, 1)]:
+            pdu = p._tlv(p.GET_RESPONSE, p._enc_int(request_id) + p._enc_int(error)
+                         + p._enc_int(0) + p._tlv(p.SEQUENCE, b""))
+            message = p._tlv(p.SEQUENCE, p._enc_int(1) + p._tlv(p.OCTET_STRING, b"public") + pdu)
+            with self.assertRaises(ValueError):
+                p.parse_response(message, request_id=1)
+
+    def test_polling_uploads_completed_devices_in_bounded_batches(self):
+        from .probe import snmp_probe as p
+        devices = [{"id": i} for i in range(51)]
+        batches = []
+        def http(url, key, payload=None, insecure=False):
+            if payload is None:
+                return devices
+            batches.append(list(payload))
+            return {"devices": len(payload)}
+        with patch.object(p, "_http", side_effect=http), patch.object(
+            p, "poll_device", side_effect=lambda d, *args: {
+                "id": d["id"], "reachable": True, "metrics": {},
+            }
+        ), patch("sys.argv", ["probe", "--url", "https://example.test", "--agent-id", "a",
+                              "--api-key", "test-only"]), patch("builtins.print"):
+            self.assertEqual(p.main(), 0)
+        self.assertEqual([len(batch) for batch in batches], [25, 25, 1])
+        self.assertEqual({r["id"] for batch in batches for r in batch}, set(range(51)))
+
+
+class TestDevicePoller(TacticalTestCase):
+    @patch("qdt_snmp.provisioning.create_win_task_schedule")
+    def test_assignment_scope_permissions_and_device_repair(self, schedule):
+        self.setup_coresettings()
+        self.authenticate()
+        site = baker.make("clients.Site")
+        default = baker.make_recipe("agents.online_agent", site=site)
+        custom = baker.make_recipe("agents.online_agent", site=site)
+        foreign = baker.make_recipe("agents.online_agent")
+        shared = baker.make("qdt_snmp.SnmpDevice", site=site, probe_agent=None)
+        device = baker.make("qdt_snmp.SnmpDevice", site=site, probe_agent=custom)
+        from .provisioning import ensure_probe_for_site
+        with self.captureOnCommitCallbacks(execute=True):
+            ensure_probe_for_site(site=site, api_url="https://api.example.test", agent=default)
+            response = self.client.post(f"{BASE}/devices/{device.pk}/probe/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["task"]["agent"], custom.hostname)
+        self.assertFalse(response.data["needs_repair"])
+        for agent, expected in [(default, shared.pk), (custom, device.pk)]:
+            response = probe_client(site).get(f"{BASE}/probe/{agent.agent_id}/devices/")
+            self.assertEqual([row["id"] for row in response.data], [expected])
+        response = probe_client(site).post(f"{BASE}/probe/{default.agent_id}/devices/",
+            [{"id": device.pk, "reachable": True, "metrics": {"test": 1}}], format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(SnmpReading.objects.filter(device=device).exists())
+        self.assertEqual(self.client.put(f"{BASE}/devices/{device.pk}/",
+            {"probe_agent": foreign.pk}, format="json").status_code, 400)
+        from .provisioning import ensure_device_probe, probe_status
+        from autotasks.models import AutomatedTask
+        shared.probe_agent = default
+        shared.save(update_fields=["probe_agent"])
+        ensure_device_probe(shared, "https://api.example.test")
+        self.assertEqual(AutomatedTask.objects.filter(agent=default).count(), 1)
+        self.assertFalse(probe_status(site, shared)["needs_repair"])
+        user = self.create_user_with_roles(["can_manage_sites", "can_list_sites"])
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.put(f"{BASE}/devices/{device.pk}/",
+            {"probe_agent": default.pk}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(f"{BASE}/devices/{device.pk}/probe/").status_code, 403)
+
+
+class TestSnmpSecurityBoundary(TacticalTestCase):
+    def setUp(self):
+        self.setup_coresettings()
+        self.authenticate()
+        self.site = baker.make("clients.Site")
+        self.agent = baker.make_recipe("agents.agent", site=self.site)
+        self.device = baker.make("qdt_snmp.SnmpDevice", site=self.site, probe_agent=self.agent,
+                                 community="synthetic-secret", enabled=True)
+
+    def test_dashboard_and_ordinary_api_keys_cannot_read_or_ingest(self):
+        from accounts.models import APIKey
+        from rest_framework.test import APIClient
+        url = f"{BASE}/probe/{self.agent.agent_id}/devices/"
+        reader = self.create_user_with_roles(["can_list_sites"])
+        reader.role.can_view_sites.set([self.site])
+        for user in [reader, self.john]:
+            key = baker.make(APIKey, user=user, key=f"review-user-{user.pk}")
+            clients = [self.client, APIClient()]
+            self.client.force_authenticate(user=user)
+            clients[1].credentials(HTTP_X_API_KEY=key.key)
+            for client in clients:
+                self.assertEqual(client.get(url).status_code, 403)
+                self.assertEqual(client.post(url, [{"id": self.device.pk, "reachable": True,
+                    "metrics": {"uptime.seconds": 123}}], format="json").status_code, 403)
+        self.assertFalse(SnmpReading.objects.exists())
+        self.device.refresh_from_db()
+        self.assertIsNone(self.device.last_seen)
+
+    def test_probe_identity_requires_its_active_reserved_key(self):
+        from accounts.models import APIKey
+        from django.utils import timezone
+        client = probe_client(self.site)
+        key = APIKey.objects.get(name=f"snmp-probe-{self.site.pk}")
+        url = f"{BASE}/probe/{self.agent.agent_id}/devices/"
+        self.assertEqual(client.get(url).status_code, 200)
+        self.client.force_authenticate(user=key.user)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        other = baker.make(APIKey, user=key.user, key="review-unreserved-key")
+        client.credentials(HTTP_X_API_KEY=other.key)
+        self.assertEqual(client.get(url).status_code, 403)
+        client.credentials(HTTP_X_API_KEY=key.key)
+        key.expiration = timezone.now() - timezone.timedelta(seconds=1)
+        key.save(update_fields=["expiration"])
+        self.assertEqual(client.get(url).status_code, 403)
+        key.expiration = None
+        key.save(update_fields=["expiration"])
+        key.user.is_active = False
+        key.user.save(update_fields=["is_active"])
+        self.assertEqual(client.get(url).status_code, 403)
+
+    def test_site_manager_cannot_modify_global_presets(self):
+        preset = baker.make("qdt_snmp.SnmpDevicePreset")
+        user = self.create_user_with_roles(["can_list_sites", "can_manage_sites"])
+        user.role.can_view_sites.set([self.site])
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.get(f"{BASE}/presets/").status_code, 200)
+        self.assertEqual(self.client.delete(f"{BASE}/presets/{preset.pk}/").status_code, 403)
+        self.assertEqual(self.client.post(f"{BASE}/presets/", {"name": "Test", "device_type": "nas"}, format="json").status_code, 403)
+        self.assertTrue(type(preset).objects.filter(pk=preset.pk).exists())

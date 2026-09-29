@@ -131,7 +131,7 @@ func TestReportReadSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, present := options["site_id"]; present {
-		t.Fatal("absent optional site unexpectedly emitted")
+	if value, present := options["site_id"]; !present || value != nil {
+		t.Fatal("absent nullable site must be emitted as null")
 	}
 }

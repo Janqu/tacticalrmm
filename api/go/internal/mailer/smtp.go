@@ -1,0 +1,258 @@
+// Package mailer sends one SMTP message without retrying ambiguous deliveries.
+package mailer
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"net/smtp"
+	"net/textproto"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Settings struct {
+	Host, Username, Password, From, FromName string
+	Port                                     int
+	RequiresAuth                             bool
+	Recipients                               []string
+}
+
+func (s Settings) Configured() bool {
+	return s.Host != "" && s.From != "" && s.Port > 0 && s.Port <= 65535 &&
+		(!s.RequiresAuth || (s.Username != "" && s.Password != ""))
+}
+
+type Message struct {
+	Subject, Body string
+	// Overrides follow CoreSettings.send_mail: explicit recipients beat template
+	// recipients, then global recipients. The caller resolves the template first.
+	From                                                string
+	Recipients                                          []string
+	Attachment                                          []byte
+	AttachmentName, AttachmentType, AttachmentExtension string
+}
+
+// Send requires verified TLS on port 465 and whenever credentials are used.
+// Unauthenticated relays retain Django's plaintext behavior except Gmail relay.
+func Send(ctx context.Context, settings Settings, message Message) error {
+	return send(ctx, settings, message, &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12}, settings.Port == 465)
+}
+
+func send(ctx context.Context, settings Settings, message Message, tlsConfig *tls.Config, implicitTLS bool) error {
+	if !settings.Configured() {
+		return errors.New("SMTP messaging not configured.")
+	}
+	data, from, recipients, err := encode(settings, message)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	dialer := &net.Dialer{}
+	address := net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return fmt.Errorf("SMTP connect: %w", err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	var transport net.Conn = conn
+	if implicitTLS {
+		secure := tls.Client(conn, tlsConfig)
+		if err := secure.HandshakeContext(ctx); err != nil {
+			return fmt.Errorf("SMTP TLS: %w", err)
+		}
+		transport = secure
+	}
+	client, err := smtp.NewClient(transport, settings.Host)
+	if err != nil {
+		return fmt.Errorf("SMTP greeting: %w", err)
+	}
+	defer client.Close()
+	if !implicitTLS && (settings.RequiresAuth || settings.Host == "smtp-relay.gmail.com") {
+		if err := client.StartTLS(tlsConfig); err != nil {
+			return fmt.Errorf("SMTP STARTTLS: %w", err)
+		}
+	}
+	if settings.RequiresAuth {
+		_, methods := client.Extension("AUTH")
+		var auth smtp.Auth
+		methods = " " + strings.ToUpper(methods) + " "
+		switch {
+		case strings.Contains(methods, " CRAM-MD5 "):
+			auth = smtp.CRAMMD5Auth(settings.Username, settings.Password)
+		case strings.Contains(methods, " PLAIN "):
+			auth = smtp.PlainAuth("", settings.Username, settings.Password, settings.Host)
+		case strings.Contains(methods, " LOGIN "):
+			auth = &loginAuth{username: settings.Username, password: settings.Password}
+		}
+		if auth == nil {
+			return errors.New("SMTP authentication mechanism unsupported")
+		}
+		if err := client.Auth(auth); err != nil {
+			return fmt.Errorf("SMTP authentication: %w", err)
+		}
+	}
+	if err := client.Mail(from); err != nil {
+		return fmt.Errorf("SMTP sender: %w", err)
+	}
+	// Refuse the whole message if any recipient is rejected; do not silently
+	// deliver to only a subset or retry an already accepted DATA transaction.
+	for _, recipient := range recipients {
+		if err := client.Rcpt(recipient); err != nil {
+			return fmt.Errorf("SMTP recipient: %w", err)
+		}
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("SMTP DATA: %w", err)
+	}
+	if _, err := writer.Write(data); err != nil {
+		return fmt.Errorf("SMTP body: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("SMTP acceptance: %w", err)
+	}
+	// DATA's 250 is definitive acceptance; a later QUIT error must not invite
+	// callers to send the same message again.
+	_ = client.Quit()
+	return nil
+}
+
+type loginAuth struct {
+	username, password string
+	step               int
+}
+
+func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS {
+		return "", nil, errors.New("SMTP LOGIN requires TLS")
+	}
+	a.step = 0
+	return "LOGIN", nil, nil
+}
+func (a *loginAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	a.step++
+	switch a.step {
+	case 1:
+		return []byte(a.username), nil
+	case 2:
+		return []byte(a.password), nil
+	default:
+		return nil, errors.New("unexpected SMTP LOGIN challenge")
+	}
+}
+
+func encode(settings Settings, message Message) ([]byte, string, []string, error) {
+	from := message.From
+	if from == "" {
+		from = settings.From
+	}
+	recipients := message.Recipients
+	if len(recipients) == 0 {
+		recipients = settings.Recipients
+	}
+	if len(recipients) == 0 {
+		return nil, "", nil, errors.New("There needs to be at least one email recipient configured")
+	}
+	for _, value := range append([]string{from, settings.FromName, message.Subject, message.AttachmentName, message.AttachmentExtension}, recipients...) {
+		if strings.ContainsAny(value, "\r\n\x00") {
+			return nil, "", nil, errors.New("invalid mail header")
+		}
+	}
+	sender, err := mail.ParseAddress(from)
+	if err != nil {
+		return nil, "", nil, errors.New("invalid sender address")
+	}
+	if settings.FromName != "" {
+		sender.Name = settings.FromName
+	}
+	to, envelope := make([]string, len(recipients)), make([]string, len(recipients))
+	for i, value := range recipients {
+		address, err := mail.ParseAddress(value)
+		if err != nil {
+			return nil, "", nil, errors.New("invalid recipient address")
+		}
+		to[i], envelope[i] = address.String(), address.Address
+	}
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n", sender.String(), strings.Join(to, ", "), mime.QEncoding.Encode("utf-8", message.Subject), time.Now().Format(time.RFC1123Z))
+	writeText := func(w io.Writer) error {
+		qp := quotedprintable.NewWriter(w)
+		body := strings.ReplaceAll(strings.ReplaceAll(message.Body, "\r\n", "\n"), "\r", "\n")
+		if !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		if _, err := io.WriteString(qp, body); err != nil {
+			return err
+		}
+		return qp.Close()
+	}
+	kind, extension := "", ""
+	switch message.AttachmentType {
+	case "pdf":
+		kind, extension = "application/pdf", "pdf"
+	case "html":
+		kind, extension = "text/html; charset=utf-8", "html"
+	case "plaintext":
+		kind, extension = "text/plain; charset=utf-8", message.AttachmentExtension
+		if extension == "" {
+			extension = "txt"
+		}
+	}
+	if len(message.Attachment) == 0 || kind == "" {
+		out.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		if err := writeText(&out); err != nil {
+			return nil, "", nil, err
+		}
+	} else {
+		multi := multipart.NewWriter(&out)
+		fmt.Fprintf(&out, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", multi.Boundary())
+		part, err := multi.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		if err != nil {
+			return nil, "", nil, err
+		}
+		if err := writeText(part); err != nil {
+			return nil, "", nil, err
+		}
+		name := message.AttachmentName
+		if name == "" {
+			name = "attachment"
+		}
+		part, err = multi.CreatePart(textproto.MIMEHeader{"Content-Type": {kind}, "Content-Transfer-Encoding": {"base64"}, "Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": name + "." + extension})}})
+		if err != nil {
+			return nil, "", nil, err
+		}
+		encoded := base64.StdEncoding.EncodeToString(message.Attachment)
+		for len(encoded) > 0 {
+			n := min(76, len(encoded))
+			if _, err := io.WriteString(part, encoded[:n]+"\r\n"); err != nil {
+				return nil, "", nil, err
+			}
+			encoded = encoded[n:]
+		}
+		if err := multi.Close(); err != nil {
+			return nil, "", nil, err
+		}
+	}
+	return out.Bytes(), sender.Address, envelope, nil
+}

@@ -10,8 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/amidaware/tacticalrmm/api/go/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type alertActionError string
@@ -19,8 +21,39 @@ type alertActionError string
 func (e alertActionError) Error() string { return string(e) }
 
 func (s *Server) registerAlertWrites(app *fiber.App) {
+	app.Post("/alerts/", s.authenticate, s.createAlert)
 	app.Add([]string{fiber.MethodPut, fiber.MethodDelete}, "/alerts/:pk<regex(^[0-9]+$)>/", s.authenticate, s.writeAlert)
 	app.Post("/alerts/bulk/", s.authenticate, s.bulkAlerts)
+}
+
+func (s *Server) createAlert(c fiber.Ctx) error {
+	if !principal(c).Can("can_manage_alerts") {
+		return errForbidden()
+	}
+	input, err := jsonObject(c)
+	if err != nil {
+		return err
+	}
+	// PUT-only action commands are unknown serializer fields on creation.
+	delete(input, "type")
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		values, err := s.alertUpdateValues(tx, c, input)
+		if err != nil {
+			return err
+		}
+		row := map[string]any{"alert_type": "availability", "severity": "info", "snoozed": false, "resolved": false, "hidden": false, "alert_time": time.Now().UTC()}
+		for field, value := range values {
+			row[field] = value
+		}
+		if err := tx.Table("alerts_alert").Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(row).Error; err != nil {
+			return err
+		}
+		return s.enqueuePushAlert(tx, int64(checkResultInt(row["id"])))
+	})
+	if err != nil {
+		return coreError(c, err)
+	}
+	return c.JSON("ok")
 }
 
 func (s *Server) alertAgentPermission(tx *gorm.DB, c fiber.Ctx, pk any) error {
@@ -53,16 +86,12 @@ func (s *Server) writeAlert(c fiber.Ctx) error {
 		if err := s.alertAgentPermission(tx, c, before["agent_id"]); err != nil {
 			return err
 		}
+		if err := snmpAlertOriginPermission(tx, c, id); err != nil {
+			return err
+		}
 		if c.Method() == fiber.MethodDelete {
-			// Django's collector performs these actions in application code, rather
-			// than PostgreSQL ON DELETE clauses. Keep the entire deletion atomic.
-			if err := tx.Exec("DELETE FROM alerts_matrixdelivery WHERE alert_id = ?", id).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec("UPDATE qdt_snmp_snmpalert SET alert_id = NULL WHERE alert_id = ?", id).Error; err != nil {
-				return err
-			}
-			return tx.Exec("DELETE FROM alerts_alert WHERE id = ?", id).Error
+			_, err := database.DeleteAlerts(tx, []int64{id})
+			return err
 		}
 		input, err := jsonObject(c)
 		if err != nil {
@@ -302,6 +331,13 @@ func (s *Server) bulkAlerts(c fiber.Ctx) error {
 	p := principal(c)
 	if !p.User.IsSuperuser && (p.Role == nil || !p.Role.IsSuperuser) {
 		allowed = agentScope(allowed, c).Or("al.agent_id IS NULL AND al.assigned_check_id IS NULL AND al.assigned_task_id IS NULL")
+	}
+	// Wrap the existing role OR before adding the independent origin restriction.
+	allowed = db.Table("alerts_alert al").Select("al.id").Where("al.id IN (?)", allowed)
+	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
+	allowed, err = restrictSNMPAlertOrigins(db, allowed, "al.id", sites)
+	if err != nil {
+		return err
 	}
 	// A single UPDATE preserves all-or-nothing semantics and leaves disallowed
 	// IDs untouched, like PermissionQuerySet.filter_by_role(Alert).

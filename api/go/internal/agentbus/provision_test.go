@@ -1,0 +1,190 @@
+package agentbus
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/nats-io/nats.go"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	p, err := NewProvisioner(path, "service", "service-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() []brokerUser {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Authorization struct {
+				Users []brokerUser `json:"users"`
+			} `json:"authorization"`
+		}
+		if err := json.Unmarshal(data, &config); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("credentials must be mode0600")
+		}
+		return config.Authorization.Users
+	}
+	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}, {"evil.*", "token"}, {"_INBOX.hijack", "token"}}
+	if err := p.write(creds); err != nil {
+		t.Fatal(err)
+	}
+	users := read()
+	if len(users) != 3 || users[0].Permissions != nil {
+		t.Fatalf("unexpected users: %d", len(users))
+	}
+	for _, u := range users[1:] {
+		perm := u.Permissions
+		if len(perm.Publish) != 2 || perm.Publish[0] != u.User || perm.Publish[1] != "_INBOX.>" || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
+			t.Fatal("cross-agent permissions")
+		}
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users[1].Password), []byte("token-a")); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+	if err := p.write(creds); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	if !os.SameFile(before, after) {
+		t.Fatal("unchanged sync rewrote file")
+	}
+	if err := p.write([]brokerCredential{{"agent-a", "rotated"}}); err != nil {
+		t.Fatal(err)
+	}
+	users = read()
+	if len(users) != 2 || len(p.hashes) != 2 {
+		t.Fatal("revoked agent retained")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users[1].Password), []byte("rotated")); err != nil {
+		t.Fatal(err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users[1].Password), []byte("token-a")); err == nil {
+		t.Fatal("old token retained")
+	}
+	if err := p.write(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(read()) != 1 {
+		t.Fatal("deleted agents retained")
+	}
+}
+
+// Opt-in Docker test uses its own temporary broker and random loopback port.
+func TestProvisionerBroker(t *testing.T) {
+	if os.Getenv("QDT_NATS_DOCKER_TEST") != "1" {
+		t.Skip("set QDT_NATS_DOCKER_TEST=1")
+	}
+	dir := t.TempDir()
+	p, err := NewProvisioner(filepath.Join(dir, "auth.json"), "service", "service-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}}
+	if err := p.write(creds); err != nil {
+		t.Fatal(err)
+	}
+	docker := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("rtk", append([]string{"proxy", "docker"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker %s: %v %s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	name := fmt.Sprintf("qdt-nats-provision-test-%d", time.Now().UnixNano())
+	docker("run", "-d", "--name", name, "-p", "127.0.0.1::4222", "-v", dir+":/config:ro", "nats:2.11-alpine", "-c", "/config/auth.json")
+	t.Cleanup(func() { exec.Command("rtk", "proxy", "docker", "rm", "-f", name).Run() })
+	t.Log(docker("logs", name))
+	address := docker("port", name, "4222/tcp")
+	connect := func(user, password string) (*nats.Conn, error) {
+		return nats.Connect("nats://"+address, nats.UserInfo(user, password), nats.NoReconnect(), nats.Timeout(time.Second))
+	}
+	var service *nats.Conn
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		service, err = connect("service", "service-secret")
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	a, err := connect("agent-a", "token-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if c, err := connect("agent-a", "wrong"); err == nil {
+		c.Close()
+		t.Fatal("wrong password accepted")
+	}
+	sub, err := service.SubscribeSync("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.Flush()
+	a.PublishRequest("agent-a", "agent-hello", []byte("hello"))
+	a.Flush()
+	msg, err := sub.NextMsg(time.Second)
+	if err != nil || msg.Reply != "agent-hello" {
+		t.Fatal("self telemetry failed", err)
+	}
+	sub.Unsubscribe()
+	a.Subscribe("agent-a", func(m *nats.Msg) { a.Publish(m.Reply, []byte("reply")) })
+	a.Flush()
+	response, err := service.Request("agent-a", []byte("rpc"), time.Second)
+	if err != nil || string(response.Data) != "reply" {
+		t.Fatal("RPC failed", err)
+	}
+	denied := make(chan error, 4)
+	a.SetErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err })
+	a.Subscribe("agent-b", func(*nats.Msg) {})
+	a.Publish("agent-b", []byte("forbidden"))
+	a.Flush()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-denied:
+		case <-time.After(time.Second):
+			t.Fatal("cross-agent operation not rejected")
+		}
+	}
+	if err := p.write(creds[1:]); err != nil {
+		t.Fatal(err)
+	}
+	docker("kill", "--signal=HUP", name)
+	revoked := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		c, err := connect("agent-a", "token-a")
+		if err != nil {
+			revoked = true
+			break
+		}
+		c.Close()
+	}
+	if !revoked {
+		t.Fatal("revoked credential accepted")
+	}
+	b, err := connect("agent-b", "token-b")
+	if err != nil {
+		t.Fatal("surviving credential rejected", err)
+	}
+	b.Close()
+}

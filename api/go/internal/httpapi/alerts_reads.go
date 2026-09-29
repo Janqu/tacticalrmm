@@ -35,6 +35,78 @@ func renameAlertFields(row map[string]any, fields ...string) {
 	}
 }
 
+func serializeAlertTemplate(db *gorm.DB, row map[string]any, related bool) error {
+	id := row["id"]
+	renameAlertFields(row, "action", "action_rest", "resolved_action", "resolved_action_rest")
+	for _, relation := range []struct{ field, target string }{
+		{"matrix_channels", "matrixchannel"}, {"excluded_clients", "client"},
+		{"excluded_sites", "site"}, {"excluded_agents", "agent"},
+	} {
+		ids := []int64{}
+		query := db.Table("alerts_alerttemplate_"+relation.field+" r").Where("r.alerttemplate_id = ?", id)
+		if relation.target == "client" || relation.target == "site" {
+			query = query.Joins("JOIN clients_" + relation.target + " t ON t.id = r." + relation.target + "_id").Order("t.name")
+		} else if relation.target == "agent" {
+			query = query.Order("r.agent_id")
+		} else {
+			query = query.Order("r." + relation.target + "_id")
+		}
+		if err := query.Pluck("r."+relation.target+"_id", &ids).Error; err != nil {
+			return err
+		}
+		row[relation.field] = ids
+	}
+	if related {
+		return alertTemplateRelations(db, row)
+	}
+	for _, kind := range []string{"agent", "check", "task"} {
+		enabled := false
+		for _, suffix := range []string{"email_on_resolved", "text_on_resolved", "always_email", "always_text", "always_alert", "periodic_alert_days", "email_alert_severity", "text_alert_severity", "dashboard_alert_severity"} {
+			enabled = enabled || alertTruthy(row[kind+"_"+suffix])
+		}
+		row[kind+"_settings"] = enabled
+	}
+	row["core_settings"] = any(false)
+	switch {
+	case alertTruthy(row["email_from"]):
+		row["core_settings"] = true
+	case alertTruthy(row["email_recipients"]):
+		row["core_settings"] = row["email_recipients"]
+	case alertTruthy(row["text_recipients"]):
+		row["core_settings"] = row["text_recipients"]
+	default:
+		row["core_settings"] = len(row["matrix_channels"].([]int64)) > 0
+	}
+	var count int64
+	if err := db.Table("core_coresettings").Where("alert_template_id = ?", id).Count(&count).Error; err != nil {
+		return err
+	}
+	row["default_template"] = count > 0
+	count = 0
+	for _, table := range []string{"automation_policy", "clients_client", "clients_site"} {
+		var n int64
+		if err := db.Table(table).Where("alert_template_id = ?", id).Count(&n).Error; err != nil {
+			return err
+		}
+		count += n
+	}
+	row["applied_count"] = count
+	for _, prefix := range []string{"action", "resolved_action"} {
+		table, fk := "scripts_script", row[prefix]
+		if row[prefix+"_type"] == "rest" && row[prefix+"_rest"] != nil {
+			table, fk = "core_urlaction", row[prefix+"_rest"]
+		}
+		name := ""
+		if fk != nil {
+			if err := db.Table(table).Select("name").Where("id = ?", fk).Scan(&name).Error; err != nil {
+				return err
+			}
+		}
+		row[prefix+"_name"] = name
+	}
+	return nil
+}
+
 // The serializers expose every model field. Use the same row decoder as the
 // existing core reads, then add the explicit many-to-many and computed fields.
 // ponytail: per-template queries suit small configuration lists; batch relations
@@ -67,77 +139,8 @@ func (s *Server) readAlertTemplates(c fiber.Ctx) error {
 	}
 	related := strings.HasSuffix(c.Path(), "/related/")
 	for _, row := range rows {
-		id := row["id"]
-		renameAlertFields(row, "action", "action_rest", "resolved_action", "resolved_action_rest")
-		for _, relation := range []struct{ field, target string }{
-			{"matrix_channels", "matrixchannel"}, {"excluded_clients", "client"},
-			{"excluded_sites", "site"}, {"excluded_agents", "agent"},
-		} {
-			ids := []int64{}
-			query := db.Table("alerts_alerttemplate_"+relation.field+" r").Where("r.alerttemplate_id = ?", id)
-			if relation.target == "client" || relation.target == "site" {
-				query = query.Joins("JOIN clients_" + relation.target + " t ON t.id = r." + relation.target + "_id").Order("t.name")
-			} else if relation.target == "agent" {
-				query = query.Order("r.agent_id")
-			} else {
-				query = query.Order("r." + relation.target + "_id")
-			}
-			if err := query.Pluck("r."+relation.target+"_id", &ids).Error; err != nil {
-				return err
-			}
-			row[relation.field] = ids
-		}
-		if related {
-			if err := alertTemplateRelations(db, row); err != nil {
-				return err
-			}
-			continue
-		}
-		for _, kind := range []string{"agent", "check", "task"} {
-			enabled := false
-			for _, suffix := range []string{"email_on_resolved", "text_on_resolved", "always_email", "always_text", "always_alert", "periodic_alert_days", "email_alert_severity", "text_alert_severity", "dashboard_alert_severity"} {
-				enabled = enabled || alertTruthy(row[kind+"_"+suffix])
-			}
-			row[kind+"_settings"] = enabled
-		}
-		// Python's `or` returns the recipient array, not just a bool.
-		row["core_settings"] = any(false)
-		switch {
-		case alertTruthy(row["email_from"]):
-			row["core_settings"] = true
-		case alertTruthy(row["email_recipients"]):
-			row["core_settings"] = row["email_recipients"]
-		case alertTruthy(row["text_recipients"]):
-			row["core_settings"] = row["text_recipients"]
-		default:
-			row["core_settings"] = len(row["matrix_channels"].([]int64)) > 0
-		}
-		var count int64
-		if err := db.Table("core_coresettings").Where("alert_template_id = ?", id).Count(&count).Error; err != nil {
+		if err := serializeAlertTemplate(db, row, related); err != nil {
 			return err
-		}
-		row["default_template"] = count > 0
-		count = 0
-		for _, table := range []string{"automation_policy", "clients_client", "clients_site"} {
-			var n int64
-			if err := db.Table(table).Where("alert_template_id = ?", id).Count(&n).Error; err != nil {
-				return err
-			}
-			count += n
-		}
-		row["applied_count"] = count
-		for _, prefix := range []string{"action", "resolved_action"} {
-			table, fk := "scripts_script", row[prefix]
-			if row[prefix+"_type"] == "rest" && row[prefix+"_rest"] != nil {
-				table, fk = "core_urlaction", row[prefix+"_rest"]
-			}
-			name := ""
-			if fk != nil {
-				if err := db.Table(table).Select("name").Where("id = ?", fk).Scan(&name).Error; err != nil {
-					return err
-				}
-			}
-			row[prefix+"_name"] = name
 		}
 	}
 	if c.Params("pk") != "" {
@@ -237,6 +240,9 @@ func (s *Server) readAlert(c fiber.Ctx) error {
 	row, err := readRow(db, "alerts_alert", id, false)
 	if err != nil {
 		return lookupError(err, "Alert")
+	}
+	if err := snmpAlertOriginPermission(db, c, id); err != nil {
+		return err
 	}
 	var agent alertAgentNames
 	if row["agent_id"] != nil {

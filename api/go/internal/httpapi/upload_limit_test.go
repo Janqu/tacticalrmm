@@ -1,0 +1,40 @@
+package httpapi
+
+import "testing"
+
+func TestInventoryLargeUploadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		allowed      bool
+	}{
+		{"POST", "/qdt_inventory/assets/1/attachments/", true},
+		{"PUT", "/qdt_inventory/assets/1/attachments/", false},
+		{"POST", "/qdt_inventory/assets//attachments/", false},
+		{"POST", "/qdt_inventory/assets/1/attachments/2/", false},
+		{"POST", "/qdt_inventory/assets/1/../attachments/", false},
+		{"POST", "/api/v3/checkrunner/", false},
+		{"POST", "/qdt_inventory/extract-nameplate/", true},
+		{"PUT", "/qdt_inventory/extract-nameplate/", false},
+		{"POST", "/qdt_inventory/extract-nameplate/extra/", false},
+	} {
+		if inventoryLargeUpload(tc.method, tc.path) != tc.allowed {
+			t.Fatalf("%s %s", tc.method, tc.path)
+		}
+	}
+}
+
+func TestBackupLargeUploadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		allowed      bool
+	}{
+		{"PUT", "/qdt_backup/agent/blobs/01234567-89ab-cdef-0123-456789abcdef/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/", true},
+		{"PUT", "/qdt_backup/agent/runs/1/manifest/", true},
+		{"POST", "/qdt_backup/agent/blobs/01234567-89ab-cdef-0123-456789abcdef/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/", false},
+		{"PUT", "/qdt_backup/profiles/", false},
+	} {
+		if backupLargeUpload(tc.method, tc.path) != tc.allowed {
+			t.Fatalf("%s %s", tc.method, tc.path)
+		}
+	}
+}

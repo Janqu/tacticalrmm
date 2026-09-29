@@ -837,6 +837,8 @@ class AIChatSessions(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request) -> Response:
+        if not get_core_settings().ai_chat_enabled:
+            return notify_error("AI chat is disabled")
         if not _has_perm(request, "can_list_agents"):
             raise PermissionDenied()
         sessions = AIChatSession.objects.filter(user=request.user)
@@ -846,6 +848,8 @@ class AIChatSessions(APIView):
         return Response({"sessions": serializer.data})
 
     def post(self, request: Request) -> Response:
+        if not get_core_settings().ai_chat_enabled:
+            return notify_error("AI chat is disabled")
         if not _has_perm(request, "can_list_agents"):
             raise PermissionDenied()
         title = request.data.get("title", "")
@@ -858,6 +862,8 @@ class AIChatSessionDetail(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request, pk: str) -> Response:
+        if not get_core_settings().ai_chat_enabled:
+            return notify_error("AI chat is disabled")
         if not _has_perm(request, "can_list_agents"):
             raise PermissionDenied()
         session = get_object_or_404(AIChatSession, pk=pk, user=request.user)
@@ -865,6 +871,8 @@ class AIChatSessionDetail(APIView):
         return Response(serializer.data)
 
     def delete(self, request: Request, pk: str) -> Response:
+        if not get_core_settings().ai_chat_enabled:
+            return notify_error("AI chat is disabled")
         if not _has_perm(request, "can_list_agents"):
             raise PermissionDenied()
         session = get_object_or_404(AIChatSession, pk=pk, user=request.user)
@@ -931,7 +939,11 @@ class AIChatCompletion(APIView):
             "Do not ask the user for passwords, API keys, or other secrets.\n"
             "For read-only tools you may call them directly. For tools that change state "
             "(run_command, run_script, reboot_agent, kill_process, control_service, run_checks), "
-            "you MUST ask the user for confirmation first and output the tool call only after they confirm.\n\n"
+            "you MUST ask the user for confirmation first and output the tool call only after they confirm.\n"
+            "Whole-disk wipes, root-level mass deletion, and ransomware precursors (deleting "
+            "shadow copies or backup catalogs, disabling recovery) are hard-blocked in run_command, "
+            "run_script_code and save_script and will fail even after confirmation - do not retry "
+            "them differently worded, tell the user it is refused.\n\n"
             "Available tools:\n" + "\n".join(tool_descriptions)
         )
 
@@ -1077,6 +1089,9 @@ class AIChatCompletion(APIView):
             )
 
     def post(self, request: Request) -> Response:
+        if not get_core_settings().ai_chat_enabled:
+            return notify_error("AI chat is disabled")
+
         # tools run as the calling user, but the feature itself still wants a
         # baseline permission - a role-less account must not reach the LLM at all
         if not _has_perm(request, "can_list_agents"):

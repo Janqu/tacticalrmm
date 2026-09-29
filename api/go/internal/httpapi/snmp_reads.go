@@ -81,6 +81,14 @@ func (s *Server) snmpDeviceQuery(c fiber.Ctx, filtered bool) (*gorm.DB, error) {
 	return query, nil
 }
 
+const snmpDeviceSelect = `d.id, d.probe_agent_id, probe.hostname AS probe_agent_name,
+		d.site_id, x.name AS site_name, parent.name AS client_name,
+		d.name, d.device_type, d.ip, d.port, d.community, d.enabled, d.description,
+		d.offline_minutes, d.metric_map, d.thresholds, d.email_alerts,
+		d.model_name, d.serial, d.last_seen, d.last_error, d.switch_snapshot,
+		COALESCE((SELECT jsonb_agg(m.matrixchannel_id ORDER BY m.matrixchannel_id)
+		FROM qdt_snmp_snmpdevice_matrix_channels m WHERE m.snmpdevice_id = d.id), '[]'::jsonb) AS matrix_channels`
+
 func (s *Server) listSNMPDevices(c fiber.Ctx) error {
 	query, err := s.snmpDeviceQuery(c, true)
 	if err != nil {
@@ -88,13 +96,7 @@ func (s *Server) listSNMPDevices(c fiber.Ctx) error {
 	}
 	query = query.Joins("LEFT JOIN agents_agent probe ON probe.id = d.probe_agent_id")
 	rows := []snmpDeviceRow{}
-	err = query.Select(`d.id, d.probe_agent_id, probe.hostname AS probe_agent_name,
-		d.site_id, x.name AS site_name, parent.name AS client_name,
-		d.name, d.device_type, d.ip, d.port, d.community, d.enabled, d.description,
-		d.offline_minutes, d.metric_map, d.thresholds, d.email_alerts,
-		d.model_name, d.serial, d.last_seen, d.last_error, d.switch_snapshot,
-		COALESCE((SELECT jsonb_agg(m.matrixchannel_id ORDER BY m.matrixchannel_id)
-		FROM qdt_snmp_snmpdevice_matrix_channels m WHERE m.snmpdevice_id = d.id), '[]'::jsonb) AS matrix_channels`).
+	err = query.Select(snmpDeviceSelect).
 		Order("parent.name, x.name, d.name").Find(&rows).Error
 	if err != nil {
 		return err
@@ -158,7 +160,14 @@ func (s *Server) listSNMPAlerts(c fiber.Ctx) error {
 		return err
 	}
 	rows := []snmpAlertRow{}
-	err = query.Joins("JOIN qdt_snmp_snmpalert a ON a.device_id = d.id").
+	query = query.Joins("JOIN qdt_snmp_snmpalert a ON a.device_id = d.id")
+	db := s.DB.WithContext(c.Context())
+	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
+	query, err = restrictSNMPAlertOrigins(db, query, "a.alert_id", sites)
+	if err != nil {
+		return err
+	}
+	err = query.
 		Select(`a.device_id AS device, d.name AS device_name, parent.name AS client_name,
 			x.name AS site_name, a.metric, a.severity, a.created_time`).
 		Order("a.id").Find(&rows).Error

@@ -54,6 +54,11 @@ func (s *Server) snmpSiteProbe(c fiber.Ctx) error {
 	if siteCount == 0 {
 		return lookupError(gorm.ErrRecordNotFound, "Site")
 	}
+	return s.snmpProbeStatus(c, id, nil)
+}
+
+func (s *Server) snmpProbeStatus(c fiber.Ctx, id int64, assigned *int64) error {
+	db := s.DB.WithContext(c.Context())
 	agents := []agentListRow{}
 	if err := db.Table("agents_agent").Select("id, hostname, monitoring_type, last_seen, offline_time, overdue_time").
 		Where("site_id = ?", id).Order("hostname").Find(&agents).Error; err != nil {
@@ -76,8 +81,18 @@ func (s *Server) snmpSiteProbe(c fiber.Ctx) error {
 		Enabled bool
 		Actions json.RawMessage
 	}
+	taskName := "QDT SNMP Poller"
+	if assigned != nil {
+		var count int64
+		if err := db.Table("autotasks_automatedtask").Where("name=? AND agent_id=?", taskName, *assigned).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			taskName = fmt.Sprintf("QDT SNMP Poller - Agent %d", *assigned)
+		}
+	}
 	if err := db.Table("autotasks_automatedtask t").Select("t.id, t.agent_id, t.enabled, t.actions").
-		Joins("JOIN agents_agent a ON a.id = t.agent_id").Where("t.name = ? AND a.site_id = ?", "QDT SNMP Poller", id).
+		Joins("JOIN agents_agent a ON a.id = t.agent_id").Where("t.name = ? AND a.site_id = ?", taskName, id).
 		Order("t.id").Limit(1).Find(&task).Error; err != nil {
 		return err
 	}
@@ -113,9 +128,18 @@ func (s *Server) snmpSiteProbe(c fiber.Ctx) error {
 		return err
 	}
 	ready := script.ID != 0 && snmpProbeScriptCurrent(script.ScriptBody) && key.Ready && task.ID != 0 && task.Enabled &&
-		configured != nil && agentStatus(configured, now) == "online" && snmpProbeArgsReady(task.Actions, id)
+		configured != nil && (assigned == nil || task.AgentID == *assigned) && agentStatus(configured, now) == "online" && snmpProbeArgsReady(task.Actions, id)
 	out := fiber.Map{"agents": choices, "agent_id": nil, "script": script.ID != 0, "api_key": key.Ready,
 		"needs_repair": !ready, "online_agent": nil, "task": nil}
+	if assigned != nil {
+		candidate = nil
+		for i := range agents {
+			if agents[i].ID == *assigned {
+				candidate = &agents[i]
+				break
+			}
+		}
+	}
 	if candidate != nil {
 		out["online_agent"] = candidate.Hostname
 	}

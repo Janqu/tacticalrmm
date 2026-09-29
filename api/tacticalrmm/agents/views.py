@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from agents.utils import get_agent_url
+from alerts.models import MatrixChannel
 from core.models import CoreSettings
 from core.permissions import RunServerScriptPerms
 from core.tasks import sync_mesh_perms_task
@@ -65,7 +66,7 @@ from winupdate.models import WinUpdate, WinUpdatePolicy
 from winupdate.serializers import WinUpdatePolicySerializer
 from winupdate.tasks import bulk_check_for_updates_task, bulk_install_updates_task
 
-from .models import Agent, AgentCustomField, AgentHistory, Note
+from .models import Agent, AgentCustomField, AgentHistory, Note, PushToken
 from .permissions import (
     AgentHistoryPerms,
     AgentNotesPerms,
@@ -139,6 +140,16 @@ class GetAgents(APIView):
                     Prefetch(
                         "custom_fields",
                         queryset=AgentCustomField.objects.select_related("field"),
+                    ),
+                    Prefetch(
+                        "matrix_channels",
+                        queryset=MatrixChannel.objects.filter(enabled=True),
+                        to_attr="enabled_matrix_channels",
+                    ),
+                    Prefetch(
+                        "alert_template__matrix_channels",
+                        queryset=MatrixChannel.objects.filter(enabled=True),
+                        to_attr="enabled_matrix_channels",
                     ),
                 )
                 .annotate(
@@ -235,6 +246,7 @@ class GetUpdateDeleteAgent(APIView):
                 "block_policy_inheritance",  # TODO separate this
                 "monitoring_type",
                 "description",
+                "matrix_channels",
                 "overdue_email_alert",
                 "overdue_text_alert",
                 "overdue_dashboard_alert",
@@ -857,6 +869,33 @@ def install_agent(request):
             response = HttpResponse(fp.read(), content_type="text/plain")
             response["Content-Disposition"] = "attachment; filename=rmm-installer.ps1"
             return response
+
+
+class PushTokenView(APIView):
+    """Registers/unregisters this account's mobile-app FCM device token."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request) -> Response:
+        token = request.data.get("token")
+        if not token:
+            return notify_error("token is required")
+        PushToken.objects.update_or_create(
+            token=token,
+            defaults={
+                "user": request.user,
+                "platform": request.data.get("platform", ""),
+            },
+        )
+        return Response("ok")
+
+    def delete(self, request) -> Response:
+        token = request.data.get("token")
+        if token:
+            # scoped to the calling user -- a token value alone must not
+            # let one account delete another user's registration
+            PushToken.objects.filter(token=token, user=request.user).delete()
+        return Response("ok")
 
 
 class FreebsdAgentDownload(APIView):

@@ -1,0 +1,39 @@
+package httpapi
+
+import (
+	"github.com/gofiber/fiber/v3"
+	"gorm.io/gorm"
+)
+
+func snmpAlertContextAvailable(db *gorm.DB) (bool, error) {
+	var exists bool
+	err := db.Raw("SELECT to_regclass('qdt_snmp_alert_context') IS NOT NULL").Scan(&exists).Error
+	return exists, err
+}
+
+// An alert's original site remains authoritative after recovery, device deletion
+// or a move of its fallback agent. Migration 011 is required before SNMP ingest;
+// older databases without native SNMP alerts keep their existing authorization.
+func restrictSNMPAlertOrigins(db, query *gorm.DB, alertID string, sites *gorm.DB) (*gorm.DB, error) {
+	exists, err := snmpAlertContextAvailable(db)
+	if err != nil || !exists {
+		return query, err
+	}
+	return query.Where("(NOT EXISTS (SELECT 1 FROM qdt_snmp_alert_context origin WHERE origin.alert_id="+alertID+") OR EXISTS (SELECT 1 FROM qdt_snmp_alert_context origin WHERE origin.alert_id="+alertID+" AND origin.site_id IN (?)))", sites), nil
+}
+
+func snmpAlertOriginPermission(db *gorm.DB, c fiber.Ctx, id int64) error {
+	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
+	query, err := restrictSNMPAlertOrigins(db, db.Table("alerts_alert al").Where("al.id=?", id), "al.id", sites)
+	if err != nil {
+		return err
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return errForbidden()
+	}
+	return nil
+}

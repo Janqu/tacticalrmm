@@ -1,0 +1,140 @@
+package agentbus
+
+import (
+	"context"
+	"github.com/nats-io/nats.go"
+	"github.com/ugorji/go/codec"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"os"
+	"testing"
+	"time"
+)
+
+func telemetryMessage(t *testing.T, mode string, value any) *nats.Msg {
+	t.Helper()
+	var data []byte
+	if err := codec.NewEncoderBytes(&data, new(codec.MsgpackHandle)).Encode(value); err != nil {
+		t.Fatal(err)
+	}
+	return &nats.Msg{Subject: "agent-test", Reply: mode, Data: data}
+}
+func TestTelemetryWireAndValidation(t *testing.T) {
+	hello := struct {
+		Agentid string `json:"agent_id"`
+		Version string `json:"version"`
+	}{"agent-test", "2.11.0"}
+	updates, err := telemetryUpdates(telemetryMessage(t, "agent-hello", hello))
+	if err != nil || updates["version"] != "2.11.0" {
+		t.Fatalf("wire: %v %v", updates, err)
+	}
+	if seen, ok := updates["last_seen"].(time.Time); !ok || time.Since(seen) > time.Second {
+		t.Fatal("missing heartbeat")
+	}
+	info := map[string]any{"agent_id": "agent-test", "hostname": "host", "operating_system": "Linux", "plat": "linux", "logged_in_username": "None", "goarch": "amd64", "total_ram": 15.8, "boot_time": int64(1700000000), "needs_reboot": false}
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil || updates["total_ram"] != int64(16) {
+		t.Fatalf("info: %v %v", updates, err)
+	}
+	if _, ok := updates["last_logged_in_user"]; ok {
+		t.Fatal("overwriting last user")
+	}
+	for _, tc := range []struct {
+		mode    string
+		payload map[string]any
+		valid   bool
+	}{
+		{"agent-disks", map[string]any{"disks": []any{map[string]any{"device": "/", "fstype": "ext4", "total": "100 GB", "used": "20 GB", "free": "80 GB", "percent": 20}}}, true},
+		{"agent-winsvc", map[string]any{"services": []any{map[string]any{"name": "sshd", "status": "running"}}}, true},
+		{"agent-wmi", map[string]any{"wmi": map[string]any{"cpu": []any{"CPU"}}}, true},
+		{"agent-publicip", map[string]any{"public_ip": "2001:db8::1"}, true},
+		{"agent-publicip", map[string]any{"public_ip": "bad"}, false},
+		{"agent-disks", map[string]any{"disks": "bad"}, false},
+		{"agent-hello", map[string]any{"version": 4}, false},
+		{"agent-wmi", map[string]any{"wmi": []any{}}, false},
+	} {
+		tc.payload["agent_id"] = "agent-test"
+		_, err := telemetryUpdates(telemetryMessage(t, tc.mode, tc.payload))
+		if (err == nil) != tc.valid {
+			t.Fatalf("%s valid=%v: %v", tc.mode, tc.valid, err)
+		}
+	}
+	msg := telemetryMessage(t, "agent-hello", hello)
+	msg.Subject = "other"
+	if _, err := telemetryUpdates(msg); err == nil {
+		t.Fatal("mismatch accepted")
+	}
+	msg.Subject = "agent-test"
+	msg.Data = append(msg.Data, 0)
+	if _, err := telemetryUpdates(msg); err == nil {
+		t.Fatal("trailing bytes accepted")
+	}
+	msg.Data = make([]byte, maxReplyBytes+1)
+	if _, err := telemetryUpdates(msg); err == nil {
+		t.Fatal("oversize accepted")
+	}
+	msg.Reply = "_INBOX.rpc"
+	if updates, err := telemetryUpdates(msg); updates != nil || err != nil {
+		t.Fatal("RPC parsed")
+	}
+	info["total_ram"] = -1
+	if _, err := telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info)); err == nil {
+		t.Fatal("negative RAM accepted")
+	}
+}
+func TestTelemetryPostgres(t *testing.T) {
+	if os.Getenv("TRMM_TELEMETRY_TEST_POSTGRES") != "1" {
+		t.Skip("set TRMM_TELEMETRY_TEST_POSTGRES=1 for disposable local PostgreSQL")
+	}
+	db, err := gorm.Open(postgres.Open("postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`CREATE TEMP TABLE agents_agent(id int,agent_id text,version text,last_seen timestamptz,disks jsonb) ON COMMIT DROP`,
+		`CREATE TEMP TABLE accounts_user(id int,agent_id int,username text,is_active bool,is_superuser bool,is_staff bool,is_installer_user bool) ON COMMIT DROP`,
+		`CREATE TEMP TABLE authtoken_token(user_id int,key text) ON COMMIT DROP`,
+		`INSERT INTO agents_agent VALUES(1,'agent-test','old',NULL,NULL),(2,'disabled','old',NULL,NULL),(3,'unregistered','old',NULL,NULL)`,
+		`INSERT INTO accounts_user VALUES(1,1,'agent-test',true,false,false,false),(2,2,'disabled',false,false,false,false)`,
+		`INSERT INTO authtoken_token VALUES(1,'test-token'),(2,'test-token-2')`,
+	} {
+		if err := tx.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"agent-test", "disabled", "unregistered"} {
+		if err := storeTelemetry(context.Background(), tx, id, map[string]any{"version": "new", "last_seen": time.Now(), "disks": `[{"device":"/"}]`}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var versions []string
+	if err := tx.Table("agents_agent").Order("id").Pluck("version", &versions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 3 || versions[0] != "new" || versions[1] != "old" || versions[2] != "old" {
+		t.Fatalf("authorization: %v", versions)
+	}
+	if err := tx.Exec(`DELETE FROM authtoken_token WHERE user_id=1`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := storeTelemetry(context.Background(), tx, "agent-test", map[string]any{"version": "revoked"}); err != nil {
+		t.Fatal(err)
+	}
+	var version string
+	if err := tx.Table("agents_agent").Select("version").Where("id=1").Scan(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	if version != "new" {
+		t.Fatal("revoked accepted")
+	}
+}

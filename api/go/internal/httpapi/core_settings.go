@@ -291,6 +291,7 @@ func sameJSON(a, b map[string]any) bool {
 // Django's permission classes treat HEAD like a non-GET method (the edit
 // permission), which requireRead reproduces.
 func (s *Server) coreRoutes(app *fiber.App) {
+	app.Post("/core/emailtest/", s.authenticate, require("can_edit_core_settings"), s.emailTest)
 	rm := []string{fiber.MethodGet, fiber.MethodHead}
 	app.Add(rm, "/core/settings/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.getCoreSettings)
 	app.Put("/core/settings/", s.authenticate, require("can_edit_core_settings"), s.updateCoreSettings)

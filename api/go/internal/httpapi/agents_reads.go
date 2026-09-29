@@ -36,6 +36,7 @@ func (s *Server) registerAgentReads(app *fiber.App) {
 	app.Add([]string{fiber.MethodPut, fiber.MethodDelete}, "/agents/notes/"+pk+"/", s.authenticate, s.writeAgentNote)
 	app.Add(read, "/agents/:agent_id/history/", s.authenticate, s.agentHistory(false))
 	app.Add(read, "/agents/:agent_id/notes/", s.authenticate, s.agentNotes)
+	app.Add(read, "/agents/:agent_id/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.agentDetail)
 }
 
 func agentID(c fiber.Ctx) (string, error) {
@@ -531,13 +532,17 @@ func pageSize(c fiber.Ctx) int64 {
 
 func pageNumber(c fiber.Ctx, pages int64) (int64, error) {
 	raw, ok := lastQuery(c, "page")
-	if !ok {
+	if !ok || raw == "" {
 		return 1, nil
 	}
 	if raw == "last" {
 		return pages, nil
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	integer, valid := registryPage(raw)
+	if !valid {
+		return 0, fiber.NewError(404, "Invalid page.")
+	}
+	n, err := integer.Int64()
 	if err != nil || n < 1 || n > pages {
 		return 0, fiber.NewError(404, "Invalid page.")
 	}

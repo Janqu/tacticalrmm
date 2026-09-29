@@ -130,9 +130,123 @@ func run(logger *slog.Logger) error {
 	scriptConfig.Origins, scriptConfig.Login = origins, login
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus
 	scriptConfig.LatestAgentVersion = os.Getenv("LATEST_AGENT_VER")
-	app := httpapi.New(db, logger, scriptConfig)
+	scriptConfig.AgentAPIURL = os.Getenv("AGENT_API_URL")
+	scriptConfig.AgentArtifactBaseURL = os.Getenv("AGENT_ARTIFACT_BASE_URL")
+	scriptConfig.InventoryAttachmentKeyFile = os.Getenv("QDT_INVENTORY_ATTACHMENT_KEY_FILE")
+	backupS3 := httpapi.BackupS3Config{
+		Endpoint: os.Getenv("QDT_BACKUP_S3_ENDPOINT"), Region: os.Getenv("QDT_BACKUP_S3_REGION"),
+		Bucket: os.Getenv("QDT_BACKUP_S3_BUCKET"), AccessKey: os.Getenv("QDT_BACKUP_S3_ACCESS_KEY"),
+		SecretKey: os.Getenv("QDT_BACKUP_S3_SECRET_KEY"), Prefix: os.Getenv("QDT_BACKUP_S3_PREFIX"),
+	}
+	if backupS3.Enabled() {
+		if !backupS3.Valid() {
+			return errConfiguration
+		}
+		scriptConfig.BackupS3 = &backupS3
+	}
+	if value := os.Getenv("QDT_TASK_DISPATCH_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.TaskDispatchEnabled = enabled
+		if enabled && bus == nil {
+			return errConfiguration
+		}
+	}
+	if value := os.Getenv("QDT_MATRIX_DELIVERIES_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.MatrixDeliveriesEnabled = enabled
+	}
+	if value := os.Getenv("QDT_EMAIL_DELIVERIES_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.EmailDeliveriesEnabled = enabled
+	}
+	if value := os.Getenv("QDT_PUSH_DELIVERIES_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.PushDeliveriesEnabled = enabled
+		if enabled {
+			sender, err := httpapi.NewPushSender(os.Getenv("QDT_FIREBASE_CREDENTIALS_FILE"))
+			if err != nil || sender == nil {
+				return errConfiguration
+			}
+			scriptConfig.PushSender = sender
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if path := os.Getenv("NATS_AUTH_CONFIG"); path != "" {
+		if bus == nil {
+			return errConfiguration
+		}
+		provisioner, err := agentbus.NewProvisioner(path, bus.User, bus.Password)
+		if err != nil {
+			return errConfiguration
+		}
+		if err := provisioner.Sync(ctx, db); err != nil {
+			return err
+		}
+		go provisioner.Run(ctx, db, logger)
+	}
+	if os.Getenv("AGENT_TELEMETRY") == "true" {
+		if bus == nil {
+			return errConfiguration
+		}
+		go func() {
+			for ctx.Err() == nil {
+				if err := bus.RunTelemetry(ctx, db, logger); err != nil && ctx.Err() == nil {
+					logger.Error("telemetry connection failed; retrying")
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+			}
+		}()
+	}
+	app := httpapi.New(db, logger, scriptConfig)
+	if scriptConfig.TaskDispatchEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, TaskDispatchEnabled: true}
+		go func() {
+			if err := worker.RunTaskDispatch(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("Task dispatch worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.MatrixDeliveriesEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: true}
+		go func() {
+			if err := worker.RunMatrixDeliveries(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("Matrix delivery worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.EmailDeliveriesEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, EmailDeliveriesEnabled: true}
+		go func() {
+			if err := worker.RunEmailDeliveries(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("SMTP delivery worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.PushDeliveriesEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, PushDeliveriesEnabled: true, PushSender: scriptConfig.PushSender}
+		go func() {
+			if err := worker.RunPushDeliveries(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("Push delivery worker stopped")
+			}
+		}()
+	}
 	address := os.Getenv("LISTEN_ADDR")
 	if address == "" {
 		address = "127.0.0.1:8080"

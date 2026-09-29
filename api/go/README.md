@@ -59,7 +59,7 @@ active-user checks, role permissions and these method/path combinations:
 | GET, HEAD | `/alerts/templates/`, `/alerts/templates/<int:pk>/`, `/alerts/templates/<int:pk>/related/` |
 | GET, HEAD, PUT, DELETE | `/alerts/<int:pk>/` |
 | POST | `/alerts/bulk/` |
-| PATCH | `/alerts/` |
+| POST, PATCH | `/alerts/` |
 | GET, HEAD | `/checks/`, `/checks/<int:pk>/`, `/automation/policies/<int:policy>/checks/` |
 | PATCH | `/checks/<int:pk>/history/` |
 | GET, HEAD | `/automation/checks/<int:check>/status/` |
@@ -98,6 +98,8 @@ active-user checks, role permissions and these method/path combinations:
 | PATCH | `/api/v3/<pk>/<agentid>/histresult/` (plain command/script results; DRF agent token) |
 | POST | `/agents/notes/` |
 | PUT, DELETE | `/agents/notes/<int:pk>/` |
+| POST, DELETE | `/agents/push-token/` |
+| POST | `/core/emailtest/` |
 
 The account and client/site GET routes also serve HEAD, with Django's existing permission behavior.
 Unimplemented routes currently return 404. No Python proxy or placeholder
@@ -698,7 +700,8 @@ not the full v3/v4 API.
 contracts; the default CI suite includes them.
 
 See [MIGRATION_NEXT.md](MIGRATION_NEXT.md) for the dependency-ordered execution,
-publish, update and scheduler workstreams. These later slices remain pending.
+publish, update and scheduler plan; [MIGRATION_WORKSTREAMS.md](MIGRATION_WORKSTREAMS.md)
+tracks implemented slices and remaining work.
 
 Single-agent raw commands support a validated 1–180 second execution timeout,
 with a 190-second HTTP budget. Their history row commits before the NATS request
@@ -751,7 +754,7 @@ execution, including when there is no subscriber. Fake-peer failure tests and
 an opt-in local-broker test cover this behavior; existing Request tests remain
 enabled.
 
-`cmd/scheduled-jobs` provides one bounded, DB-only job:
+`cmd/scheduled-jobs` provides bounded one-shot jobs:
 
 ```sh
 go build -o /tmp/tacticalrmm-go-jobs ./cmd/scheduled-jobs
@@ -760,6 +763,12 @@ go build -o /tmp/tacticalrmm-go-jobs ./cmd/scheduled-jobs
 # Optional NATS_URL/NATS_USER/NATS_PASSWORD for scan publication:
 /tmp/tacticalrmm-go-jobs --job auto-approve-win-updates --dry-run
 ```
+
+The Docker image includes the same program at `/app/qdt-rmm-jobs`. From the
+repository root, `docker compose --profile jobs run --rm jobs` previews SNMP
+retention; append `--job <name> --dry-run` to select another preview. This opt-in
+service installs no recurring scheduler. See the root README for fresh-database
+initialization and existing-volume migration requirements.
 
 Without `--dry-run`, `resolve-pending-actions` completes pending `agentupdate`
 rows only when the agent's normalized PEP 440 version equals the configured
@@ -893,6 +902,472 @@ still create duplicate site/client values; existing duplicates are rejected.
 Use `--script-collectors-only` with the local `--nats-url` for 173 contracts,
 including simultaneous writes to absent site/client values and duplicate rejection.
 
+### Alert snooze expiry and retention jobs
+
+Three database-only Celery jobs are available as explicit one-shot commands:
+
+```sh
+go run ./cmd/scheduled-jobs --job unsnooze-alerts --dry-run
+go run ./cmd/scheduled-jobs --job unsnooze-alerts
+go run ./cmd/scheduled-jobs --job prune-agent-history --older-than-days 30 --dry-run
+go run ./cmd/scheduled-jobs --job prune-agent-history --older-than-days 30
+go run ./cmd/scheduled-jobs --job prune-resolved-alerts --older-than-days 30 --dry-run
+go run ./cmd/scheduled-jobs --job prune-resolved-alerts --older-than-days 30
+```
+
+All use `DATABASE_URL`, support `--now` for an explicit RFC3339 clock, and report
+eligible/updated counts as JSON. Unsnooze clears both snooze fields only for snoozed
+alerts whose non-null deadline is at or before now, matching
+`alerts.tasks.unsnooze_alerts`. History retention matches
+`agents.tasks.prune_agent_history`: only rows strictly older than the cutoff are
+deleted. The retention argument is required; zero explicitly deletes all past
+history, while negative or out-of-range values fail. Dry-run only counts rows.
+
+`prune-resolved-alerts` matches `alerts.tasks.prune_resolved_alerts`: only resolved
+alerts whose original `alert_time` is strictly older than the cutoff are removed.
+A recent `resolved_on` does not protect an old alert; null `alert_time` remains.
+Associated Matrix deliveries are deleted, SNMP links are set to null, and native
+SMTP/Matrix queue rows cascade. The same relationship cleanup serves API deletion.
+
+Each execution is atomic with a 30-second timeout. Alert pruning locks batches of
+up to 1000 IDs inside one transaction; locked alerts are skipped until a later run.
+Any failure rolls back all batches and related changes. Dry-run counts all eligible
+alerts, including locked rows; live counts reflect actual deletions. Concurrent
+executions cannot count the same change twice. No new schema is needed.
+These commands do not install schedules. Replace the corresponding Python
+scheduler entries at handover; production scheduling has not been changed.
+`compare_django.py --housekeeping-only --jobs-binary /path/to/scheduled-jobs`
+checks 24 Django state, cutoff, dry-run, repeat, concurrency, invalid-input,
+relationship cleanup, deferred-constraint rollback, locked-row and multi-batch cases.
+
+### Inventory device profiles
+
+Inventory profiles support list/detail and POST/PUT/PATCH under
+`/qdt_inventory/profiles/`. As in Django, DELETE is not offered. Reads are scoped
+to visible customer sites; writes require site-management permission and access
+to every site of the customer. The customer of an existing profile is immutable,
+and a profile assigned to assets cannot change its category. Updates require
+`expected_version`; concurrent edits return 409 instead of overwriting changes.
+Names are unique per customer, defaults accept bounded text fields, and profile
+writes do not create asset audit events. `compare_django.py --inventory-profiles-only`
+compares responses and stored records with Django in 97 contracts.
+
+### Nameplate extraction
+
+`POST /qdt_inventory/extract-nameplate/` accepts a multipart `image` for users
+with site-management permission. It returns suggested manufacturer/model/serial,
+MAC, manufacture date, notes and category fields; it never saves an asset.
+The configured Open AI or MiniMax token and model come from existing global
+settings. Calls use fixed HTTPS completion endpoints with a 60-second timeout,
+no redirects and a bounded response. No provider SDK is added.
+
+Uploads are limited to 10 MiB and must decode as JPEG, PNG, GIF or WebP; the latter
+uses the official `golang.org/x/image/webp` decoder. A 40-megapixel ceiling and one
+concurrent decode per process bound image allocation (up to roughly 320 MB for
+16-bit PNG before HTTP buffers). Account for this memory requirement before
+activation. Requests are limited atomically through Redis to ten per user per
+minute; configure the shared cache through `DJANGO_CACHE_REDIS_URL`. Missing
+Redis configuration or a cache failure prevents a provider call. Unlike Python's cache increment
+race, parallel requests share one expiring counter. Mixed Python/Go deployment
+uses separate counters, so hand over this route to one backend for a single limit.
+Provider errors and outputs redact the configured token. Invalid/multiple JSON
+objects, oversized responses and non-success HTTP statuses are rejected.
+
+`compare_django.py --inventory-nameplate-only` uses mocked Python responses and
+local Go HTTP/provider tests: 20 response/payload contracts plus Redis concurrency,
+image-limit and transport safety checks. It does not send images or credentials to an AI
+service. The existing 4 MiB limit for ordinary JSON requests remains in place;
+nameplate/attachment upload routes allow the bounded multipart envelope.
+
+### SNMP probe configuration
+
+`GET/HEAD /qdt_snmp/probe/<agentid>/devices/` returns enabled devices assigned to
+that probe at its site. The first site's `QDT SNMP Poller` task also owns devices
+without an explicit probe assignment, matching Python. The response includes
+SNMP communities because the polling script requires them, and is marked
+`Cache-Control: no-store`.
+
+Only an active, unexpired `X-API-KEY` with both username and key name equal to
+`snmp-probe-<site-id>` can use this route. The account also needs site-read and
+agent-scope permission; dashboard tokens and ordinary administrator keys do not
+cross this boundary. `compare_django.py --snmp-probe-devices-only` checks
+27 credential, role/site scope and device-assignment contracts. Configuration reads do not
+provision a poller. The native setup endpoints below perform that work.
+
+### SNMP history, counters and custom presets
+
+`GET/HEAD /qdt_snmp/devices/<id>/readings/` returns measurements within `days`
+(default 30, range 1–365), optionally filtered by an exact `metric` value.
+`GET/HEAD /qdt_snmp/devices/<id>/counters/` returns the latest `months` of
+`pages.total` counters (default 12, range 1–36). Monthly deltas use the full
+series so the first returned month retains its baseline. Counter drops mark a
+reset, missing months leave a gap, and neither becomes negative page usage.
+Both routes enforce device-site permissions and preserve Django response shapes.
+
+`POST /qdt_snmp/presets/` creates a custom preset and
+`DELETE /qdt_snmp/presets/<id>/` removes one. Both require site management and
+core-settings editing permission. Presets remain global configuration; built-in
+presets are unchanged. Metric maps and thresholds are validated before saving.
+Focused comparisons: `--snmp-history-only` (74 contracts) and
+`--snmp-presets-only` (93 contracts).
+
+### SNMP device discovery
+
+`POST /qdt_snmp/discover/` runs the embedded release probe through the existing
+NATS agent transport. It requires site management, script execution and access
+to the selected site and probe agent. Masked communities are resolved only from
+a device at that site and then revalidated. The request never expands supplied
+arguments as server templates.
+
+A shared Redis lease permits one active discovery per user. Token-checked cleanup
+cannot remove a newer lease; the lease also expires if the API process exits.
+Missing or unavailable Redis returns 503 before agent dispatch.
+Agent execution is bounded to 120 seconds and the transport wait to 125 seconds.
+The NATS decoder enforces its existing one-MiB response and 64-level nesting limits.
+Community secrets are fully removed from audit data and parsed responses,
+including map keys and escaped JSON content, instead of retaining Django's suffix.
+The 55 contracts use mocked Django execution and an isolated NATS responder;
+`--snmp-discover-only --nats-url nats://127.0.0.1:54222` never contacts a real probe.
+
+### SNMP poller provisioning
+
+`POST /qdt_snmp/sites/<id>/probe/` creates or repairs the site's poller. Its optional
+`agent_id` selects an online agent at that site. `GET/HEAD/POST
+/qdt_snmp/devices/<id>/probe/` reads or repairs a device's assigned probe. Device
+create/update also provisions when an explicit probe is assigned or no site
+poller exists; setup failures return `probe_warning` without losing the saved device.
+Provisioning requires site management, script execution and access to the chosen
+agent. The polling URL comes from configured `AGENT_API_URL`, never request headers.
+Django Redis cache access is required to invalidate repaired service roles.
+
+A site-locked transaction maintains a minimal login-blocked service identity,
+a site-specific API key/KV value, the embedded release poller script, and its
+five-minute task. Valid keys remain stable, expired keys rotate, and reserved
+identities already used by other accounts are rejected. A shared script lock
+prevents duplicates across simultaneous site setups; tests compare embedded bytes
+with the Python probe source. Repair only accepts existing identities with an
+unusable password, blocked dashboard login and the matching dedicated role.
+
+No agent RPC runs inside the provisioning request. Windows installation uses
+`sync-windows-tasks` (migration 009); Linux/macOS execution uses
+`run-scheduled-tasks` (migration 010). Both jobs must be explicitly scheduled during
+handover. Daily POSIX repetitions now honor the `5M/1D` interval rather than
+running that poller only once daily. Minute claims prevent duplicate publication.
+Windows rehoming and repairs with outstanding/uncertain claims return a conflict;
+name-only remote deletion cannot safely remove a schedule another writer may recreate.
+POSIX rehoming is allowed only without unresolved execution attempts.
+
+`compare_django.py --snmp-provision-only` checks HTTP/DB parity, permissions,
+credential isolation, repair and concurrency in 63 contracts (36 Django comparisons),
+with no real agent execution.
+`TRMM_SNMP_PROVISION_TEST=1 TRMM_SNMP_PROVISION_TASK_TEST=1 go test -race ./internal/httpapi -run 'TestSNMPProvision|TestSNMPDailyRepetitions'`
+checks the identity/task transactions and scheduler boundaries independently.
+
+### SNMP measurement ingestion
+
+`POST /qdt_snmp/probe/<agentid>/devices/` uses the same dedicated probe credentials
+and assignment rules. A poll accepts at most 1,000 devices, 64 metrics per device,
+and validated switch snapshots with at most 256 rows per table. Measurements,
+device state, threshold/unreachable alarm transitions and enabled notification
+queues commit together. Device locks and an assignment recheck prevent stale
+polls from writing to reassigned devices. Null readings are stored without
+changing threshold alarms; absent metrics do not recover existing alarms.
+
+Apply `migrations/011_snmp_alert_context.sql` before enabling native ingest.
+Every newly raised alarm keeps its original site after recovery or device deletion.
+Alert reads, lists, changes, bulk actions and reports enforce this origin in
+addition to existing agent permissions. Client filters use the original site.
+Deleting the original site leaves its alerts inaccessible, including to superusers;
+the retained origin never becomes a global alert.
+SMTP, Matrix and push use the existing opt-in delivery workers; Matrix uses the
+SNMP device's explicit channels and supports recovery, SMTP sends only new alarms.
+Workers recheck the original device/site before delivery. No Python notification
+backlog is adopted; resolving an old alarm without native origin context does
+not enqueue a native recovery notification.
+
+`--snmp-probe-ingest-only`, `--snmp-ingest-validation-only` and
+`--snmp-alert-scope-only` in `compare_django.py` cover lifecycle, serializer and
+origin authorization contracts (49 lifecycle comparisons, 155 serializer vectors
+and 109 origin authorization checks).
+`TRMM_SNMP_NOTIFICATIONS_TEST=1 go test -race ./internal/httpapi -run TestSNMPNotificationsPostgres`
+uses local transport mocks.
+Native ingest rejects NUL strings before PostgreSQL and scopes agentless alarms
+to their origin instead of reproducing the Python global push behavior.
+
+### Inventory sources, imports and history
+
+`GET/HEAD /qdt_inventory/sources/?site=<id>` lists visible site agents and SNMP
+sources with their existing asset link. `GET/HEAD /qdt_inventory/from-agent/<agent_id>/`
+and `/qdt_inventory/from-snmp/<id>/` return the linked visible asset. Asset history
+at `/qdt_inventory/assets/<id>/history/` uses the same visibility checks and
+50-row pagination, ordered by newest event first. Detailed asset responses include
+reported agent hardware and switch interface/PoE data; list responses stay compact.
+Agent detail reuses the existing report inventory builder without embedded assets.
+
+`POST` to either source lookup lazily creates a linked asset, returning 201 for a
+new record and 200 for an existing one. Agent links use the public string
+`agent_id`; generated inventory numbers remain `PC-<numeric-pk>` or
+`SNMP-<numeric-pk>`. This also corrects the Python reference's former numeric-agent
+serializer mismatch. The source determines the initial name, category and serial;
+existing manually maintained asset fields are preserved.
+
+`POST /qdt_inventory/import/` with `{"site": <id>}` imports that site's sources and
+returns `created`, `already_linked` and `conflicts`. Site-management permission is
+required for writes. Each source is locked and rechecked; asset creation and its
+history event commit together. Imports commit per source like Python, so a later
+unexpected failure does not undo earlier successful entries. Database uniqueness
+and source locks prevent duplicate assets during concurrent imports/creation.
+Source creation and regular asset writes share validation and persistence helpers.
+
+Use `compare_django.py --inventory-source-reads-only` and
+`--inventory-source-writes-only` for response, permission, database, concurrency
+and audit-rollback comparisons (700 read and 51 write contracts). The shared
+report builder also passes its 144 existing topic contracts. The source serializer regression is covered
+in Python's `qdt_inventory.tests.SourceSerializerTests`.
+
+### Inventory CSV export
+
+`GET/HEAD /qdt_inventory/export/` exports all visible matching assets with the
+same site, profile, state, category and search filters as the asset list. The
+semicolon-separated UTF-8 file includes a BOM, CRLF rows, German column names
+and formula-injection protection matching Django. Related agents, SNMP devices
+and profiles must also be within the caller's scope. Export does not paginate.
+`compare_django.py --inventory-transfer-only` checks CSV bytes, headers, filters
+and permissions against Django in 80 contracts.
+
+### POSIX scheduled execution
+
+`scheduled-jobs --job run-scheduled-tasks --dry-run` previews due Linux/macOS
+TaskResults. Apply `migrations/010_scheduled_task_claim.sql` before use. Live
+execution requires the existing `NATS_URL`, `NATS_USER` and `NATS_PASSWORD` and
+publishes `runtask` after committing a durable occurrence claim and running state.
+The job covers daily, weekly, monthly, monthly weekday, run-once and onboarding
+schedules, resolving agent timezone with the core default as fallback. It keeps
+Python's minute matching, 55-second lock guard and legacy month-week semantics;
+daily/weekly intervals and missed-run catch-up are not added. Daily within-day
+repetitions support positive M/H/D intervals and durations up to one day, including
+the SNMP poller’s five-minute cycle. Like Python, it
+does not filter offline or maintenance agents. Current effective policy assignment
+is rechecked so stale TaskResults cannot dispatch removed tasks.
+
+Recurring claims use the UTC minute, including both occurrences of a repeated
+local minute at the autumn DST transition. Run-once/onboarding claims persist
+across task edits and result resets; rearming requires reviewing actual execution
+and explicitly reconciling the retained claim. Interrupted or ambiguous NATS
+publication is never automatically replayed. Published means accepted by the
+transport, not execution confirmed by the agent. Claim history grows by one row
+per occurrence; safe retention requires a defined replay cutoff first.
+Publications are currently sequential with a five-second transport timeout per
+task and a ten-minute command deadline. Large fleets need measured throughput
+validation before handover; bounded concurrency is the next step if a pass cannot
+finish within the scheduling minute.
+
+Run the command once per minute when handing over the Python
+`core.tasks.scheduled_task_runner` schedule; never run both producers concurrently.
+It does not install or switch production scheduling. Use
+`compare_django.py --task-schedule-only --jobs-binary /path/to/scheduled-jobs
+--nats-url nats://127.0.0.1:54222` for 48 isolated Django/NATS/claim contracts,
+including the database-backed Go race check.
+
+### Windows task synchronization
+
+`scheduled-jobs --job sync-windows-tasks --dry-run` previews effective task changes
+for online Windows agents. The live command requires `NATS_URL`, `NATS_USER` and
+`NATS_PASSWORD` for the existing agent transport. Task creation/update/removal uses
+the Python scheduler payload and version gates, including the 2.6.0 minimum for
+onboarding tasks. This installs agent-side schedules; it does not implement the
+separate POSIX scheduled execution command described above.
+
+Apply `migrations/009_windows_task_sync_claim.sql` before using this job. Each
+change commits `syncing` and a persistent agent/task claim before NATS I/O. An
+ambiguous reply leaves `syncuncertain` and retains its claim; later task edits or
+restarts cannot automatically replay it because onboarding may already have run.
+Retained claims are counted as `uncertain` on subsequent passes, even after a
+task edit resets its sync status.
+Verify the actual agent state before clearing a retained claim and resetting sync
+state for reconciliation. Definitive agent errors retain the prior pending state.
+A concurrent task edit wins over old completion. A native advisory lock prevents
+competing reconciliation passes; no SQL transaction remains open during NATS I/O.
+The UI displays both new states. Missing NATS fails before any claim.
+
+Deletion of directly assigned tasks follows Python: acknowledged `pendingdeletion`
+removes the task and its associated results/alerts, including related Matrix
+deliveries and SNMP links. Shared policy-task deletion remains explicitly blocked;
+a single agent acknowledgement must not remove a fleet-wide task definition.
+Orphan removal is also pending: the agent protocol lists/deletes task names without
+an execution generation or compare-and-swap check. A delayed deletion could remove
+a recreated task. Safe migration requires coordinated exclusive writer handover
+and name locking, or an agent-side revision check; Go claims alone cannot coordinate
+an independently running Python writer.
+Do not run the native and Python Windows sync producers concurrently. The Go
+command does not install a scheduler or alter production agent tasks by itself.
+`compare_django.py --windows-task-sync-only --jobs-binary /path/to/scheduled-jobs
+--nats-url nats://127.0.0.1:54222` verifies 31 Django/NATS/claim contracts using
+only the isolated local test broker.
+
+### POSIX task synchronization
+
+`scheduled-jobs --job sync-posix-tasks` implements the Linux/macOS branch of
+`core.tasks.sync_scheduled_tasks`. It creates missing `TaskResult` rows with
+`pending`/`synced` defaults for direct tasks and effective inherited policy tasks.
+Existing results, output and running/deletion states are preserved. Like Django,
+this includes disabled tasks and offline/maintenance agents; inherited tasks must
+support the agent platform. `--dry-run` reports how many rows would be created.
+All inserts commit together and concurrent invocations use the existing unique
+agent/task constraint. No agent command is sent. Windows task installation is a separate command described above; actual
+execution uses the separate `run-scheduled-tasks` command described above. Do not replace
+the entire Python sync task with this POSIX-only command in a mixed fleet.
+
+`compare_django.py --task-sync-only --jobs-binary /path/to/scheduled-jobs`
+checks policy precedence, blocks, exclusions, platform support, idempotency,
+concurrency and rollback against Django in 12 scenarios.
+
+### Agent availability
+
+`scheduled-jobs --job agent-availability --dry-run` previews a combined outage and
+recovery pass; omit `--dry-run` to commit it. `--now` accepts an RFC3339 test clock.
+It implements `agents.tasks.agent_outages_task` and the availability handling in
+`core.tasks.resolve_alerts_task`: overdue alerts, dashboard visibility, duplicate
+cleanup and online recovery for agents version 1.6.0 or newer. Maintenance and
+unknown last-seen states are excluded as in Django. Each pass commits atomically
+under a PostgreSQL advisory lock; competing passes report `already_running`.
+
+SMTP/Matrix enqueueing remains opt-in through `QDT_EMAIL_DELIVERIES_ENABLED` and
+`QDT_MATRIX_DELIVERIES_ENABLED`; apply migrations 006/004 respectively and run the
+existing API delivery workers with matching flags. The CLI only commits outbox
+work; it does not send mail or Matrix messages itself. `limited` counts agents
+whose configured notification/action paths are not available (including SMS and
+webhook/script actions). Recovery and periodic SMTP use current agent/template
+settings. Unlike Python's cached agent template link, Go resolves the current
+effective template directly; differential fixtures refresh Python's template cache
+before comparing. Matrix deduplication permits first delivery after channel activation or
+unsnoozing; existing Python delivery records are not adopted into the native queue.
+
+Unlike callback-only queueing, this explicit sweep can enqueue currently overdue
+open alerts that predate the Go deployment. Handover must stop the corresponding
+Python producers before enabling the Go job and workers. Already-resolved history
+is not replayed. Native recovery notices require the existing native Matrix
+failure-delivery context. Production schedules and delivery settings are unchanged.
+
+`compare_django.py --agent-availability-only --jobs-binary /path/to/scheduled-jobs`
+compares state transitions with the actual Django tasks. The opt-in
+`TRMM_AVAILABILITY_DB_TEST=1 go test -race ./internal/httpapi -run TestAvailability`
+uses an isolated transaction/schema in the local test database for outbox rollback,
+version boundaries and late Matrix channel activation; no external transport runs.
+
+### SNMP reading retention
+
+`scheduled-jobs --job prune-snmp-readings` replaces
+`qdt_snmp.tasks.prune_old_readings`. It retains the fixed 90-day policy, including
+readings belonging to disabled devices, and deletes only timestamps strictly
+before the cutoff. Device records remain intact. `--dry-run` only counts rows;
+`--now` supplies an RFC3339 test clock. `--older-than-days` does not change this
+job's fixed retention policy. Python currently schedules it at 03:17 UTC daily;
+no production schedule is changed by this implementation.
+
+`compare_django.py --snmp-retention-only --jobs-binary /path/to/scheduled-jobs`
+compares Django state, exact cutoff boundaries, timezone offsets, concurrent runs,
+rollback and empty input in an isolated database.
+
+### Inventory warranty and maintenance digest
+
+Apply `migrations/007_inventory_digest.sql` after the Django inventory migrations.
+The explicit one-shot command uses `DATABASE_URL` and the existing SMTP settings:
+
+```sh
+go run ./cmd/scheduled-jobs --job inventory-due-digest --dry-run
+go run ./cmd/scheduled-jobs --job inventory-due-digest
+```
+
+The UTC digest includes overdue dates and the next 30 days, excludes retired and
+disposed assets, and preserves the Python subject, sorted body and recipients.
+Dry-run counts eligible entries without writing claims or sending email.
+Missing mail configuration leaves entries eligible. API startup sends nothing.
+Replace the Python `qdt_inventory.tasks.send_maintenance_due_digest` scheduler
+entry at handover; do not run both schedulers. No production schedule was changed.
+
+Native invocations commit per-asset/kind/date claims before SMTP to prevent
+concurrent sends. Successful delivery updates the notified date only if it is
+still current; a changed date becomes eligible again. Failed or interrupted claims
+for the same date are not retried automatically: inspect `qdt_inventory_digest_claim`
+and confirm the transport outcome before manually clearing an unsent claim.
+This also covers an SMTP acceptance followed by a database completion failure.
+Unlike Python's caught SMTP-error path, Go never marks a rejected message notified.
+
+`compare_django.py --inventory-digest-only --jobs-binary /path/to/scheduled-jobs`
+checks Django state and actual local SMTP content, missing configuration, dry-run,
+parallel invocations, changed dates, SMTP rejection and transactional rollback.
+The 12 contracts also cover stale completion and database failure after SMTP acceptance.
+
+### Report delivery plans
+
+`/qdt_reports/deliveries/` and its ID detail route support owner-scoped
+list/detail/create/update/delete, report permissions, recipient validation and
+Matrix channel selection. Saving recalculates the visible site scope and the next
+daily, weekly or monthly occurrence. IANA timezones include spring gaps, the first
+autumn occurrence and months without the requested day.
+
+`compare_django.py --report-deliveries-only` compares responses and database state
+across six owner/role contexts. `report_schedule_vectors.py --check` verifies 15
+timezone vectors extracted from the Python implementation. Saving a plan sends
+nothing; scheduled delivery is an explicit one-shot job:
+
+```sh
+go run ./cmd/scheduled-jobs --job send-due-reports --dry-run
+go run ./cmd/scheduled-jobs --job send-due-reports
+```
+
+The command uses `DATABASE_URL`, a ten-minute run deadline and a two-minute limit
+per report. `--now` accepts an explicit RFC3339 clock for isolated testing. Dry-run
+only counts due plans. API startup does not start this worker. Replace the Python
+`qdt_reports.tasks.send_due_reports` scheduler entry when handing scheduling over
+to this command; no production scheduler has been changed.
+
+Each due plan is claimed with `FOR UPDATE SKIP LOCKED`. Its next occurrence and
+`sending` status commit before SMTP; old missed occurrences are not replayed.
+Current active-owner/manage-report permissions and the entire original site scope
+are checked from PostgreSQL before rendering. SMTP failures mark `failed` without
+clearing the prior `last_sent_at`; failed or interrupted occurrences are not
+automatically retried. A later scheduled occurrence remains eligible. Completion
+cannot overwrite a newer attempt. Sent/failed notifications use enabled Matrix
+channels and current bot tokens; Matrix failure never changes the email result.
+
+`compare_django.py --report-worker-only --jobs-binary /path/to/scheduled-jobs`
+compares all ten HTML attachments and delivery state against Django using local
+SMTP, then checks parallel claims, rollback, skipped locks, interrupted claims,
+SMTP DATA rejection and local HTTPS Matrix delivery. Go correctly records actual
+SMTP transport failures instead of inheriting Python `send_mail`'s success return
+after a caught non-test transport error.
+
+The native `jobs.RenderReport` HTML renderer matches the Python renderer in 36
+byte-for-byte reference cases, including all section combinations, topic tables,
+grouped inventory, empty reports, recommendations and escaping untrusted values.
+`python tools/report_render_vectors.py --check` regenerates these expectations from
+the actual Python function. The scheduled worker uses this renderer for all ten templates.
+
+Native previews and archives now support `software`, `low_ram`, `low_disk`,
+`reboots`, `offline`, `printers` and `inventory` alongside the health/patch/issues reports. Topic metrics,
+recommendations, missing-data counts, thresholds and ordering follow Django.
+Software matching uses Unicode case folding, retains the source's first 5,000
+matching rows before sorting and counts all matches. Disk data accepts both agent
+layouts and rejects booleans, nonfinite and out-of-range percentages. Snapshot
+float representations are preserved for subsequent HTML rendering.
+`compare_django.py --report-topics-only` checks 144 preview/archive contracts,
+including site restrictions, denied permissions, filters and over-limit inventory.
+
+Printer reports stream counter/supply histories, reject volume calculations after
+resets or invalid values, and retain actual measurement intervals. Supply trends,
+staleness, device thresholds and scoped asset/profile details match Python. Future
+readings are excluded, alerts are capped at 500 and computer-type filtering does
+not exclude SNMP printers. No probe or printer is contacted while rendering.
+
+Computer inventory includes system/network/hardware details, both Windows WMI
+layouts and POSIX inventories, grouped per agent. Existing native hardware
+property parsers are reused. Domain membership distinguishes unknown from false;
+RAM/disk warnings respect the selected thresholds. Linked asset/profile fields
+are included only within the current client and agent site. Empty and malformed
+inventory values retain Python's unknown-value behavior.
+
 ### Asynchronous note completion
 
 `output="note_async"` is an explicit Go extension; synchronous `note` is unchanged.
@@ -915,29 +1390,124 @@ Keep callbacks for these histories routed to Go during rollback or fence/drain
 them first: Django ignores the marker and would create duplicate notes on replay.
 No production migration, routing change or deployment has been performed.
 
+Mobile push-token registration is implemented at `POST/DELETE /agents/push-token/`.
+Both methods require authentication but no role permission, matching Django.
+Registration atomically creates or transfers a unique token to the authenticated
+account, preserves its creation time and resets an omitted platform to empty.
+Deletion is scoped to that account; missing tokens are a successful no-op.
+Token strings are preserved exactly. Invalid types, oversized strings and NUL
+characters return 400 instead of Django's coercion or database errors. The Go
+service can optionally deliver scoped Firebase notifications through the outbox
+described below. Verify registration with
+`tools/compare_django.py --push-tokens-only` and the usual test database/binary
+arguments; the checks also run in the full comparison suite.
+
+`internal/mailer` now provides native SMTP sending (20-second overall deadline,
+context cancellation, verified implicit TLS on 465, mandatory STARTTLS for
+authentication, CRAM-MD5/PLAIN/LOGIN, unauthenticated relays, Unicode headers and
+PDF/HTML/plaintext attachments). `/core/emailtest/` uses the current database
+settings and requires `can_edit_core_settings`; its successful message and
+missing-configuration responses match Django. SMTP errors return a generic 400
+and a secret-free application warning instead of exposing server replies.
+No SMTP attempt is retried. A rejected recipient prevents DATA for the entire
+message; a successful DATA acknowledgement remains successful if QUIT fails.
+These are deliberate differences from Django's partial-recipient delivery and
+its non-test error path, which can incorrectly report success after a failure.
+Run `--email-only` in the
+comparison harness for loopback-only Django/Go envelope and message checks.
+
+Native check/task failure and recovery emails are opt-in with
+`QDT_EMAIL_DELIVERIES_ENABLED=true`; first apply
+`migrations/006_email_delivery_queue.sql`. Each callback commits its alert and
+queue entry together. The worker claims one entry every five seconds, commits
+`sending` before SMTP, and records `email_sent`/`resolved_email_sent` only after
+successful acceptance. Current template recipients/sender, severity filters,
+global notification flags, maintenance, snooze and alert state are rechecked.
+Successful failure emails can recur on later callbacks after the template's
+periodic interval; recovery is sent once. Pending entries expire after ten minutes.
+No pre-existing alerts are scanned or backfilled.
+
+Failed or abandoned `sending` rows require operator review and are never retried
+automatically, including after restart: SMTP has no deduplication key. Inspect
+`qdt_email_delivery_queue` for state, attempt/completion times and sanitized errors.
+A crash after claiming can therefore lose a notification; a crash after SMTP
+acceptance can leave it unconfirmed. Do not reset these states blindly. Current
+settings are read at claim time; changes after that commit cannot revoke mail
+already in flight. Keep one implementation responsible for a deployment's email
+dispatch; the queue does not coordinate with Django Celery workers.
+
+Deliberate differences from Python: snoozed/stale alerts are suppressed at claim,
+failed SMTP is not marked sent, and task failures honor template sender/recipient
+overrides (Python passes that template into the attachment argument by mistake).
+`--alert-email-only` exercises actual callbacks, queue, worker and loopback SMTP,
+comparing message content with Django. Agent availability uses the explicit sweep described above; SMS and remaining
+action dispatch still require migration. Scheduled QDT reports and inventory digests are native
+one-shot jobs described above. No production
+mail has been sent during this migration.
+
+### Mobile push delivery
+
+Native push is disabled by default. To enable it, apply
+`migrations/008_push_delivery_queue.sql`, set `QDT_PUSH_DELIVERIES_ENABLED=true`
+and point `QDT_FIREBASE_CREDENTIALS_FILE` to a Firebase service-account JSON file.
+Enabled startup rejects missing or malformed credentials. Credentials stay on the
+server; OAuth RS256 assertions and FCM HTTP v1 use fixed Google HTTPS endpoints.
+No Firebase SDK or additional dependency is required.
+
+New visible check/task alerts and alerts created with `POST /alerts/` enqueue
+push within their database transaction. Manual creation requires alert-management
+permission; related agents/checks/tasks are also scoped. Agentless alerts can be
+stored but are not pushed without an attributable site. Django's agentless-create
+notification exception is deliberately fixed. Existing-alert edits do not enqueue
+new pushes. `compare_django.py --alert-create-only` compares creation validation,
+responses and stored fields in 43 contracts with Django, with its external push
+signal disabled.
+Hidden/internal availability alerts and historical alerts are not backfilled.
+Unlike Python's broadcast, native push requires an active human token owner with
+alert-read permission and access to the alert's site. The worker checks permissions,
+registration ownership and site again before sending; resolved, snoozed or
+maintenance alerts and expired entries are cancelled. An ownership change observed
+before claiming cancels the queued notification; changes after the claim cannot
+revoke a send already in flight. Notification text is limited
+to 200 Unicode characters as in Python.
+
+A committed `sending` claim precedes remote I/O. Interrupted or ambiguous sends
+are not retried. Explicit 401/429/503 rejections use bounded delayed retries within
+a ten-minute lifetime; only a confirmed FCM `UNREGISTERED` error removes the same
+registration, with an ownership/token guard. Sent and failed queue state is retained
+for inspection; do not blindly reset uncertain sends. Local TLS tests verify OAuth
+signatures, request payloads, response handling and credential redaction. The
+opt-in `TRMM_PUSH_DB_TEST=1 go test -race ./internal/httpapi -run TestPush` exercises
+scope changes, concurrent claims, expiry and rollback in an isolated test schema.
+The initial worker sends at most one message every five seconds per process;
+large fan-outs can expire before delivery and require a bounded batch-draining
+worker before enabling that volume. No real mobile notifications or production
+credentials were used in migration tests.
+
 ## Remaining port
 
-1. Complete accounts: SSO, additional login input/header/settings parity and
-   secret-key rotation.
-2. Agent deployment (`/clients/deployments/`), agents and API v3/v4/beta.
-   Remaining core routes: `/core/dashinfo/` (GitHub version lookup, code-sign check),
-   `emailtest`, `smstest`, `servermaintenance`, `clearcache`, `status`, `v2/status`,
-   `codesign` PATCH/POST, `schedules`, `urlaction/run` and `run/test`, `openai/generate`,
-   `ai-chat*`, `webtermperms`, `serverscript/test`.
-   Agent reads still missing: `GET /agents/<agent_id>/` (AgentSerializer with
-   applied policies/patch policy), `/agents/push-token/`, `/agents/freebsd-agent/<goarch>/`,
-   other NATS/Mesh-backed reads (meshcentral,
-   webvnc) plus agent writes other than notes, WMI refresh, process termination,
-   power commands and registry operations.
-3. Check/task mutations other than single-agent check execution, automation policy writes,
-   remaining script execution modes, software removal, Windows update
-   installation/scheduling, alert creation/template writes and remaining core settings,
-   including signals and model-side effects.
-4. QDT inventory, SNMP/probes, reports/rendering/delivery, Matrix, push and MCP.
-5. Remaining Celery task replacement, persisted schedules, NATS and further Mesh
-   integration, all four WebSocket routes and their authentication.
-6. Full settings compatibility, files/templates, operational commands, database
-   migrations, install/update/backup/restore and deployment/cutover validation.
+The earlier route audit contains historical gaps; completed sections above take
+precedence. The Go backend is not yet a full replacement for Django.
+
+1. Accounts and configuration: SSO, remaining authentication/header/settings
+   compatibility and secret-key rotation; policy/template changes that need
+   agent cache refresh are still rejected explicitly.
+2. Agent lifecycle: deployment workflows, wrapped EXE/Mesh installer provisioning,
+   remaining agent detail/write routes and Mesh-backed access.
+3. Automation: shared policy-task removal, remaining automatic
+   dispatch, policy/check/task
+   writes and server-side script modes. Native check-triggered remediation already
+   has an opt-in durable dispatch queue; it is not a complete scheduler.
+4. Updates: scheduled Windows installation, automatic agent updates and
+   reboot-required completion. Manual scan/install and result ingestion are native.
+5. Domain extensions: SNMP scheduler handover and remote polling rehearsal; remaining legacy reporting.
+   QDT report templates, archives and scheduled SMTP/Matrix delivery are native.
+6. Notifications/integration: SMS, remaining
+   alert webhook/script actions, additional push-producing flows, MCP and WebSockets with
+   their authentication. Native push covers new visible check/task and manually created site-bound alerts.
+7. Operations: remaining Celery jobs and persisted schedules, install/update/
+   backup/restore tooling, production-clone validation of keys and database,
+   real-agent compatibility, worker supervision and verified cutover/rollback.
 
 Each completed flow needs a comparison against Django, including authorization,
 validation, serialization and side effects. Route registration alone does not

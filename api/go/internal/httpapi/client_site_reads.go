@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -36,7 +37,10 @@ type siteReadRow struct {
 // List scoping is the union of allowed clients and sites. Django's client
 // detail permission deliberately checks only the client restriction.
 func clientSiteScope(db *gorm.DB, c fiber.Ctx, client, detail bool) *gorm.DB {
-	p := principal(c)
+	return clientSiteScopeForPrincipal(db, principal(c), client, detail)
+}
+
+func clientSiteScopeForPrincipal(db *gorm.DB, p *accounts.Principal, client, detail bool) *gorm.DB {
 	if p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser) {
 		return db
 	}

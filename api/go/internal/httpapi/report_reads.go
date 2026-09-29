@@ -74,7 +74,7 @@ type reportConfigurationRow struct {
 }
 
 // The nested DRF serializer exposes only known options, applying defaults on
-// reads as well as writes. site_id remains omitted when it was not specified.
+// reads as well as writes. Nullable site_id is emitted even when not stored.
 func reportConfigurationOptions(raw json.RawMessage) (map[string]any, error) {
 	stored := map[string]any{}
 	if err := json.Unmarshal(raw, &stored); err != nil {
@@ -82,7 +82,7 @@ func reportConfigurationOptions(raw json.RawMessage) (map[string]any, error) {
 	}
 	options := map[string]any{
 		"ram_below_gb": 8, "disk_free_below_percent": 10, "software_query": "",
-		"monitoring_type": "all", "patch_days": 30, "client_id": nil,
+		"monitoring_type": "all", "patch_days": 30, "client_id": nil, "site_id": nil,
 	}
 	for _, field := range []string{"template", "ram_below_gb", "disk_free_below_percent", "software_query", "site_id", "monitoring_type", "patch_days", "client_id", "sections"} {
 		if value, present := stored[field]; present {

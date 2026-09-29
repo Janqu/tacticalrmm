@@ -1,5 +1,53 @@
 # Frontend and agent request audit
 
+## Follow-up implementation
+
+2026-09-26: SNMP HTTP routes now include native device discovery, custom preset
+writes, measurement history/monthly counters, probe provisioning/configuration
+and measurement ingestion with scoped alarms. PostgreSQL/Redis/NATS contracts use
+isolated fixtures; this does not constitute production scheduler handover or a
+live probe rehearsal. The original missing-route findings below remain historical.
+
+2026-09-24, subsequent rounds: native taskrunner callbacks, SNMP device CRUD,
+inventory asset/attachment CRUD, report configuration CRUD and archived run
+reads/comparison are now registered. Matrix check/task delivery uses an opt-in
+native outbox (migration004), disabled in the local stack. Attachment access
+requires the original Fernet key; local integration tests use disposable keys.
+See `MIGRATION_WORKSTREAMS.md` for remaining gaps. These updates do not imply
+that SNMP polling, report delivery or all automation scheduling are complete.
+
+2026-09-24: scoped installer generation, NATS credential synchronization/reload,
+telemetry ingestion and agent configuration/startup/software callbacks have also
+been added. Original missing-route lists below are historical. Installer EXE
+wrapping, Mesh provisioning and agent task contracts remain incomplete.
+
+Native check interval, due-check and forced-check delivery plus result ingestion
+are implemented at `/api/v3/{agent}/checkinterval/`, `checkrunner/`, `runchecks/`
+and PATCH `/api/v3/checkrunner/`. Results are bound to the authenticated agent
+and effective assigned checks; evaluation, history and dashboard alerts use Go.
+External notifications and remediation dispatch remain incomplete and produce
+an explicit migration limitation header and diagnostic entry when applicable.
+
+Verified locally with the real Linux ARM64 agent and PostgreSQL 18: a disposable
+disk check transitioned failing → passing, created then resolved its dashboard
+alert and stored both history entries. Reproduce with
+`QDT_CHECK_SMOKE=1 python3 api/go/tools/live_agent_container_smoke.py`.
+The temporary check, results, alerts, container and secret config are removed;
+the labeled test agent remains for inspection. Production and api2 are unchanged.
+
+The local proxy now preserves `/api/v3/` and `/api/v4/`. Run
+`python3 docker/qdt-rmm/check_routes.py` from the repository root to verify the
+callback authentication boundaries and frontend routing.
+
+Native GET/POST `/api/v3/installer/` and POST `/api/v3/newagent/` are implemented.
+Enrollment requires installation permission and site access; agent, account,
+token, patch policy and audit are committed atomically. PostgreSQL integration
+tests cover scope denial, duplicate registration, token ownership and rollback.
+The findings below record the original audit; these three method/path entries
+are no longer missing. Installer generation, NATS provisioning and telemetry
+have since been verified with a real Linux agent in an isolated Docker container.
+Mesh setup remains open.
+
 Scope: local QDT RMM Docker stack, 2026-09-23. Production and api2 were not
 changed. HTTP observations are distinct from source inspection. No agent
 commands, installations, updates or authenticated agent callbacks were executed.

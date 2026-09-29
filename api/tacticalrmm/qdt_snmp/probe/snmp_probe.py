@@ -4,7 +4,7 @@
 Upload this into the Script Manager (shell: python) and run it from an automated
 task on one agent per site, with arguments:
 
-    --url https://api.example.com --agent-id {{agent.agent_id}} --api-key {{global.snmp_api_key}}
+    --url https://api.example.com --agent-id {{agent.agent_id}} --api-key <site-scoped-api-key>
 
 It asks the server which devices belong to its own site, polls them, and posts the
 readings back. Standard library only on purpose: the agent ships a bare Python with
@@ -32,6 +32,9 @@ import re
 import socket
 import ssl
 import sys
+import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
 import urllib.request
 
@@ -129,7 +132,7 @@ def build_get(community: str, oids, request_id: int, pdu_tag: int = GET_REQUEST)
         pdu_tag,
         _enc_int(request_id)
         + _enc_int(0)  # error-status
-        + _enc_int(0)  # error-index
+        + _enc_int(16 if pdu_tag == 0xA5 else 0)  # GETBULK max-repetitions
         + _tlv(SEQUENCE, varbinds),
     )
     return _tlv(
@@ -140,7 +143,7 @@ def build_get(community: str, oids, request_id: int, pdu_tag: int = GET_REQUEST)
     )
 
 
-def parse_response(data: bytes) -> dict:
+def parse_response(data: bytes, request_id=None) -> dict:
     """Returns {oid: value}. Missing OIDs are simply absent."""
     _, msg, _ = _read_tlv(data, 0)
     pos = 0
@@ -151,11 +154,13 @@ def parse_response(data: bytes) -> dict:
         raise ValueError(f"unexpected PDU tag 0x{tag:02x}")
 
     pos = 0
-    _, _, pos = _read_tlv(pdu, pos)  # request-id
+    _, reply_id, pos = _read_tlv(pdu, pos)
+    if request_id is not None and int.from_bytes(reply_id, "big") != request_id:
+        raise ValueError("SNMP response has the wrong request ID")
     _, err, pos = _read_tlv(pdu, pos)  # error-status
     _, _, pos = _read_tlv(pdu, pos)  # error-index
     if int.from_bytes(err, "big"):
-        return {}
+        raise ValueError(f"SNMP error-status {int.from_bytes(err, 'big')}")
 
     _, varbinds, _ = _read_tlv(pdu, pos)
 
@@ -165,7 +170,10 @@ def parse_response(data: bytes) -> dict:
         _, vb, pos = _read_tlv(varbinds, pos)
         _, oid_body, inner = _read_tlv(vb, 0)
         tag, body, _ = _read_tlv(vb, inner)
-        value = _decode_value(tag, body)
+        # Brother maintenance data is binary, not UTF-8. Keep it lossless and
+        # JSON-compatible for both polling and diagnostic output.
+        binary = _oid_to_str(oid_body) == BROTHER_MAINTENANCE or _oid_to_str(oid_body).startswith(HR_PRINTER_ERRORS)
+        value = body.hex() if binary and tag == OCTET_STRING else _decode_value(tag, body)
         if value is not None:
             out[_oid_to_str(oid_body)] = value
     return out
@@ -183,15 +191,20 @@ def _oid_to_str(body: bytes) -> str:
 
 
 def _exchange(host, port, community, oids, timeout, retries, pdu_tag) -> dict:
-    request = build_get(community, oids, request_id=1, pdu_tag=pdu_tag)
+    request_id = secrets.randbelow(2**30) + 1
+    request = build_get(community, oids, request_id=request_id, pdu_tag=pdu_tag)
+    family, socktype, proto, _, address = socket.getaddrinfo(
+        host, port, type=socket.SOCK_DGRAM
+    )[0]
     last_error = None
     for _ in range(retries + 1):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock = socket.socket(family, socktype, proto)
         sock.settimeout(timeout)
         try:
-            sock.sendto(request, (host, port))
-            data, _ = sock.recvfrom(65535)
-            return parse_response(data)
+            sock.connect(address)
+            sock.send(request)
+            data = sock.recv(65535)
+            return parse_response(data, request_id=request_id)
         except Exception as err:  # timeouts, refused, malformed
             last_error = err
         finally:
@@ -200,7 +213,11 @@ def _exchange(host, port, community, oids, timeout, retries, pdu_tag) -> dict:
 
 
 def snmp_get(host: str, port: int, community: str, oids, timeout=2.0, retries=1) -> dict:
-    return _exchange(host, port, community, oids, timeout, retries, GET_REQUEST)
+    out = {}
+    oids = list(oids)
+    for start in range(0, len(oids), 16):
+        out.update(_exchange(host, port, community, oids[start:start + 16], timeout, retries, GET_REQUEST))
+    return out
 
 
 def snmp_walk(host, port, community, root: str, timeout=2.0, retries=1, limit=200) -> dict:
@@ -226,6 +243,7 @@ def snmp_walk(host, port, community, root: str, timeout=2.0, retries=1, limit=20
 # ------------------------------------------------------------------ OID sets
 
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
 
@@ -236,6 +254,34 @@ PRT_SUPPLY_DESC = "1.3.6.1.2.1.43.11.1.1.6.1."
 PRT_SUPPLY_MAX = "1.3.6.1.2.1.43.11.1.1.8.1."
 PRT_SUPPLY_LEVEL = "1.3.6.1.2.1.43.11.1.1.9.1."
 MAX_SUPPLIES = 8
+BROTHER_MAINTENANCE = "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0"
+
+
+def brother_toner(value):
+    """Decode Brother's ID/01/04/uint32 records; toner IDs use whole percent.
+
+    Layout: https://github.com/saper-2/BRN-Printer-sCounters-Info
+    Validated against the site's colour and monochrome Brother printers.
+    Unsupported layouts deliberately return no inferred percentages.
+    """
+    if not isinstance(value, str):
+        return {}
+    try:
+        data = bytes.fromhex(value)
+    except ValueError:
+        return {}
+    records = {}
+    while data and data not in (b"\xff", b"\xff\xff\xff\xff"):
+        if len(data) < 7 or data[1:3] != b"\x01\x04" or data[0] in records:
+            return {}
+        records[data[0]] = int.from_bytes(data[3:7], "big")
+        data = data[7:]
+    return {
+        f"supply.{colour}": float(records[key]) if records[key] <= 100 else None
+        for key, colour in ((0x81, "black"), (0x82, "cyan"),
+                            (0x83, "magenta"), (0x84, "yellow"))
+        if key in records
+    }
 
 UPS_CHARGE = "1.3.6.1.2.1.33.1.2.4.0"
 UPS_MINUTES = "1.3.6.1.2.1.33.1.2.3.0"
@@ -264,6 +310,8 @@ def poll_printer(host, port, community, timeout, retries) -> tuple:
         [SYS_DESCR, SYS_NAME, PRT_SERIAL, PRT_PAGES],
         timeout, retries,
     )
+    if not base:
+        raise TimeoutError("No usable SNMP system response")
     metrics = {}
     if PRT_PAGES in base:
         metrics["pages.total"] = float(base[PRT_PAGES])
@@ -271,7 +319,10 @@ def poll_printer(host, port, community, timeout, retries) -> tuple:
     supply_oids = []
     for i in range(1, MAX_SUPPLIES + 1):
         supply_oids += [f"{PRT_SUPPLY_DESC}{i}", f"{PRT_SUPPLY_MAX}{i}", f"{PRT_SUPPLY_LEVEL}{i}"]
-    supplies = snmp_get(host, port, community, supply_oids, timeout, retries)
+    try:
+        supplies = snmp_get(host, port, community, supply_oids, timeout, retries)
+    except (TimeoutError, OSError, ValueError):
+        supplies = {}
 
     for i in range(1, MAX_SUPPLIES + 1):
         level = supplies.get(f"{PRT_SUPPLY_LEVEL}{i}")
@@ -292,7 +343,10 @@ def poll_printer(host, port, community, timeout, retries) -> tuple:
             f"{INPUT_MAX_COL}{i}",
             f"{INPUT_LEVEL_COL}{i}",
         ]
-    trays = snmp_get(host, port, community, tray_oids, timeout, retries)
+    try:
+        trays = snmp_get(host, port, community, tray_oids, timeout, retries)
+    except (TimeoutError, OSError, ValueError):
+        trays = {}
 
     for i in range(1, MAX_TRAYS + 1):
         level = trays.get(f"{INPUT_LEVEL_COL}{i}")
@@ -324,6 +378,8 @@ def poll_ups(host, port, community, timeout, retries) -> tuple:
         )
         if oid in data
     }
+    if not data:
+        raise TimeoutError("No usable SNMP response")
     return data.get(SYS_DESCR), None, metrics
 
 
@@ -337,6 +393,8 @@ def poll_generic(host, port, community, timeout, retries) -> tuple:
         metrics["uptime.seconds"] = float(data[SYS_UPTIME]) / 100.0
     if IF_NUMBER in data:
         metrics["interfaces.count"] = float(data[IF_NUMBER])
+    if not data:
+        raise TimeoutError("No usable SNMP response")
     return data.get(SYS_DESCR), None, metrics
 
 
@@ -371,7 +429,23 @@ def poll_from_map(host, port, community, metric_map, timeout, retries) -> tuple:
         else:
             metrics[metric] = round(float(raw) * float(spec.get("scale", 1)), 2)
 
+    if not data:
+        raise TimeoutError("No usable SNMP response")
     return data.get(SYS_DESCR), None, metrics
+
+
+def discovery_hint(description, name=None, object_id=None):
+    description = str(description or "")
+    if is_zebra(description) or re.search(r"\bBrother\s+NC-", description, re.I):
+        return {"device_type": "printer"}
+    identity = description + " " + str(name or "")
+    if re.search(r"\bUSW(?:-|\b)|UniFi Switch|\bUS-(?:8|16|24|48|XG)(?:[-\s]|$)", identity, re.I):
+        return {"device_type": "switch", "vendor": "ubiquiti"}
+    if is_ilo(description):
+        return {"device_type": "server", "vendor": "ilo"}
+    if is_idrac(description, object_id):
+        return {"device_type": "server", "vendor": "idrac"}
+    return {}
 
 
 def scan_subnet(cidr: str, port: int, community: str, timeout: float, retries: int) -> list:
@@ -381,10 +455,13 @@ def scan_subnet(cidr: str, port: int, community: str, timeout: float, retries: i
     are collected until they stop coming - a /24 answers in a couple of seconds
     instead of 256 sequential timeouts.
     """
-    hosts = [str(h) for h in ipaddress.ip_network(cidr, strict=False).hosts()]
-    if len(hosts) > 1024:
+    network = ipaddress.ip_network(cidr, strict=False)
+    if network.version != 4:
+        raise ValueError("Subnet scans support IPv4 only")
+    if network.num_addresses > 1024:
         raise ValueError("subnet too large, /22 (1022 hosts) is the maximum")
 
+    hosts = [str(h) for h in network.hosts()]
     found = {}
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -394,7 +471,10 @@ def scan_subnet(cidr: str, port: int, community: str, timeout: float, retries: i
                 break
             for i, host in enumerate(missing):
                 try:
-                    sock.sendto(build_get(community, [SYS_DESCR, SYS_NAME], i + 1), (host, port))
+                    sock.sendto(
+                        build_get(community, [SYS_DESCR, SYS_NAME, SYS_OBJECT_ID], i + 1),
+                        (host, port),
+                    )
                 except OSError:
                     continue
 
@@ -409,11 +489,14 @@ def scan_subnet(cidr: str, port: int, community: str, timeout: float, retries: i
                     values = parse_response(data)
                 except Exception:
                     continue
-                if SYS_DESCR in values and host in hosts:
+                if host in hosts and any(values.get(oid) for oid in (SYS_DESCR, SYS_NAME, SYS_OBJECT_ID)):
+                    descr = values.get(SYS_DESCR) or ""
+                    hint = discovery_hint(descr, values.get(SYS_NAME), values.get(SYS_OBJECT_ID))
                     found[host] = {
                         "ip": host,
-                        "sys_descr": values.get(SYS_DESCR),
+                        "sys_descr": descr,
                         "sys_name": values.get(SYS_NAME),
+                        **hint,
                     }
     finally:
         sock.close()
@@ -580,6 +663,188 @@ def _http(url: str, api_key: str, payload=None, insecure=False):
         return json.loads(response.read().decode() or "null")
 
 
+# Standard printer status, RFC 2790. Do not assume hrDeviceIndex is 1.
+HR_PRINTER_STATUS = "1.3.6.1.2.1.25.3.5.1.1."
+HR_PRINTER_ERRORS = "1.3.6.1.2.1.25.3.5.1.2."
+ZEBRA_ERRORS = (
+    "media_low", "media_out", "supply_low", "supply_out", "cover_open",
+    "jammed", "offline", "service", "input_missing", "output_missing",
+    "supply_missing", "output_near_full", "output_full", "input_empty", "maintenance",
+)
+
+
+def is_zebra(description):
+    return bool(re.search(r"\bzebra\b", description or "", re.IGNORECASE))
+
+
+def is_ilo(description):
+    # confirmed sysDescr shape: "Integrated Lights-Out 4 2.30 Aug 19 2015"
+    return bool(re.search(r"integrated lights-?out|\bilo\d?\b", description or "", re.IGNORECASE))
+
+
+def is_idrac(description, sys_object_id):
+    # sysObjectID under Dell's enterprise branch is the reliable signal; sysDescr
+    # mentioning "idrac" is a fallback for agents that do not answer sysObjectID
+    if (sys_object_id or "").startswith("1.3.6.1.4.1.674.10892"):
+        return True
+    return bool(re.search(r"\bidrac\d*\b", description or "", re.IGNORECASE))
+
+
+def zebra_status(values):
+    metrics = {"printer.zebra": 1, "printer.state": 0}
+    metrics.update({f"printer.error.{name}": None for name in ZEBRA_ERRORS})
+    rows = [(oid[len(HR_PRINTER_STATUS):], value) for oid, value in values.items()
+            if oid.startswith(HR_PRINTER_STATUS)]
+    # A label printer should expose one printer row. Ambiguity is not readiness.
+    if len(rows) != 1:
+        return metrics
+    index, state = rows[0]
+    raw = values.get(HR_PRINTER_ERRORS + index)
+    try:
+        errors = bytes.fromhex(raw) if isinstance(raw, str) else b""
+    except ValueError:
+        return metrics
+    if not errors:
+        return metrics
+    flags = [bool(errors[i // 8] & (0x80 >> (i % 8))) if i // 8 < len(errors) else False
+             for i in range(15)]
+    metrics.update({f"printer.error.{name}": int(flag)
+                    for name, flag in zip(ZEBRA_ERRORS, flags)})
+    if any(flag for i, flag in enumerate(flags) if i not in (0, 2, 7, 11, 14)):
+        metrics["printer.state"] = 5
+    elif any(flags):
+        metrics["printer.state"] = 4
+    elif errors[1:] and (errors[1] & 1 or any(errors[2:])):
+        metrics["printer.state"] = 0  # Unrecognized error bits.
+    else:
+        metrics["printer.state"] = {3: 1, 4: 2, 5: 3}.get(state, 0)
+    return metrics
+
+
+def poll_zebra_status(host, port, community, timeout, retries):
+    try:
+        values = snmp_walk(host, port, community, "1.3.6.1.2.1.25.3.5.1", timeout, retries, limit=16)
+    except (TimeoutError, OSError, ValueError):
+        values = {}
+    return zebra_status(values)
+
+
+# IF-MIB discovery uses real ifIndex values, including sparse and logical interfaces.
+SWITCH_COLUMNS = {
+    "name": "1.3.6.1.2.1.31.1.1.1.1",
+    "alias": "1.3.6.1.2.1.31.1.1.1.18",
+    "if_type": "1.3.6.1.2.1.2.2.1.3",
+    "admin_status": "1.3.6.1.2.1.2.2.1.7",
+    "oper_status": "1.3.6.1.2.1.2.2.1.8",
+    "speed_mbps": "1.3.6.1.2.1.31.1.1.1.15",
+    "in_octets": "1.3.6.1.2.1.31.1.1.1.6",
+    "out_octets": "1.3.6.1.2.1.31.1.1.1.10",
+    "in_errors": "1.3.6.1.2.1.2.2.1.14",
+    "out_errors": "1.3.6.1.2.1.2.2.1.20",
+    "in_discards": "1.3.6.1.2.1.2.2.1.13",
+    "out_discards": "1.3.6.1.2.1.2.2.1.19",
+}
+
+
+def poll_switch(host, port, community, timeout):
+    # ponytail: latest snapshot only, max 256 interfaces; add history when needed.
+    deadline = time.monotonic() + 40
+    snapshot = {"ports": [], "poe_ports": [], "poe_power": [], "incomplete": False}
+
+    def walk(root):
+        result, current = {}, root
+        for _ in range(257):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                snapshot["incomplete"] = True
+                break
+            try:
+                reply = _exchange(host, port, community, [current],
+                                  min(timeout, remaining), 0, 0xA5)
+            except (TimeoutError, OSError, ValueError):
+                snapshot["incomplete"] = True
+                break
+            if not reply:
+                break
+            for oid, value in reply.items():
+                if not oid.startswith(root + "."):
+                    return result
+                if tuple(map(int, oid.split("."))) <= tuple(map(int, current.split("."))):
+                    snapshot["incomplete"] = True
+                    return result
+                if len(result) == 256:
+                    snapshot["incomplete"] = True
+                    return result
+                result[oid[len(root) + 1:]] = value
+                current = oid
+        return result
+
+    interfaces = walk("1.3.6.1.2.1.2.2.1.2")  # ifDescr also supplies fallback names.
+    ports = {index: {"index": int(index), "name": str(name)[:255]}
+             for index, name in interfaces.items() if index.isdecimal() and 0 < int(index) <= 2147483647}
+    for field, oid in SWITCH_COLUMNS.items():
+        if not ports:
+            break
+        for index, value in walk(oid).items():
+            if index not in ports:
+                continue
+            if field in ("name", "alias"):
+                if value:
+                    ports[index][field] = str(value)[:255]
+            elif isinstance(value, int) and 0 <= value <= (2**64 - 1 if field.endswith("octets") else 2**32 - 1):
+                if field == "admin_status" and value not in (1, 2, 3):
+                    continue
+                if field == "oper_status" and value not in range(1, 8):
+                    continue
+                # Preserve Counter64 precision through JSON and JavaScript.
+                ports[index][field] = str(value) if field.endswith("octets") else value
+    snapshot["ports"] = sorted(ports.values(), key=lambda item: item["index"])
+    # POWER-ETHERNET-MIB indices are group.port, NOT necessarily ifIndex.
+    for index, value in walk("1.3.6.1.2.1.105.1.1.1.6").items():
+        parts = index.split(".")
+        if len(parts) == 2 and all(x.isdecimal() and 0 < int(x) <= 2147483647 for x in parts) and value in range(1, 7):
+            snapshot["poe_ports"].append({"group": int(parts[0]), "port": int(parts[1]), "status": value})
+    for index, value in walk("1.3.6.1.2.1.105.1.3.1.1.4").items():
+        if index.isdecimal() and 0 < int(index) <= 2147483647 and isinstance(value, int) and 0 <= value <= 2**32-1:
+            snapshot["poe_power"].append({"group": int(index), "watts": value})
+    return snapshot
+
+
+def poll_device(device, timeout, retries):
+    try:
+        metric_map = device.get("metric_map") or {}
+        if metric_map:
+            descr, serial, metrics = poll_from_map(
+                device["ip"], device["port"], device["community"], metric_map, timeout, retries,
+            )
+        else:
+            descr, serial, metrics = POLLERS.get(device["device_type"], poll_generic)(
+                device["ip"], device["port"], device["community"], timeout, retries,
+            )
+        if device["device_type"] == "printer" and "brother" in (descr or "").lower():
+            try:
+                extra = snmp_get(device["ip"], device["port"], device["community"],
+                                 [BROTHER_MAINTENANCE], timeout, retries)
+                for metric, value in brother_toner(extra.get(BROTHER_MAINTENANCE)).items():
+                    # Explicit user mappings remain authoritative.
+                    if metric not in metric_map:
+                        metrics[metric] = value
+            except (TimeoutError, OSError, ValueError):
+                pass  # Optional vendor data must not discard working base readings.
+        if is_zebra(descr):
+            metrics.update(poll_zebra_status(device["ip"], device["port"], device["community"], timeout, retries))
+        result = {"id": device["id"], "reachable": True, "model_name": descr,
+                  "serial": serial, "metrics": metrics}
+        if device["device_type"] == "switch":
+            try:
+                result["switch_snapshot"] = poll_switch(device["ip"], device["port"], device["community"], timeout)
+            except (TimeoutError, OSError, ValueError, TypeError):
+                result["switch_snapshot"] = {"ports": [], "poe_ports": [], "poe_power": [], "incomplete": True}
+        return result
+    except Exception as err:
+        return {"id": device["id"], "reachable": False, "error": str(err)[:2000]}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", help="https://api.example.com")
@@ -604,17 +869,24 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=161, help="only with --dump/--scan")
     args = parser.parse_args()
 
+    # TacticalRMM quotes expanded task variables; Python on Windows receives
+    # those single quotes literally. Only these opaque identifiers are unquoted.
+    for name in ("api_key", "agent_id"):
+        value = getattr(args, name)
+        if value and len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            setattr(args, name, value[1:-1])
+
     if args.dump:
         print(json.dumps(
             dump(args.dump, args.port, args.community, args.timeout, args.retries),
-            indent=2, ensure_ascii=False,
+            indent=2, ensure_ascii=True,  # Windows agent stdout may use cp1252.
         ))
         return 0
 
     if args.scan:
         print(json.dumps(
             scan_subnet(args.scan, args.port, args.community, args.timeout, args.retries),
-            ensure_ascii=False,
+            ensure_ascii=True,
         ))
         return 0
 
@@ -638,45 +910,84 @@ def main() -> int:
         return 0
 
     results, unreachable = [], 0
-    for device in devices:
-        metric_map = device.get("metric_map") or {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(poll_device, device, args.timeout, args.retries) for device in devices]
+        for future in as_completed(futures):
+            result = future.result()
+            results.append(result)
+            unreachable += not result["reachable"]
+            # Persist completed devices in batches so a task timeout doesn't lose
+            # every successful reading from the entire site.
+            if len(results) >= 25:
+                try:
+                    print(f"posted: {_http(endpoint, args.api_key, payload=results, insecure=args.insecure)}")
+                    results = []
+                except Exception as err:
+                    print(f"could not post readings: {err}")
+                    return 1
+    if results:
         try:
-            if metric_map:
-                descr, serial, metrics = poll_from_map(
-                    device["ip"], device["port"], device["community"],
-                    metric_map, args.timeout, args.retries,
-                )
-            else:
-                poller = POLLERS.get(device["device_type"], poll_generic)
-                descr, serial, metrics = poller(
-                    device["ip"], device["port"], device["community"],
-                    args.timeout, args.retries,
-                )
-            results.append({
-                "id": device["id"],
-                "reachable": True,
-                "model_name": descr,
-                "serial": serial,
-                "metrics": metrics,
-            })
-            print(f"ok   {device['name']} ({device['ip']}): {metrics}")
+            print(f"posted: {_http(endpoint, args.api_key, payload=results, insecure=args.insecure)}")
         except Exception as err:
-            unreachable += 1
-            results.append({"id": device["id"], "reachable": False, "error": str(err)[:2000]})
-            print(f"FAIL {device['name']} ({device['ip']}): {err}")
-
-    try:
-        summary = _http(endpoint, args.api_key, payload=results, insecure=args.insecure)
-        print(f"posted: {summary}")
-    except Exception as err:
-        print(f"could not post readings: {err}")
-        return 1
+            print(f"could not post readings: {err}")
+            return 1
 
     # non-zero when anything was unreachable, so this doubles as a script check
     return 1 if unreachable else 0
 
 
 def selftest() -> int:
+    import io
+    from unittest.mock import patch
+
+    assert brother_toner("8101040000003c820104000000328301040000003284010400000032ff") == {
+        "supply.black": 60.0, "supply.cyan": 50.0,
+        "supply.magenta": 50.0, "supply.yellow": 50.0,
+    }
+    assert brother_toner("81010400000000ff") == {"supply.black": 0.0}
+    assert brother_toner("810104ffffffff") == {"supply.black": None}
+    for invalid in (None, "not hex", "81010400", "81020400000032ff"):
+        assert brother_toner(invalid) == {}
+
+    assert is_ilo("Integrated Lights-Out 4 2.30 Aug 19 2015")
+    assert not is_ilo("HP LaserJet 4050")
+    assert is_idrac("", "1.3.6.1.4.1.674.10892.5.1")
+    assert is_idrac("Dell iDRAC9", None)
+    assert not is_idrac("HP LaserJet 4050", "1.3.6.1.4.1.11.2.3.9.1")
+    with patch.dict(globals(), {
+        "poll_from_map": lambda *a: ("Brother NC-9600h", None, {"pages.total": 100}),
+        "snmp_get": lambda *a: {BROTHER_MAINTENANCE: "81010400000028ff"},
+    }):
+        result = poll_device({"id": 1, "ip": "x", "port": 161, "community": "public",
+                              "device_type": "printer", "metric_map": {"pages.total": {"oid": PRT_PAGES}}}, 1, 0)
+        assert result["metrics"] == {"pages.total": 100, "supply.black": 40.0}
+
+    for quote in ("", "'", '"'):
+        def fake_http(url, api_key, **kwargs):
+            assert url == "https://example.test/qdt_snmp/probe/agent-123/devices/"
+            assert api_key == "TESTKEY"
+            return []
+
+        with patch.object(sys, "argv", ["probe", "--url", "https://example.test",
+                                       "--agent-id", quote + "agent-123" + quote,
+                                       "--api-key", quote + "TESTKEY" + quote]), \
+                patch.object(sys, "stdout", io.StringIO()), \
+                patch.dict(globals(), {"_http": fake_http}):
+            assert main() == 0
+
+    # Both CLI JSON paths must preserve Unicode on a strict Windows output pipe.
+    sample = {"sys_descr": "Drucker \ufffd \u65e5\u672c"}
+    for flag, function, result in (("--dump", "dump", sample),
+                                   ("--scan", "scan_subnet", [sample])):
+        buffer = io.BytesIO()
+        with io.TextIOWrapper(buffer, encoding="cp1252", errors="strict") as output:
+            with patch.object(sys, "stdout", output), \
+                    patch.object(sys, "argv", ["probe", flag, "192.0.2.1"]), \
+                    patch.dict(globals(), {function: lambda *args: result}):
+                assert main() == 0
+            output.flush()
+            assert json.loads(buffer.getvalue().decode("cp1252")) == result
+
     assert _enc_oid("1.3.6.1.2.1.1.1.0").hex() == "06082b06010201010100"
     assert _oid_to_str(bytes.fromhex("2b06010201010100")) == "1.3.6.1.2.1.1.1.0"
     # a long OID arc has to survive the 7-bit continuation encoding

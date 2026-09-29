@@ -44,3 +44,4 @@ Markdown==3.10.2
 plotly==6.5.0
 weasyprint==66.0
 ocxsect==0.1.5
+firebase-admin==7.2.0

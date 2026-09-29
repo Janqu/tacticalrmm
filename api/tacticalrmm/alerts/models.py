@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
 
 from django.contrib.postgres.fields import ArrayField
@@ -124,7 +126,7 @@ class Alert(models.Model):
         if not cls.objects.filter(
             agent=agent, alert_type=AlertType.AVAILABILITY, resolved=False
         ).exists():
-            if skip_create:
+            if skip_create and not agent.matrix_channels.filter(enabled=True).exists():
                 return None
 
             return cast(
@@ -178,7 +180,7 @@ class Alert(models.Model):
             agent=agent,
             resolved=False,
         ).exists():
-            if skip_create:
+            if skip_create and not agent.matrix_channels.filter(enabled=True).exists():
                 return None
 
             return cast(
@@ -244,7 +246,7 @@ class Alert(models.Model):
             agent=agent,
             resolved=False,
         ).exists():
-            if skip_create:
+            if skip_create and not agent.matrix_channels.filter(enabled=True).exists():
                 return None
 
             return cast(
@@ -438,6 +440,9 @@ class Alert(models.Model):
         if alert_severity != alert.severity:
             alert.severity = alert_severity
             alert.save(update_fields=["severity"])
+
+        from .matrix import agent_channels, queue_matrix_alert
+        queue_matrix_alert(alert, agent_channels(agent, alert_template))
 
         # create alert in dashboard if enabled
         if dashboard_alert or always_dashboard:
@@ -696,6 +701,8 @@ class Alert(models.Model):
             return
 
         alert.resolve()
+        from .matrix import agent_channels, queue_matrix_alert
+        queue_matrix_alert(alert, agent_channels(agent, alert_template), resolved=True)
 
         # check if a resolved email notification should be send
         if (
@@ -849,6 +856,7 @@ class Alert(models.Model):
 class AlertTemplate(BaseAuditModel):
     name = models.CharField(max_length=100)
     is_active = models.BooleanField(default=True)
+    matrix_channels = models.ManyToManyField("MatrixChannel", blank=True)
 
     action_type = models.CharField(
         max_length=10,
@@ -1068,8 +1076,34 @@ class AlertTemplate(BaseAuditModel):
 
     @property
     def has_core_settings(self) -> bool:
-        return bool(self.email_from) or self.email_recipients or self.text_recipients
+        return bool(self.email_from) or self.email_recipients or self.text_recipients or (self.pk and self.matrix_channels.exists())
 
     @property
     def is_default_template(self) -> bool:
         return self.default_alert_template.exists()  # type: ignore
+
+
+class MatrixChannel(models.Model):
+    name = models.CharField(max_length=120)
+    homeserver = models.URLField(max_length=500)
+    room_id = models.CharField(max_length=255)
+    token_key = models.CharField(max_length=25)
+    enabled = models.BooleanField(default=False)
+    severities = models.JSONField(default=list)
+    send_resolved = models.BooleanField(default=True)
+
+    def __str__(self):
+        return self.name
+
+
+class MatrixDelivery(models.Model):
+    channel = models.ForeignKey(MatrixChannel, on_delete=models.CASCADE)
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE)
+    event = models.CharField(max_length=40)
+    transaction_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    body = models.TextField()
+    sent_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["channel", "alert", "event"], name="matrix_delivery_once")]

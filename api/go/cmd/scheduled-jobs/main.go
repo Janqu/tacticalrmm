@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
@@ -29,10 +30,11 @@ func envTruthy(name string) bool {
 }
 
 func run() error {
-	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates")
+	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles")
 	latest := flag.String("latest-agent-version", os.Getenv("LATEST_AGENT_VER"), "configured latest agent version")
 	dryRun := flag.Bool("dry-run", false, "report eligible work without changing state or publishing")
 	at := flag.String("now", "", "explicit RFC3339 job clock; defaults to current UTC time")
+	days := flag.Int("older-than-days", -1, "required retention in days for prune-agent-history or prune-resolved-alerts")
 	scanPause := flag.Duration("scan-pause", time.Second, "pause between auto-approve scan chunks of 40")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -54,6 +56,61 @@ func run() error {
 	defer stop()
 
 	switch *job {
+	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles":
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		db, err := database.Open(ctx, dsn)
+		if err != nil {
+			return errors.New("connect to PostgreSQL")
+		}
+		pool, err := db.DB()
+		if err != nil {
+			return errors.New("get PostgreSQL pool")
+		}
+		defer pool.Close()
+		worker := &httpapi.Server{DB: db, Logger: slog.Default()}
+		var report any
+		if *job == "unsnooze-alerts" || *job == "prune-agent-history" || *job == "prune-resolved-alerts" || *job == "prune-snmp-readings" {
+			report, err = jobs.Housekeeping(ctx, db, *job, now, *days, *dryRun)
+		} else if *job == "prune-backup-retention" {
+			report, err = worker.PruneBackupRetention(ctx, now, *dryRun)
+		} else if *job == "agent-availability" {
+			for key, target := range map[string]*bool{
+				"QDT_EMAIL_DELIVERIES_ENABLED":  &worker.EmailDeliveriesEnabled,
+				"QDT_MATRIX_DELIVERIES_ENABLED": &worker.MatrixDeliveriesEnabled,
+			} {
+				if value := os.Getenv(key); value != "" {
+					enabled, parseErr := strconv.ParseBool(value)
+					if parseErr != nil {
+						return fmt.Errorf("invalid %s", key)
+					}
+					*target = enabled
+				}
+			}
+			report, err = worker.ProcessAgentAvailability(ctx, now, *dryRun)
+		} else if *job == "sync-windows-tasks" || *job == "run-scheduled-tasks" || *job == "run-backup-profiles" {
+			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
+				worker.NATS = &agentbus.Client{URL: address, User: os.Getenv("NATS_USER"), Password: os.Getenv("NATS_PASSWORD")}
+			}
+			if *job == "run-scheduled-tasks" {
+				report, err = worker.RunScheduledTasks(ctx, now, *dryRun)
+			} else if *job == "run-backup-profiles" {
+				worker.AgentAPIURL = os.Getenv("AGENT_API_URL")
+				report, err = worker.RunScheduledBackups(ctx, now, *dryRun)
+			} else {
+				report, err = worker.SyncWindowsTasks(ctx, now, *dryRun)
+			}
+		} else if *job == "sync-posix-tasks" {
+			report, err = worker.SyncPOSIXTasks(ctx, *dryRun)
+		} else if *job == "inventory-due-digest" {
+			report, err = worker.SendInventoryDigest(ctx, now, *dryRun)
+		} else {
+			report, err = worker.SendDueReports(ctx, now, *dryRun)
+		}
+		if err != nil {
+			return errors.New("scheduled job failed")
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
 	case "resolve-pending-actions":
 		if *latest == "" {
 			return errors.New("--latest-agent-version or LATEST_AGENT_VER is required")
@@ -115,7 +172,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(report)
 
 	default:
-		return errors.New("--job resolve-pending-actions|auto-approve-win-updates is required")
+		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles is required")
 	}
 }
 

@@ -41,15 +41,6 @@ func TestHealthReportFilters(t *testing.T) {
 			t.Fatalf("%s: %d", tc.query, res.StatusCode)
 		}
 	}
-	app.Get("/unsupported", s.reportHealth)
-	res, err := app.Test(httptest.NewRequest("GET", "/unsupported?template=printers", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 501 {
-		t.Fatalf("unsupported template status: %d", res.StatusCode)
-	}
 }
 
 func TestEmptyHealthReportContract(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"gorm.io/gorm"
 )
 
 func (s *Server) inventoryAssets(c fiber.Ctx) error {
@@ -21,27 +22,9 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
 		Where("a.agent_id IS NULL OR g.site_id IN (?)", sites).
 		Where("a.snmp_device_id IS NULL OR d.site_id IN (?)", sites).
 		Where("a.profile_id IS NULL OR p.client_id IN (?)", clients)
-	for _, key := range []string{"site", "profile"} {
-		if raw, _ := lastQuery(c, key); raw != "" {
-			value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-			if err != nil {
-				return c.Status(400).JSON(fiber.Map{key: "Eine numerische ID ist erforderlich."})
-			}
-			query = query.Where("a."+key+"_id = ?", value)
-		}
-	}
-	for _, key := range []string{"state", "category"} {
-		if raw, _ := lastQuery(c, key); raw != "" {
-			query = query.Where("a."+key+" = ?", raw)
-		}
-	}
-	if raw, _ := lastQuery(c, "search"); strings.TrimSpace(raw) != "" {
-		chars := []rune(strings.TrimSpace(raw))
-		if len(chars) > 200 {
-			chars = chars[:200]
-		}
-		search := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(string(chars)) + "%"
-		query = query.Where("a.name ILIKE ? OR a.inventory_number ILIKE ? OR a.serial_number ILIKE ? OR a.assigned_to ILIKE ? OR a.location ILIKE ? OR a.model_name ILIKE ?", search, search, search, search, search, search)
+	query, invalid := inventoryAssetFilters(query, c)
+	if invalid != "" {
+		return c.Status(400).JSON(fiber.Map{invalid: "Eine numerische ID ist erforderlich."})
 	}
 	var count int64
 	if err := query.Count(&count).Error; err != nil {
@@ -147,4 +130,30 @@ func inventoryTime(value any) *time.Time {
 		return nil
 	}
 	return &parsed
+}
+
+func inventoryAssetFilters(query *gorm.DB, c fiber.Ctx) (*gorm.DB, string) {
+	for _, key := range []string{"site", "profile"} {
+		if raw, _ := lastQuery(c, key); raw != "" {
+			value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if err != nil {
+				return nil, key
+			}
+			query = query.Where("a."+key+"_id = ?", value)
+		}
+	}
+	for _, key := range []string{"state", "category"} {
+		if raw, _ := lastQuery(c, key); raw != "" {
+			query = query.Where("a."+key+" = ?", raw)
+		}
+	}
+	if raw, _ := lastQuery(c, "search"); strings.TrimSpace(raw) != "" {
+		chars := []rune(strings.TrimSpace(raw))
+		if len(chars) > 200 {
+			chars = chars[:200]
+		}
+		search := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(string(chars)) + "%"
+		query = query.Where("a.name ILIKE ? OR a.inventory_number ILIKE ? OR a.serial_number ILIKE ? OR a.assigned_to ILIKE ? OR a.location ILIKE ? OR a.model_name ILIKE ?", search, search, search, search, search, search)
+	}
+	return query, ""
 }

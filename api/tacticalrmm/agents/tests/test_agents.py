@@ -103,6 +103,39 @@ class TestAgentsList(TacticalTestCase):
 
         self.check_not_authenticated("get", url)
 
+    def test_matrix_channels(self) -> None:
+        from alerts.models import AlertTemplate, MatrixChannel
+
+        url = f"{base_url}/"
+
+        no_matrix = baker.make_recipe("agents.online_agent")
+
+        direct_channel = baker.make(MatrixChannel, enabled=True, name="Direct Channel")
+        via_agent = baker.make_recipe("agents.online_agent")
+        via_agent.matrix_channels.add(direct_channel)
+
+        template_channel = baker.make(
+            MatrixChannel, enabled=True, name="Template Channel"
+        )
+        template = baker.make(AlertTemplate)
+        template.matrix_channels.add(template_channel)
+        via_template = baker.make_recipe(
+            "agents.online_agent", alert_template=template
+        )
+
+        disabled_channel = baker.make(MatrixChannel, enabled=False)
+        via_disabled = baker.make_recipe("agents.online_agent")
+        via_disabled.matrix_channels.add(disabled_channel)
+
+        r = self.client.get(url, format="json")
+        self.assertEqual(r.status_code, 200)
+        results = {row["agent_id"]: row["matrix_channels"] for row in r.data}
+
+        self.assertEqual(results[no_matrix.agent_id], [])
+        self.assertEqual(results[via_agent.agent_id], ["Direct Channel"])
+        self.assertEqual(results[via_template.agent_id], ["Template Channel"])
+        self.assertEqual(results[via_disabled.agent_id], [])
+
 
 class TestAgentViews(TacticalTestCase):
     def setUp(self):

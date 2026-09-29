@@ -97,6 +97,7 @@ class Agent(BaseAuditModel):
     )
     description = models.CharField(null=True, blank=True, max_length=255)
     mesh_node_id = models.CharField(null=True, blank=True, max_length=255)
+    matrix_channels = models.ManyToManyField("alerts.MatrixChannel", blank=True)
     overdue_email_alert = models.BooleanField(default=False)
     overdue_text_alert = models.BooleanField(default=False)
     overdue_dashboard_alert = models.BooleanField(default=False)
@@ -1160,6 +1161,7 @@ class Agent(BaseAuditModel):
         return bool(
             has_agent_notification
             or has_alert_template_notification
+            or (alert_template and alert_template.matrix_channels.filter(enabled=True).exists())
             or has_webhook(alert_template, "agent")
             or has_script_actions(alert_template, "agent")
         )
@@ -1325,3 +1327,24 @@ class AgentHistory(models.Model):
 
     def __str__(self) -> str:
         return f"{self.agent.hostname} - {self.type}"
+
+
+class PushToken(models.Model):
+    """
+    An FCM device token registered by the TacticalRMM mobile app (Flutter,
+    see /agents/push-token/ and agents.push). One user can have several
+    (multiple phones, or a reinstalled app got a fresh token); the token
+    itself is what's unique, not the (user, token) pair, so re-registering
+    an existing token from a different account cleanly hands it over
+    rather than leaving a stale duplicate under the old account.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, related_name="push_tokens", on_delete=models.CASCADE
+    )
+    token = models.CharField(max_length=255, unique=True)
+    platform = models.CharField(max_length=10)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"{self.user} ({self.platform})"

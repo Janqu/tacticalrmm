@@ -11,6 +11,12 @@ import (
 )
 
 func (s *Server) registerAgentCallbacks(app *fiber.App) {
+	app.Get("/api/v3/:agentid/checkrunner/", s.authenticateAgentCallback, s.agentCheckRunner)
+	app.Get("/api/v3/:agentid/runchecks/", s.authenticateAgentCallback, s.agentCheckRunner)
+	app.Get("/api/v3/:agentid/checkinterval/", s.authenticateAgentCallback, s.agentCheckInterval)
+	app.Get("/api/v3/:agentid/config/", s.authenticateAgentCallback, s.agentStatusConfig)
+	app.Post("/api/v3/checkin/", s.authenticateAgentCallback, s.agentStartup)
+	app.Post("/api/v3/software/", s.authenticateAgentCallback, s.agentSoftwareReport)
 	app.Add([]string{fiber.MethodPatch, fiber.MethodGet, fiber.MethodHead, fiber.MethodPost, fiber.MethodPut, fiber.MethodDelete}, "/api/v4/:agentid/:pk<regex(^[0-9]+$)>/chocoresult/", s.authenticateAgentCallback, s.chocoResultCallback)
 }
 

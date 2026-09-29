@@ -146,7 +146,7 @@ func (c client) request(ctx context.Context, payload map[string]any) (response, 
 			if action == "nodes" && (result.Limit > 0 || result.Skip > 0) {
 				return result, errors.New("MeshCentral paginated node inventories are not supported")
 			}
-		} else if result.Result != "ok" {
+		} else if result.Result != "ok" && !(action == "wakedevices" && wakeAcknowledged(result.Result)) {
 			return result, fmt.Errorf("MeshCentral %s: rejected", action)
 		}
 		return result, nil

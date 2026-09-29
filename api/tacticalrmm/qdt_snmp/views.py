@@ -16,24 +16,31 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import APIKey
 from agents.models import Agent
 from clients.models import Site
 from core.serializers import mask_token
 from logs.models import AuditLog
+from tacticalrmm.auth import APIAuthentication
 from tacticalrmm.helpers import notify_error
 from tacticalrmm.permissions import _has_perm, _has_perm_on_agent, _has_perm_on_site
 
 from .alerting import evaluate
-from .models import SnmpAlert, SnmpDevice, SnmpReading
+from .models import SnmpAlert, SnmpDevice, SnmpDevicePreset, SnmpReading
+from .presets import builtin_presets_for
 from .provisioning import (
     NoProbeAgentError,
     ensure_probe_for_site,
+    ensure_device_probe,
     pick_probe_agent,
     probe_status,
     probe_task_exists,
 )
 from .serializers import (
     SnmpDeviceSerializer,
+    SnmpDevicePresetSerializer,
+    ProbeConnectionSerializer,
+    ProbeAgentSerializer,
     SnmpIngestSerializer,
     SnmpProbeDeviceSerializer,
     SnmpReadingSerializer,
@@ -79,6 +86,35 @@ def _require_site(request, site_id: int) -> None:
         raise PermissionDenied()
 
 
+def _check_device_probe(request, serializer):
+    previous = getattr(serializer.instance, "probe_agent", None)
+    if serializer.validated_data.get("probe_agent", previous) != previous:
+        _require(request, "can_run_scripts")
+        agent = serializer.validated_data["probe_agent"]
+        if agent and not _has_perm_on_agent(request.user, agent.agent_id):
+            raise PermissionDenied()
+
+
+def _device_response(request, device):
+    data = SnmpDeviceSerializer(device).data
+    if device.probe_agent_id or not probe_task_exists(device.site):
+        if not _has_perm(request, "can_run_scripts"):
+            data["probe_warning"] = "Poller setup requires can_run_scripts permission."
+        else:
+            try:
+                chosen = device.probe_agent or pick_probe_agent(device.site_id) or pick_probe_agent(device.site_id, ignore_configured=True)
+                if chosen and not _has_perm_on_agent(request.user, chosen.agent_id):
+                    data["probe_warning"] = "No permission to run this poller agent."
+                    return Response(data)
+                ensure_device_probe(device, request.build_absolute_uri("/"))
+            except NoProbeAgentError as err:
+                data["probe_warning"] = str(err)
+            except Exception:
+                logger.exception("Device poller setup failed")
+                data["probe_warning"] = "Poller setup failed; check the selected agent."
+    return Response(data)
+
+
 class GetAddSnmpDevices(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -104,32 +140,8 @@ class GetAddSnmpDevices(APIView):
         serializer = SnmpDeviceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         _require_site(request, serializer.validated_data["site"].pk)
-        device = serializer.save()
-
-        data = SnmpDeviceSerializer(device).data
-
-        # the first device at a site sets up its own poller; a failure here must
-        # not break the creation, because e.g. no agent may be online yet.
-        # Provisioning schedules code execution on an agent, so it wants the same
-        # permission as running a script.
-        if not probe_task_exists(device.site):
-            if not _has_perm(request, "can_run_scripts"):
-                data["probe_warning"] = (
-                    "probe provisioning needs the can_run_scripts permission"
-                )
-                return Response(data)
-            try:
-                ensure_probe_for_site(
-                    site=device.site,
-                    api_url=request.build_absolute_uri("/"),
-                )
-            except NoProbeAgentError as err:
-                data["probe_warning"] = str(err)
-            except Exception:
-                logger.exception("snmp probe provisioning failed")
-                data["probe_warning"] = "probe provisioning failed, see server log"
-
-        return Response(data)
+        _check_device_probe(request, serializer)
+        return _device_response(request, serializer.save())
 
 
 class GetUpdateDeleteSnmpDevice(APIView):
@@ -155,11 +167,49 @@ class GetUpdateDeleteSnmpDevice(APIView):
         if "site" in serializer.validated_data:
             _require_site(request, serializer.validated_data["site"].pk)
 
-        return Response(SnmpDeviceSerializer(serializer.save()).data)
+        _check_device_probe(request, serializer)
+        return _device_response(request, serializer.save())
 
     def delete(self, request, pk):
         self._get(request, pk, WRITE_PERM).delete()
         return Response("Device was removed")
+
+
+class GetAddSnmpDevicePresets(APIView):
+    """Reusable metric_map/thresholds combos, saved from a device that was
+    already discovered - so the next QNAP or firewall of the same model does
+    not need Discovery run against it too."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        _require(request, READ_PERM)
+        device_type = request.query_params.get("device_type")
+        presets = SnmpDevicePreset.objects.all()
+        if device_type:
+            presets = presets.filter(device_type=device_type)
+        return Response(
+            builtin_presets_for(device_type)
+            + SnmpDevicePresetSerializer(presets, many=True).data
+        )
+
+    def post(self, request):
+        _require(request, WRITE_PERM)
+        _require(request, "can_edit_core_settings")
+        serializer = SnmpDevicePresetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=201)
+
+
+class DeleteSnmpDevicePreset(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        _require(request, WRITE_PERM)
+        _require(request, "can_edit_core_settings")
+        get_object_or_404(SnmpDevicePreset, pk=pk).delete()
+        return Response("Preset was removed")
 
 
 class DiscoverSnmpDevice(APIView):
@@ -175,7 +225,9 @@ class DiscoverSnmpDevice(APIView):
         _require(request, WRITE_PERM)
         _require(request, "can_run_scripts")
 
-        site_id = request.data.get("site")
+        connection = ProbeConnectionSerializer(data=request.data)
+        connection.is_valid(raise_exception=True)
+        site_id = connection.validated_data["site"]
         ip = str(request.data.get("ip") or "").strip()
         if not site_id or not ip:
             return notify_error("site and ip are required")
@@ -183,12 +235,9 @@ class DiscoverSnmpDevice(APIView):
             return notify_error("ip must be an ip address or a hostname")
         _require_site(request, site_id)
 
-        try:
-            port = int(request.data.get("port") or 161)
-        except (TypeError, ValueError):
-            return notify_error("port must be an integer")
+        port = connection.validated_data["port"]
 
-        community = str(request.data.get("community") or "public")
+        community = connection.validated_data["community"]
         if community.startswith("-"):
             # argparse would read this as a flag, not as the community value
             return notify_error("community must not start with a dash")
@@ -200,7 +249,8 @@ class DiscoverSnmpDevice(APIView):
             )
             community = device.community
 
-        agent = pick_probe_agent(site_id)
+        probe_id = connection.validated_data.get("probe_agent")
+        agent = get_object_or_404(Agent, pk=probe_id, site_id=site_id) if probe_id else pick_probe_agent(site_id)
         if agent is None:
             return notify_error("no online agent at this site to probe from")
         # can_run_scripts is global, so the agent itself still needs a scope check
@@ -216,6 +266,16 @@ class DiscoverSnmpDevice(APIView):
         if isinstance(result, Response):
             return result
         return Response(result)
+
+
+def _redact_probe_result(value, secret):
+    if isinstance(value, str):
+        return value.replace(secret, "[redacted]")
+    if isinstance(value, list):
+        return [_redact_probe_result(item, secret) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_probe_result(item, secret) for key, item in value.items()}
+    return value
 
 
 def _run_probe(request, agent, script_args: list, secret: str = ""):
@@ -245,6 +305,8 @@ def _run_probe(request, agent, script_args: list, secret: str = ""):
     finally:
         cache.delete(lock_key)
 
+    if secret:
+        r = _redact_probe_result(r, secret)
     audited = dict(data)
     if secret:
         audited["script_args"] = [
@@ -288,7 +350,9 @@ class ScanSnmpSubnet(APIView):
         _require(request, WRITE_PERM)
         _require(request, "can_run_scripts")
 
-        site_id = request.data.get("site")
+        connection = ProbeConnectionSerializer(data=request.data)
+        connection.is_valid(raise_exception=True)
+        site_id = connection.validated_data["site"]
         cidr = str(request.data.get("cidr") or "").strip()
         if not site_id or not cidr:
             return notify_error("site and cidr are required")
@@ -298,14 +362,13 @@ class ScanSnmpSubnet(APIView):
             network = ipaddress.ip_network(cidr, strict=False)
         except ValueError:
             return notify_error("cidr is not a valid subnet")
+        if network.version != 4:
+            return notify_error("subnet scans currently support IPv4 only")
         if network.num_addresses > self.MAX_HOSTS:
             return notify_error("subnet too large, /22 is the maximum")
 
-        try:
-            port = int(request.data.get("port") or 161)
-        except (TypeError, ValueError):
-            return notify_error("port must be an integer")
-        community = str(request.data.get("community") or "public")
+        port = connection.validated_data["port"]
+        community = connection.validated_data["community"]
         if community.startswith("-"):
             # argparse would read this as a flag, not as the community value
             return notify_error("community must not start with a dash")
@@ -349,14 +412,42 @@ class SiteProbe(APIView):
         site = self._site(request, site_id, WRITE_PERM)
         # provisioning schedules code execution on an agent
         _require(request, "can_run_scripts")
+        options = ProbeAgentSerializer(data=request.data)
+        options.is_valid(raise_exception=True)
+        agent_id = options.validated_data.get("agent_id")
+        agent = (get_object_or_404(Agent, pk=agent_id, site=site) if agent_id else
+                 pick_probe_agent(site_id) or pick_probe_agent(site_id, ignore_configured=True))
+        if agent and not _has_perm_on_agent(request.user, agent.agent_id):
+            raise PermissionDenied()
         try:
             ensure_probe_for_site(
                 site=site,
                 api_url=request.build_absolute_uri("/"),
+                agent=agent,
             )
         except NoProbeAgentError as err:
             return notify_error(str(err))
         return Response(probe_status(site))
+
+
+class DeviceProbe(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        device = GetUpdateDeleteSnmpDevice()._get(request, pk, READ_PERM)
+        return Response(probe_status(device.site, device))
+
+    def post(self, request, pk):
+        device = GetUpdateDeleteSnmpDevice()._get(request, pk, WRITE_PERM)
+        _require(request, "can_run_scripts")
+        agent = device.probe_agent or pick_probe_agent(device.site_id) or pick_probe_agent(device.site_id, ignore_configured=True)
+        if agent and not _has_perm_on_agent(request.user, agent.agent_id):
+            raise PermissionDenied()
+        try:
+            ensure_device_probe(device, request.build_absolute_uri("/"))
+        except NoProbeAgentError as err:
+            return notify_error(str(err))
+        return Response(probe_status(device.site, device))
 
 
 class SnmpDeviceReadings(APIView):
@@ -368,7 +459,9 @@ class SnmpDeviceReadings(APIView):
         _require_site(request, device.site_id)
 
         try:
-            days = min(int(request.query_params.get("days", 30)), MAX_READING_DAYS)
+            days = int(request.query_params.get("days", 30))
+            if not 1 <= days <= MAX_READING_DAYS:
+                return notify_error(f"days must be between 1 and {MAX_READING_DAYS}")
         except ValueError:
             return notify_error("days must be an integer")
 
@@ -458,38 +551,50 @@ class SnmpDeviceCounters(APIView):
         _require_site(request, device.site_id)
 
         try:
-            months = min(int(request.query_params.get("months", 12)), self.MAX_MONTHS)
+            months = int(request.query_params.get("months", 12))
+            if not 1 <= months <= self.MAX_MONTHS:
+                return notify_error(f"months must be between 1 and {self.MAX_MONTHS}")
         except ValueError:
             return notify_error("months must be an integer")
 
         # last reading per month over the whole series, so the first month in the
         # window still gets its delta against the month before it
         last_of_month: dict = {}
+        resets = set()
+        previous_value = None
         for ts, value in (
             device.readings.filter(metric="pages.total", value__isnull=False)
             .order_by("timestamp")
             .values_list("timestamp", "value")
         ):
-            last_of_month[(ts.year, ts.month)] = value
+            key = (ts.year, ts.month)
+            if previous_value is not None and value < previous_value:
+                resets.add(key)
+            last_of_month[key] = value
+            previous_value = value
 
         out = []
         previous = None
+        previous_month = None
         for year, month in sorted(last_of_month):
             counter = last_of_month[(year, month)]
-            reset = previous is not None and counter < previous
+            reset = (year, month) in resets
+            month_number = year * 12 + month
+            gap = previous_month is not None and month_number != previous_month + 1
             out.append(
                 {
                     "month": f"{year}-{month:02d}",
                     "counter": counter,
                     "pages": (
                         None
-                        if previous is None or reset
+                        if previous is None or reset or gap
                         else round(counter - previous)
                     ),
                     "reset": reset,
                 }
             )
             previous = counter
+            previous_month = month_number
 
         return Response(out[-months:])
 
@@ -498,28 +603,47 @@ class ProbeDevices(APIView):
     """What the polling script on the probe agent asks for. Scoped to that agent's
     site, so a probe can never see or write devices at another customer."""
 
+    authentication_classes = [APIAuthentication]
     permission_classes = [IsAuthenticated]
 
     def _site_id(self, request, agent_id: str) -> int:
         _require(request, READ_PERM)
+        agent = get_object_or_404(Agent, agent_id=agent_id)
+        identity = f"snmp-probe-{agent.site_id}"
+        # Polling credentials are a separate trust boundary from dashboard access.
+        if (request.user.username != identity or not isinstance(request.auth, str)
+                or not APIKey.objects.filter(
+                    name=identity, key=request.auth, user=request.user).exists()):
+            raise PermissionDenied("A dedicated API key for this site's probe is required.")
         if not _has_perm_on_agent(request.user, agent_id):
             raise PermissionDenied()
-        return get_object_or_404(Agent, agent_id=agent_id).site_id
+        return agent.site_id
+
+    def _devices(self, agent_id, site_id):
+        from django.db.models import Q
+        from autotasks.models import AutomatedTask
+        agent = get_object_or_404(Agent, agent_id=agent_id, site_id=site_id)
+        default = AutomatedTask.objects.filter(name="QDT SNMP Poller", agent__site_id=site_id).first()
+        scope = Q(probe_agent=agent)
+        if default and default.agent_id == agent.pk:
+            scope |= Q(probe_agent__isnull=True)
+        return SnmpDevice.objects.filter(scope, site_id=site_id, enabled=True)
 
     def get(self, request, agent_id):
-        devices = SnmpDevice.objects.filter(
-            site_id=self._site_id(request, agent_id), enabled=True
-        )
+        devices = self._devices(agent_id, self._site_id(request, agent_id))
         return Response(SnmpProbeDeviceSerializer(devices, many=True).data)
 
     def post(self, request, agent_id):
         site_id = self._site_id(request, agent_id)
 
-        serializer = SnmpIngestSerializer(data=request.data, many=True)
+        serializer = SnmpIngestSerializer(data=request.data, many=True, max_length=1000)
         serializer.is_valid(raise_exception=True)
 
+        ids = [r["id"] for r in serializer.validated_data]
+        if len(ids) != len(set(ids)):
+            return notify_error("duplicate device ids in poll")
         by_id = {
-            d.pk: d for d in SnmpDevice.objects.filter(site_id=site_id, enabled=True)
+            d.pk: d for d in self._devices(agent_id, site_id)
         }
         unknown = [r["id"] for r in serializer.validated_data if r["id"] not in by_id]
         if unknown:
@@ -529,10 +653,17 @@ class ProbeDevices(APIView):
         readings, raised = [], []
 
         with transaction.atomic():
+            by_id = {d.pk: d for d in self._devices(agent_id, site_id).select_for_update().filter(
+                pk__in=by_id
+            ).order_by("pk")}
+            if any(r["id"] not in by_id for r in serializer.validated_data):
+                return notify_error("device scope changed; retry the poll")
             for result in serializer.validated_data:
                 device = by_id[result["id"]]
 
                 if result["reachable"]:
+                    if device.device_type == "switch" and "switch_snapshot" in result:
+                        device.switch_snapshot = {**result["switch_snapshot"], "collected_at": now.isoformat()}
                     device.last_seen = now
                     device.last_error = None
                     for field in ("model_name", "serial"):
@@ -542,10 +673,10 @@ class ProbeDevices(APIView):
                     device.last_error = result.get("error") or "unreachable"
 
                 device.save(
-                    update_fields=["last_seen", "last_error", "model_name", "serial"]
+                    update_fields=["last_seen", "last_error", "model_name", "serial", "switch_snapshot"]
                 )
 
-                metrics = result.get("metrics") or {}
+                metrics = result.get("metrics") or {} if result["reachable"] else {}
                 readings += [
                     SnmpReading(device=device, metric=metric, value=value)
                     for metric, value in metrics.items()

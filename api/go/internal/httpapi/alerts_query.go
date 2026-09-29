@@ -81,9 +81,22 @@ func (s *Server) queryAlerts(c fiber.Ctx) error {
 	}
 	// Group the role OR predicates before adding the common hidden/filter clauses.
 	allowed := query.Select("al.id")
+	joins := "LEFT JOIN agents_agent a ON a.id = al.agent_id LEFT JOIN clients_site s ON s.id = a.site_id LEFT JOIN clients_client cl ON cl.id = s.client_id"
+	hasOrigins, err := snmpAlertContextAvailable(db)
+	if err != nil {
+		return err
+	}
+	if hasOrigins {
+		joins = "LEFT JOIN agents_agent a ON a.id = al.agent_id LEFT JOIN qdt_snmp_alert_context origin ON origin.alert_id = al.id LEFT JOIN clients_site s ON s.id = COALESCE(origin.site_id, a.site_id) LEFT JOIN clients_client cl ON cl.id = s.client_id"
+	}
 	query = db.Table("alerts_alert al").
-		Joins("LEFT JOIN agents_agent a ON a.id = al.agent_id LEFT JOIN clients_site s ON s.id = a.site_id LEFT JOIN clients_client cl ON cl.id = s.client_id").
+		Joins(joins).
 		Where("al.id IN (?)", allowed).Where("NOT al.hidden")
+	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
+	query, err = restrictSNMPAlertOrigins(db, query, "al.id", sites)
+	if err != nil {
+		return err
+	}
 	var count int64
 	top, dashboard := input["top"]
 	if dashboard {

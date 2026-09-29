@@ -1,0 +1,13 @@
+# Opt-in: existing encrypted documents require their original Fernet key.
+# The source file must be readable by the image's qdt-rmm user, not world-readable.
+services:
+  api:
+    environment:
+      QDT_INVENTORY_ATTACHMENT_KEY_FILE: /run/qdt-rmm/inventory-attachments.key
+    volumes:
+      - type: bind
+        source: ${QDT_INVENTORY_ATTACHMENT_KEY_SOURCE:?Set the existing attachment key path}
+        target: /run/qdt-rmm/inventory-attachments.key
+        read_only: true
+        bind:
+          create_host_path: false

@@ -34,6 +34,33 @@ def main():
     parser.add_argument("--redis-url", default="redis://127.0.0.1:56379/0")
     parser.add_argument("--nats-url", default="")
     focused = parser.add_mutually_exclusive_group()
+    focused.add_argument("--inventory-nameplate-only", action="store_true", help="Run isolated nameplate upload/provider contracts")
+    focused.add_argument("--snmp-history-only", action="store_true", help="Run SNMP history contracts")
+    focused.add_argument("--snmp-presets-only", action="store_true", help="Run SNMP presets contracts")
+    focused.add_argument("--snmp-discover-only", action="store_true", help="Run SNMP discover contracts")
+    focused.add_argument("--snmp-provision-only", action="store_true", help="Run SNMP poller provisioning contracts")
+    focused.add_argument("--snmp-alert-scope-only", action="store_true", help="Run native SNMP alert origin authorization contracts")
+    focused.add_argument("--snmp-probe-ingest-only", action="store_true", help="Run SNMP ingest lifecycle contracts")
+    focused.add_argument("--snmp-ingest-validation-only", action="store_true", help="Run SNMP ingest validation contracts")
+    focused.add_argument("--snmp-probe-devices-only", action="store_true", help="Run scoped SNMP probe configuration contracts")
+    focused.add_argument("--inventory-source-reads-only", action="store_true", help="Run inventory source/history read contracts")
+    focused.add_argument("--inventory-source-writes-only", action="store_true", help="Run inventory source import/write contracts")
+    focused.add_argument("--inventory-transfer-only", action="store_true", help="Run inventory CSV export contracts")
+    focused.add_argument("--alert-create-only", action="store_true", help="Run alert creation contracts")
+    focused.add_argument("--task-schedule-only", action="store_true", help="Run isolated POSIX scheduled task execution contracts")
+    focused.add_argument("--inventory-profiles-only", action="store_true", help="Run inventory device-profile contracts")
+    focused.add_argument("--windows-task-sync-only", action="store_true", help="Run isolated Windows task synchronization contracts")
+    focused.add_argument("--agent-availability-only", action="store_true", help="Run agent availability transition contracts")
+    focused.add_argument("--snmp-retention-only", action="store_true", help="Run SNMP reading retention contracts")
+    focused.add_argument("--task-sync-only", action="store_true", help="Run POSIX task synchronization contracts")
+    focused.add_argument("--housekeeping-only", action="store_true", help="Run unsnooze and history retention contracts")
+    focused.add_argument("--inventory-digest-only", action="store_true", help="Run inventory reminder SMTP contracts")
+    focused.add_argument("--report-worker-only", action="store_true", help="Run scheduled report SMTP contracts")
+    focused.add_argument("--report-topics-only", action="store_true", help="Run report topic preview/archive contracts")
+    focused.add_argument("--report-deliveries-only", action="store_true", help="Run report delivery CRUD contracts")
+    focused.add_argument("--alert-email-only", action="store_true", help="Run native alert SMTP callbacks/worker contracts")
+    focused.add_argument("--email-only", action="store_true", help="Run local SMTP test endpoint contracts")
+    focused.add_argument("--push-tokens-only", action="store_true", help="Run mobile push-token registration contracts")
     focused.add_argument("--agent-commands-only", action="store_true", help="Run isolated NATS command contracts")
     focused.add_argument("--software-writes-only", action="store_true", help="Run isolated NATS software write contracts")
     focused.add_argument("--diagnostic-reads-only", action="store_true", help="Run isolated event-log and registry read contracts")
@@ -64,12 +91,20 @@ def main():
     focused.add_argument("--core-only", action="store_true", help="Run core settings and object contracts")
     focused.add_argument("--endpoint-management-only", action="store_true", help="Run software, update and pending-action contracts")
     args = parser.parse_args()
+    if (args.snmp_retention_only or args.task_sync_only or args.agent_availability_only or args.windows_task_sync_only or args.task_schedule_only) and not args.jobs_binary:
+        parser.error("--snmp-retention-only, --task-sync-only, --windows-task-sync-only, --task-schedule-only and --agent-availability-only require --jobs-binary")
+    if args.housekeeping_only and not args.jobs_binary:
+        parser.error("--housekeeping-only requires --jobs-binary")
+    if args.inventory_digest_only and not args.jobs_binary:
+        parser.error("--inventory-digest-only requires --jobs-binary")
+    if args.report_worker_only and not args.jobs_binary:
+        parser.error("--report-worker-only requires --jobs-binary")
     if args.scheduled_jobs_only and not args.jobs_binary:
         parser.error("--scheduled-jobs-only requires --jobs-binary")
     if args.winupdate_auto_approve_only and not args.jobs_binary:
         parser.error("--winupdate-auto-approve-only requires --jobs-binary")
-    if (args.agent_commands_only or args.software_writes_only or args.diagnostic_reads_only or args.registry_writes_only or args.raw_commands_only or args.winupdate_execution_only or args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only or args.note_completion_only or args.winupdate_auto_approve_only) != bool(args.nats_url):
-        parser.error("Use an isolated NATS suite (--agent-commands-only, --software-writes-only, --diagnostic-reads-only, --registry-writes-only, --raw-commands-only, --winupdate-execution-only, --script-execution-only, --async-script-execution-only, --script-notes-only, --script-collectors-only, --note-completion-only, --winupdate-auto-approve-only) with --nats-url")
+    if (args.snmp_discover_only or args.agent_commands_only or args.software_writes_only or args.diagnostic_reads_only or args.registry_writes_only or args.raw_commands_only or args.winupdate_execution_only or args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only or args.note_completion_only or args.winupdate_auto_approve_only or args.windows_task_sync_only or args.task_schedule_only) != bool(args.nats_url):
+        parser.error("Use an isolated NATS suite (--snmp-discover-only, --agent-commands-only, --software-writes-only, --diagnostic-reads-only, --registry-writes-only, --raw-commands-only, --winupdate-execution-only, --script-execution-only, --async-script-execution-only, --script-notes-only, --script-collectors-only, --note-completion-only, --winupdate-auto-approve-only, --windows-task-sync-only, --task-schedule-only) with --nats-url")
     for key in ("NATS_URL", "NATS_USER", "NATS_PASSWORD", "TRMM_TEST_NATS_URL"):
         os.environ.pop(key, None)
     if args.nats_url:
@@ -268,6 +303,14 @@ def main():
         with connection.cursor() as cursor:
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/001_mesh_sync.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/002_script_note_completion.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/004_matrix_delivery_queue.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/005_task_dispatch.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/006_email_delivery_queue.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/007_inventory_digest.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/008_push_delivery_queue.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/009_windows_task_sync_claim.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/010_scheduled_task_claim.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/011_snmp_alert_context.sql").read_text())
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -284,7 +327,11 @@ def main():
             "LATEST_AGENT_VER": settings.LATEST_AGENT_VER,
             "NUSHELL_ENABLE_CONFIG": str(settings.NUSHELL_ENABLE_CONFIG).lower(),
             "DENO_DEFAULT_PERMISSIONS": settings.DENO_DEFAULT_PERMISSIONS,
+            "QDT_EMAIL_DELIVERIES_ENABLED": str(args.alert_email_only).lower(),
+            "QDT_PUSH_DELIVERIES_ENABLED": "false",
         }
+        if args.snmp_provision_only:
+            env["AGENT_API_URL"] = "https://api.example.test"
         if args.nats_url:
             env.update(NATS_URL=args.nats_url, NATS_USER="tacticalrmm", NATS_PASSWORD="trmm-test-only")
         process = subprocess.Popen([str(binary)], env=env, stdout=subprocess.DEVNULL)
@@ -375,6 +422,156 @@ def main():
             compare_winupdates(seed, go_request, snapshot)
             compare_pendingactions(seed, go_request, snapshot)
             run_disabled(seed, go_request, snapshot)
+
+        def compare_report_deliveries():
+            from agents.models import Agent
+            from compare_report_deliveries import run
+            Agent.objects.all().delete()
+            run(seed,go_request,snapshot)
+
+        if args.inventory_nameplate_only:
+            from compare_inventory_nameplate import run
+            run(seed, env["DATABASE_URL"], args.redis_url)
+            return
+
+        if args.snmp_history_only:
+            from compare_snmp_history import run
+            run(seed, go_request)
+            return
+
+        if args.snmp_presets_only:
+            from compare_snmp_presets import run
+            run(seed, go_request)
+            return
+
+        if args.snmp_discover_only:
+            from compare_snmp_discover import run
+            run(seed, go_request, args.nats_url, args.redis_url)
+            return
+
+        if args.snmp_provision_only:
+            from compare_snmp_provision import run
+            run(seed, go_request, args.redis_url)
+            return
+
+        if args.snmp_alert_scope_only:
+            from compare_snmp_alert_scope import run
+            run(seed, go_request)
+            return
+
+        if args.snmp_probe_ingest_only:
+            from compare_snmp_probe_ingest import run
+            run(seed, go_request)
+            return
+
+        if args.snmp_ingest_validation_only:
+            from compare_snmp_ingest_validation import run
+            run()
+            return
+
+        if args.snmp_probe_devices_only:
+            from compare_snmp_probe_devices import run
+            run(seed, go_request)
+            return
+
+        if args.inventory_source_reads_only:
+            from compare_inventory_source_reads import run
+            run(seed, go_request, snapshot)
+            return
+
+        if args.inventory_source_writes_only:
+            from compare_inventory_source_writes import run
+            run(seed, go_request)
+            return
+
+        if args.inventory_transfer_only:
+            from compare_inventory_transfer import run
+            run(seed, base)
+            return
+
+        if args.alert_create_only:
+            from compare_alert_create import run
+            run(seed, go_request)
+            return
+
+        if args.task_schedule_only:
+            from compare_task_schedule import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"], args.nats_url)
+            return
+
+        if args.inventory_profiles_only:
+            from compare_inventory_profiles import run
+            run(seed, go_request)
+            return
+
+        if args.windows_task_sync_only:
+            from compare_windows_task_sync import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"], args.nats_url)
+            return
+
+        if args.agent_availability_only:
+            from compare_availability import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.snmp_retention_only:
+            from compare_snmp_retention import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.task_sync_only:
+            from compare_task_sync import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.housekeeping_only:
+            from compare_housekeeping import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.inventory_digest_only:
+            from compare_inventory_digest import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.report_worker_only:
+            from compare_report_worker import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
+            return
+
+        if args.report_topics_only:
+            from compare_report_topics import run
+            run(seed, go_request, snapshot)
+            return
+
+        if args.report_deliveries_only:
+            compare_report_deliveries()
+            return
+
+        if args.alert_email_only:
+            from compare_alert_email import run
+            run(seed, go_request)
+            return
+
+        def compare_push_tokens():
+            from agents.models import Agent
+            from compare_push_tokens import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+
+        def compare_email():
+            from agents.models import Agent
+            from compare_email import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+
+        if args.email_only:
+            compare_email()
+            return
+
+        if args.push_tokens_only:
+            compare_push_tokens()
+            return
 
         def compare_agent_metadata():
             from agents.models import Agent
@@ -1024,6 +1221,9 @@ def main():
         compare_patch_logs()
         compare_endpoint_management()
         compare_agent_metadata()
+        compare_push_tokens()
+        compare_email()
+        compare_report_deliveries()
         compare_agent_callbacks()
     finally:
         if process is not None:

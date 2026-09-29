@@ -19,9 +19,9 @@ import (
 )
 
 func (s *Server) registerAgentEnrollment(app *fiber.App) {
-	app.Get("/api/v3/installer/", s.authenticate, requireEnrollment, func(c fiber.Ctx) error { return c.JSON("ok") })
-	app.Post("/api/v3/installer/", s.authenticate, requireEnrollment, s.installerHandshake)
-	app.Post("/api/v3/newagent/", s.authenticate, requireEnrollment, s.enrollAgent)
+	app.Get("/api/v3/installer/", s.authenticateEnrollment, requireEnrollment, func(c fiber.Ctx) error { return c.JSON("ok") })
+	app.Post("/api/v3/installer/", s.authenticateEnrollment, requireEnrollment, s.installerHandshake)
+	app.Post("/api/v3/newagent/", s.authenticateEnrollment, requireEnrollment, s.enrollAgent)
 }
 
 func requireEnrollment(c fiber.Ctx) error {
@@ -128,6 +128,9 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 	agent, err := parseAgentEnrollment(input)
 	if err != nil {
 		return err
+	}
+	if scope, ok := c.Locals("installerScope").(*installerScope); ok && (scope.Site != agent.Site || scope.MonitoringType != agent.MonitoringType) {
+		return fiber.NewError(403, forbiddenMessage)
 	}
 	var key [20]byte
 	if _, err := rand.Read(key[:]); err != nil {

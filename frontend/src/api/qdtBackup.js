@@ -1,0 +1,73 @@
+import axios from "axios";
+
+const baseUrl = "/qdt_backup";
+
+export async function fetchBackupS3Settings() {
+  const { data } = await axios.get(`${baseUrl}/s3/`);
+  return data;
+}
+
+export async function saveBackupS3Settings(payload) {
+  const { data } = await axios.put(`${baseUrl}/s3/`, payload);
+  return data;
+}
+
+export async function testBackupS3Settings(payload) {
+  const { data } = await axios.post(`${baseUrl}/s3/test/`, payload);
+  return data;
+}
+
+export async function fetchBackupStorageStats() {
+  const { data } = await axios.get(`${baseUrl}/storage/`);
+  return data;
+}
+
+export async function pruneBackupRetention(payload = {}) {
+  const { data } = await axios.post(`${baseUrl}/retention/prune/`, payload);
+  return data;
+}
+
+export async function fetchBackupProfiles(params = {}) {
+  const { data } = await axios.get(`${baseUrl}/profiles/`, { params });
+  return data;
+}
+
+export async function fetchBackupSources(agentId) {
+  const { data } = await axios.post(`${baseUrl}/agents/${agentId}/sources/`);
+  return data;
+}
+
+export async function browseBackupSource(agentId, path) {
+  const { data } = await axios.post(`${baseUrl}/agents/${agentId}/browse/`, { path });
+  return data;
+}
+
+export async function saveBackupProfile(payload) {
+  const { data } = await axios.post(`${baseUrl}/profiles/`, payload);
+  return data;
+}
+
+export async function editBackupProfile(id, payload) {
+  const { data } = await axios.put(`${baseUrl}/profiles/${id}/`, payload);
+  return data;
+}
+
+export async function removeBackupProfile(id) {
+  const { data } = await axios.delete(`${baseUrl}/profiles/${id}/`);
+  return data;
+}
+
+export async function fetchBackupRuns(params = {}) {
+  const { data } = await axios.get(`${baseUrl}/runs/`, { params });
+  return data;
+}
+
+export async function startBackupProfile(id) {
+  const { data } = await axios.post(`${baseUrl}/profiles/${id}/start/`);
+  return data;
+}
+
+export async function restoreBackupRun(id) {
+  const { data } = await axios.post(`${baseUrl}/runs/${id}/restore/`);
+  return data;
+}

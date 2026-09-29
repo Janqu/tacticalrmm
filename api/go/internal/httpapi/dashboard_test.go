@@ -1,17 +1,21 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,5 +59,41 @@ func TestDashboardCertificateDays(t *testing.T) {
 	t.Setenv("TLS_CERT_FILE", filepath.Join(t.TempDir(), "missing"))
 	if dashboardCertDays(now) != nil {
 		t.Fatal("unknown certificate expiry must not be fabricated")
+	}
+}
+
+type dashboardLicenseTransport func(*http.Request) (*http.Response, error)
+
+func (f dashboardLicenseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDashboardLicenseUsesAPIHostname(t *testing.T) {
+	server := &Server{AgentAPIURL: "https://api.q-dt.de:443/", Login: LoginConfig{CookieDomain: ".q-dt.de"}}
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		called := false
+		client := &http.Client{Transport: dashboardLicenseTransport(func(request *http.Request) (*http.Response, error) {
+			called = true
+			if request.Method != "POST" || request.URL.String() != "https://agents.tacticalrmm.com/api/v2/checktoken" {
+				t.Fatal("license verifier changed")
+			}
+			var body map[string]string
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body["api"] != "api.q-dt.de" || body["token"] != "local-fixture-token" || len(body) != 2 {
+				t.Fatal("incorrect verification payload")
+			}
+			if request.Header.Get("Content-Type") != "application/json" {
+				t.Fatal("incorrect content type")
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+		})}
+		expired, err := server.checkDashboardCodeSignToken(context.Background(), "local-fixture-token", client)
+		if err != nil || !called || expired != (status == http.StatusUnauthorized) {
+			t.Fatalf("status=%d expired=%v error=%v", status, expired, err)
+		}
+	}
+	server.AgentAPIURL = ""
+	if _, err := server.checkDashboardCodeSignToken(context.Background(), "local-fixture-token", nil); err == nil {
+		t.Fatal("cookie domain used as API fallback")
 	}
 }

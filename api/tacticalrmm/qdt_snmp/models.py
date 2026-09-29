@@ -15,7 +15,24 @@ class SnmpDeviceType(models.TextChoices):
     SWITCH = "switch", "Switch"
     FIREWALL = "firewall", "Firewall"
     NAS = "nas", "NAS"
+    SERVER = "server", "Server (iLO/BMC)"
     OTHER = "other", "Other"
+
+
+class SnmpDevicePreset(models.Model):
+    """A metric_map/thresholds combo worth reusing across devices of the same
+    model - discover it once on a real device, save it, apply it to the rest.
+    Exists because vendor MIBs (QNAP, firewalls) vary too much per model to
+    ship a safe built-in default the way HPE iLO's CPQHLTH-MIB allows."""
+
+    name = models.CharField(max_length=120)
+    device_type = models.CharField(max_length=20, choices=SnmpDeviceType.choices)
+    metric_map = models.JSONField(default=dict, blank=True)
+    thresholds = models.JSONField(default=dict, blank=True)
+    created_time = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["device_type", "name"]
 
 
 class SnmpDeviceStatus(models.TextChoices):
@@ -62,6 +79,7 @@ class SnmpDevice(models.Model):
         related_name="snmp_devices",
         on_delete=models.CASCADE,
     )
+    probe_agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.PROTECT, related_name="snmp_devices_to_poll")
     name = models.CharField(max_length=255)
     device_type = models.CharField(
         max_length=20, choices=SnmpDeviceType.choices, default=SnmpDeviceType.PRINTER
@@ -89,12 +107,14 @@ class SnmpDevice(models.Model):
 
     # off by default: a misconfigured threshold across a fleet is a mail flood
     email_alerts = models.BooleanField(default=False)
+    matrix_channels = models.ManyToManyField("alerts.MatrixChannel", blank=True)
 
     # filled in by the probe
     model_name = models.CharField(max_length=255, null=True, blank=True)
     serial = models.CharField(max_length=255, null=True, blank=True)
     last_seen = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(null=True, blank=True)
+    switch_snapshot = models.JSONField(default=dict, blank=True)
 
     created_time = models.DateTimeField(auto_now_add=True)
     modified_time = models.DateTimeField(auto_now=True)
@@ -117,7 +137,7 @@ class SnmpDevice(models.Model):
     @property
     def status(self) -> str:
         if not self.last_seen:
-            return SnmpDeviceStatus.PENDING
+            return SnmpDeviceStatus.OFFLINE if self.last_error else SnmpDeviceStatus.PENDING
         offline_at = djangotime.now() - djangotime.timedelta(
             minutes=self.offline_minutes
         )

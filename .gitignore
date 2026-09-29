@@ -1,4 +1,7 @@
 .DS_Store
+.playwright-cli/
+frontend/dist/
+frontend/.quasar/
 .quasar
 node_modules
 /dist
@@ -61,3 +64,6 @@ query_schema.json
 gunicorn_config.py
 set_local_config.py
 api/tacticalrmm/tacticalrmm/private/exe/mesh*
+.qdt-test-session
+docker/qdt-rmm/artifacts/*
+!docker/qdt-rmm/artifacts/.gitkeep

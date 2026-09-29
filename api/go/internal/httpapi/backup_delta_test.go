@@ -1,0 +1,186 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/gofiber/fiber/v3"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
+	if os.Getenv("TRMM_REPORT_TEST_POSTGRES") != "1" {
+		t.Skip("set TRMM_REPORT_TEST_POSTGRES=1 for disposable local PostgreSQL")
+	}
+	db, err := gorm.Open(postgres.Open("postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := tx.Exec(sql, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := fmt.Sprintf("backup_delta_%d", time.Now().UnixNano())
+	exec("CREATE SCHEMA " + schema)
+	exec("SET LOCAL search_path TO " + schema)
+	exec(`CREATE TABLE accounts_user(id bigint PRIMARY KEY);INSERT INTO accounts_user VALUES(1);
+ CREATE TABLE clients_site(id bigint PRIMARY KEY,client_id bigint);INSERT INTO clients_site VALUES(1,1),(2,2);
+ CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint);
+ INSERT INTO agents_agent VALUES(1,'source','Source',1),(2,'nas','NAS',1),(3,'foreign','Other customer',2);`)
+	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql"} {
+		data, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(data))
+	}
+	repo := "00000000-0000-0000-0000-000000000001"
+	exec(`INSERT INTO qdt_backup_profile(id,agent_id,repo_id) VALUES(1,1,?)`, repo)
+	exec(`INSERT INTO qdt_backup_run(id,profile_id,agent_id) VALUES(1,1,1),(2,1,1)`)
+	exec(`INSERT INTO qdt_backup_manifest(run_id,repo_id,size,content) VALUES(1,?,3,?)`, repo, []byte("one"))
+	blob := strings.Repeat("a", 64)
+	exec(`INSERT INTO qdt_backup_blob(repo_id,blob_id,size,content) VALUES(?,?,3,?)`, repo, blob, []byte("abc"))
+	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	var who int64 = 1
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("principal", &accounts.Principal{User: accounts.User{ID: 1, IsSuperuser: true}})
+		c.Locals(agentCallbackPrincipalKey{}, &accounts.AgentTokenPrincipal{AgentID: &who})
+		return c.Next()
+	})
+	app.Patch("/profiles/:pk/", s.backupWriteProfile)
+	app.Post("/check/:repo/", s.backupAgentCheckBlobs)
+	app.Get("/previous/:repo/", s.backupAgentPreviousManifest)
+	app.Post("/status/", s.backupAgentUpdate)
+	app.Get("/agents/", s.backupReplicaAgents)
+	app.Post("/next/", s.backupReplicaNext)
+	app.Get("/copy/:pk/objects/", s.backupReplicaObjects)
+	app.Get("/copy/:pk/blobs/:blob/", s.backupReplicaObject)
+	app.Post("/copy/:pk/status/", s.backupReplicaStatus)
+	app.Get("/restore/:pk/blobs/:blob/", s.backupReplicaRestoreObject)
+	app.Post("/restore-status/:pk/", s.backupRestoreUpdate)
+	app.Get("/restores/:pk/", s.backupRestores)
+	app.Post("/restore-start/:pk/", s.backupRestore)
+	call := func(method, path, body, lease string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Backup-Lease", lease)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != want {
+			t.Fatalf("%s %s: %d want %d: %s", method, path, res.StatusCode, want, data)
+		}
+		return data
+	}
+	call("PATCH", "/profiles/1/", `{"replica_agent":"source","replica_path":"/backup"}`, "", 400)
+	call("PATCH", "/profiles/1/", `{"replica_agent":"foreign","replica_path":"/backup"}`, "", 400)
+	call("PATCH", "/profiles/1/", `{"replica_agent":"nas","replica_path":"/backup"}`, "", 200)
+	call("PATCH", "/profiles/1/", `{"name":"renamed"}`, "", 200)
+	var current backupProfile
+	if err := tx.Table("qdt_backup_profile").Where("id=1").Take(&current).Error; err != nil {
+		t.Fatal(err)
+	}
+	if current.RepoID.String() != repo || current.ReplicaAgentID == nil || *current.ReplicaAgentID != 2 {
+		t.Fatalf("edit lost repository/target: %+v", current)
+	}
+	agents := call("GET", "/agents/?source=source", "", "", 200)
+	if strings.Contains(string(agents), "foreign") || !strings.Contains(string(agents), "nas") {
+		t.Fatalf("target scope: %s", agents)
+	}
+	body := `{"blob_ids":["` + blob + `","` + strings.Repeat("b", 64) + `"]}`
+	found := call("POST", "/check/"+repo+"/", body, "", 200)
+	if !strings.Contains(string(found), blob) || strings.Contains(string(found), strings.Repeat("b", 64)) {
+		t.Fatal(string(found))
+	}
+	who = 2
+	call("POST", "/check/"+repo+"/", body, "", 404)
+	who = 1
+	call("POST", "/check/"+repo+"/", `{"blob_ids":["../bad"]}`, "", 400)
+	call("GET", "/previous/"+repo+"/", "", "", 404)
+	call("POST", "/status/", `{"id":1,"status":"success","bytes_total":1000,"bytes_reused":900,"files_unchanged":2}`, "", 200)
+	if string(call("GET", "/previous/"+repo+"/", "", "", 200)) != "one" {
+		t.Fatal("wrong previous manifest")
+	}
+	call("POST", "/status/", `{"id":1,"bytes_total":-1}`, "", 400)
+	call("POST", "/next/", "", "", 204)
+	who = 2
+	raw := call("POST", "/next/", "", "", 200)
+	var job backupReplica
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/next/", "", "", 204)
+	call("GET", "/copy/1/objects/", "", "", 403)
+	objects := call("GET", "/copy/1/objects/", "", job.Lease.String(), 200)
+	if !strings.Contains(string(objects), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+		t.Fatalf("missing transfer checksum %s", objects)
+	}
+	if string(call("GET", "/copy/1/blobs/"+blob+"/", "", job.Lease.String(), 200)) != "abc" {
+		t.Fatal("wrong object")
+	}
+	who = 3
+	call("GET", "/copy/1/objects/", "", job.Lease.String(), 404)
+	call("GET", "/restore/1/blobs/"+blob+"/", "", "", 404)
+	who = 2
+	call("POST", "/copy/1/status/", `{"status":"failed","error":"disk full"}`, job.Lease.String(), 200)
+	exec("UPDATE qdt_backup_replica SET retry_at=now()-interval '1 second' WHERE run_id=1")
+	raw = call("POST", "/next/", "", "", 200)
+	previous := job.Lease
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "/copy/1/objects/", "", previous.String(), 404)
+	call("POST", "/copy/1/status/", `{"status":"success","bytes_copied":3}`, job.Lease.String(), 200)
+	call("POST", "/next/", "", "", 204)
+	who = 1
+	call("POST", "/status/", `{"id":1,"status":"success"}`, "", 200) // retry of source callback must not reset copy
+	var count int64
+	tx.Table("qdt_backup_replica").Where("status='success'").Count(&count)
+	if count != 1 {
+		t.Fatal("source callback reset copy")
+	}
+	exec("INSERT INTO qdt_backup_restore(id,run_id,agent_id) VALUES(1,1,1)")
+	who = 2
+	call("POST", "/restore-status/1/", `{"status":"success"}`, "", 409)
+	who = 1
+	call("POST", "/restore-status/1/", `{"status":"running","files":1,"bytes_restored":30,"destination":"/restore/new"}`, "", 200)
+	call("POST", "/restore-status/1/", `{"status":"success","files":2,"bytes_restored":50}`, "", 200)
+	call("POST", "/restore-status/1/", `{"status":"running"}`, "", 409)
+	rows := call("GET", "/restores/1/", "", "", 200)
+	if !strings.Contains(string(rows), "success") {
+		t.Fatal(string(rows))
+	}
+	s.NATS = &agentbus.Client{}
+	call("POST", "/restore-start/1/", `{"paths":["/only/this.txt"]}`, "", 409)
+
+}

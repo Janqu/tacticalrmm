@@ -47,8 +47,8 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO clients_client (id,name,block_policy_inheritance) VALUES (1,'Local enrollment test',false)`,
-		`INSERT INTO clients_site (id,name,client_id,block_policy_inheritance) VALUES (1,'Allowed',1,false),(2,'Denied',1,false)`,
+		`INSERT INTO clients_client (id,name,block_policy_inheritance,failing_checks) VALUES (1,'Local enrollment test',false,'{}')`,
+		`INSERT INTO clients_site (id,name,client_id,block_policy_inheritance,failing_checks) VALUES (1,'Allowed',1,false,'{}'),(2,'Denied',1,false,'{}')`,
 	} {
 		if err := tx.Exec(q).Error; err != nil {
 			t.Fatal(err)
@@ -68,6 +68,40 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 		}
 		return c.Status(500).SendString(err.Error())
 	}})
+	s.Login.SecretKey = strings.Repeat("test-secret-", 4)
+	s.AgentAPIURL = "http://localhost:8088"
+	s.AgentArtifactBaseURL = "http://localhost:8088/downloads"
+	p.User.ID = 42
+	app.Post("/generate/", func(c fiber.Ctx) error { c.Locals("principal", p); return c.Next() }, require("can_install_agents"), s.agentInstaller)
+	for _, tc := range []struct{ site, client, status int }{{1, 1, 200}, {2, 1, 403}, {1, 2, 400}} {
+		payload := fmt.Sprintf(`{"installMethod":"manual","site":%d,"client":%d,"expires":1,"agenttype":"server","plat":"linux","goarch":"amd64"}`, tc.site, tc.client)
+		req := httptest.NewRequest("POST", "/generate/", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != tc.status {
+			t.Fatalf("installer status got %d want %d", res.StatusCode, tc.status)
+		}
+		if tc.status == 200 {
+			var output map[string]string
+			if json.Unmarshal(body, &output) != nil || !strings.Contains(output["cmd"], "-nomesh") || output["url"] != "http://localhost:8088/downloads/qdt-rmm-agent-linux-amd64" {
+				t.Fatal("invalid installer response")
+			}
+			args := strings.Fields(output["cmd"])
+			for i, v := range args {
+				if v == "-auth" {
+					scope, err := verifyInstaller(args[i+1], s.Login.SecretKey, time.Now())
+					if err != nil || scope.Site != 1 || scope.User != 42 {
+						t.Fatal("invalid generated scope")
+					}
+				}
+			}
+		}
+	}
 	app.Post("/", func(c fiber.Ctx) error { c.Locals("principal", p); return c.Next() }, requireEnrollment, s.enrollAgent)
 	call := func(input map[string]json.RawMessage, want int) []byte {
 		t.Helper()

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -102,10 +103,18 @@ func (s *Server) dashboardCodeSignExpired(ctx context.Context) (bool, error) {
 	if token == "" {
 		return false, nil
 	}
+	return s.checkDashboardCodeSignToken(ctx, token, http.DefaultClient)
+}
+
+func (s *Server) checkDashboardCodeSignToken(ctx context.Context, token string, client *http.Client) (bool, error) {
+	endpoint, err := url.Parse(s.AgentAPIURL)
+	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.User != nil {
+		return false, errors.New("API hostname is not configured for license verification")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	// Use configured API hostname, never an untrusted incoming Host header.
-	body, err := json.Marshal(map[string]string{"token": token, "api": s.Login.CookieDomain})
+	body, err := json.Marshal(map[string]string{"token": token, "api": endpoint.Hostname()})
 	if err != nil {
 		return false, err
 	}
@@ -114,7 +123,7 @@ func (s *Server) dashboardCodeSignExpired(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	response, err := http.DefaultClient.Do(req)
+	response, err := client.Do(req)
 	if err != nil {
 		return false, nil
 	}

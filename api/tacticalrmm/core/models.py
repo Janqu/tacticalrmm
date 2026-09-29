@@ -133,6 +133,7 @@ class CoreSettings(BaseAuditModel):
     )
     enable_server_scripts = models.BooleanField(default=True)
     enable_server_webterminal = models.BooleanField(default=False)
+    ai_chat_enabled = models.BooleanField(default=False)
     notify_on_info_alerts = models.BooleanField(default=False)
     notify_on_warning_alerts = models.BooleanField(default=True)
 

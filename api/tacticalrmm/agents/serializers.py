@@ -98,6 +98,7 @@ class AgentTableSerializer(serializers.ModelSerializer):
     alert_template = serializers.SerializerMethodField()
     pending_actions_count = serializers.SerializerMethodField()
     has_patches_pending = serializers.SerializerMethodField()
+    matrix_channels = serializers.SerializerMethodField()
     cpu_model = serializers.ReadOnlyField()
     graphics = serializers.ReadOnlyField()
     local_ips = serializers.ReadOnlyField()
@@ -108,6 +109,15 @@ class AgentTableSerializer(serializers.ModelSerializer):
 
     def get_has_patches_pending(self, obj) -> bool:
         return getattr(obj, "has_patches_pending", False)
+
+    def get_matrix_channels(self, obj) -> list[str]:
+        names = {c.name for c in getattr(obj, "enabled_matrix_channels", [])}
+        if obj.alert_template:
+            names |= {
+                c.name
+                for c in getattr(obj.alert_template, "enabled_matrix_channels", [])
+            }
+        return sorted(names)
 
     def get_checks(self, obj) -> dict:
         data = cache.get(f"{AGENT_CHECKS_CACHE_PREFIX}{obj.pk}")
@@ -163,6 +173,7 @@ class AgentTableSerializer(serializers.ModelSerializer):
             "overdue_text_alert",
             "overdue_email_alert",
             "overdue_dashboard_alert",
+            "matrix_channels",
             "last_seen",
             "boot_time",
             "checks",

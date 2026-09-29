@@ -1,0 +1,5501 @@
+[
+  {
+    "label": "health-sections-0",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": []
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "93fa1ace7b79154e8746becb4271bcb471e8af31b4a9ce0b1047a962991388d1"
+  },
+  {
+    "label": "health-sections-1",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "5269c883465050033f5dc07727ba6213ece1228c5e5183d3faeb61efc6059f63"
+  },
+  {
+    "label": "health-sections-2",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "recommendations"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "a7d0e9bdcdade8690df167de5a0d8a8f56caa694ea1dd143892133320f3f44cf"
+  },
+  {
+    "label": "health-sections-3",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "c02b4fc42979253b23ae89a2ec5222388acf204359f601483ef65d2691b5ea9a"
+  },
+  {
+    "label": "health-sections-4",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "agents"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "ce1fa5b960181042a87cfde7601eda8ce3746d81c08e6d72ca47060e5f28796f"
+  },
+  {
+    "label": "health-sections-5",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "agents"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "43ab9820b1f3407a883a87948e74a3cae26be8bb47eff179208f1b9d0acc345f"
+  },
+  {
+    "label": "health-sections-6",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "recommendations",
+        "agents"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "52274b27a46143c399a69dd771a23cac9a948d3a88a3969c29759747c3b70f61"
+  },
+  {
+    "label": "health-sections-7",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "cb9b2fef632cad0d3c11853466ef00f2b577248a3b5348a1a0f6dc17e19f5c84"
+  },
+  {
+    "label": "health-sections-8",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "2c7fdbe77151d3583849b04385ddbd54c89e7dc4e6252440127f8ae0e9aecd54"
+  },
+  {
+    "label": "health-sections-9",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "3180787886e8816655792d0344f067e3da44681c8e8ce337cd79ba974a22082c"
+  },
+  {
+    "label": "health-sections-10",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "recommendations",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "2716da77da83b942b971221fc04d65762594561fcc8249820c8108e76da9cafe"
+  },
+  {
+    "label": "health-sections-11",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "88c9d2f9515144e705ca387b9ba780bf34de33975dccf9ab1968d9736a82204b"
+  },
+  {
+    "label": "health-sections-12",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "64d3c3a8e2f5a64569acc61a586d5e578cf29b81dc26d0bd484be2fa59f4972a"
+  },
+  {
+    "label": "health-sections-13",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "750af06beb7424626f967e0d6bb987241b904814eb9c68702b372d9cab3fe39c"
+  },
+  {
+    "label": "health-sections-14",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "28728a9b2fbe5debb2b67d2db17219189085bd76e8ed964e149d711432ed015e"
+  },
+  {
+    "label": "health-sections-15",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "6bfd16b8a0cd3e4b8bdb0dfa086f7f49311c4f0f389a8c6c1b4f38a4aaffba61"
+  },
+  {
+    "label": "patches",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "patches",
+      "patch_days": 7,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "10061fd65ff6e5a9d1ccbf718fdc0113f917b06a2d5d08759a22ebb612eee87f"
+  },
+  {
+    "label": "issues",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "issues",
+      "patch_days": 7,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "5d12b1799af5514f72625c2d9405ecb3c5a5615d5ebdb2951a25c07967b50bb3"
+  },
+  {
+    "label": "inventory",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "inventory",
+      "patch_days": 7,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true
+    },
+    "sha256": "f8af8191b1fd404af06c8a24da7d543baff23d2a088655e151a1deccf9c4f4b8"
+  },
+  {
+    "label": "empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "health",
+      "patch_days": 1,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:00:00+02:00",
+      "site_scope": [],
+      "summary": {
+        "total_agents": 0,
+        "online": 0,
+        "offline": 0,
+        "overdue": 0,
+        "patches_pending": 0,
+        "patches_missing": 0,
+        "patches_installed_recently": 0,
+        "checks_failing": 0,
+        "open_alerts": 0,
+        "needs_reboot": 0
+      },
+      "agents": [],
+      "alerts": [],
+      "alerts_truncated": false
+    },
+    "sha256": "e8c0daa593378928515162428d988beb405f6974d964c8d6ba8a3a6c4c90885d"
+  },
+  {
+    "label": "software-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "software",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "software-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "software",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "low_ram-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "low_ram",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "low_ram-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "low_ram",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "low_disk-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "low_disk",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "low_disk-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "low_disk",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "reboots-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "reboots",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "reboots-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "reboots",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "offline-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "offline",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "offline-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "offline",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "printers-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "printers",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "printers-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "printers",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "inventory-topic",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "inventory",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  },
+  {
+    "label": "inventory-empty",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "inventory",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [],
+        "actions": [],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "e4fba78541216903acdbdc1af4a91ae5822c6d4314e37e205a0009a5594fcac3"
+  },
+  {
+    "label": "inventory-groups",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "inventory",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_agents": 3,
+        "online": 1,
+        "offline": 1,
+        "overdue": 1,
+        "patches_pending": 4,
+        "patches_missing": 5,
+        "patches_installed_recently": 6,
+        "checks_failing": 7,
+        "open_alerts": 8,
+        "needs_reboot": 1
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "same",
+            "A",
+            "Hardware",
+            "CPU",
+            "<script>alert(\"x\")</script> & ' ü"
+          ],
+          [
+            "same",
+            "A",
+            "Software",
+            "OS",
+            "Linux"
+          ],
+          [
+            "same",
+            "A",
+            "Hardware",
+            "RAM",
+            "16 GB"
+          ],
+          [
+            "same",
+            "B",
+            "Hardware",
+            "CPU",
+            "ARM"
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü",
+        "device_groups": [
+          {
+            "name": "same",
+            "site": "A",
+            "row_start": 0,
+            "row_count": 3
+          },
+          {
+            "name": "same",
+            "site": "B",
+            "row_start": 3,
+            "row_count": 1
+          }
+        ]
+      }
+    },
+    "sha256": "a8ee67b45e5c30e586f62b1b44cec9a9e4001261cb813611985f8646d86d49dc"
+  },
+  {
+    "label": "printer-fractional-summary",
+    "name": "<script>alert(\"x\")</script> & ' ü",
+    "config": {
+      "template": "printers",
+      "patch_days": 30,
+      "sections": [
+        "summary",
+        "recommendations",
+        "agents",
+        "alerts"
+      ]
+    },
+    "report": {
+      "client": {
+        "name": "<script>alert(\"x\")</script> & ' ü"
+      },
+      "generated_at": "2026-09-24T12:34:56.123400+00:00",
+      "site_scope": [
+        {
+          "name": "Berlin"
+        },
+        {
+          "name": "<script>alert(\"x\")</script> & ' ü"
+        }
+      ],
+      "summary": {
+        "total_printers": 1,
+        "printed_pages_measured": 12.5,
+        "open_alerts": 0
+      },
+      "agents": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "offline",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "overdue",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 0,
+          "needs_reboot": true
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 1
+          },
+          "open_alerts": 0,
+          "needs_reboot": false
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "site": "Berlin",
+          "status": "online",
+          "operating_system": null,
+          "monitoring_type": "server",
+          "patches": {
+            "pending": 1,
+            "missing": 2,
+            "installed_recently": 3
+          },
+          "checks": {
+            "failing": 0
+          },
+          "open_alerts": 1,
+          "needs_reboot": false
+        }
+      ],
+      "alerts": [
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": "<script>alert(\"x\")</script> & ' ü",
+          "alert_time": "2026-09-24T12:00:00Z"
+        },
+        {
+          "hostname": "<script>alert(\"x\")</script> & ' ü",
+          "severity": "error",
+          "message": null,
+          "alert_time": "2026-09-24T12:00:00Z"
+        }
+      ],
+      "alerts_truncated": true,
+      "topic": {
+        "notes": [
+          "<script>alert(\"x\")</script> & ' ü"
+        ],
+        "metrics": [
+          {
+            "label": "<script>alert(\"x\")</script> & ' ü",
+            "value": 0
+          },
+          {
+            "label": "Fraction",
+            "value": 12.5
+          }
+        ],
+        "actions": [
+          {
+            "title": "<script>alert(\"x\")</script> & ' ü",
+            "text": "<script>alert(\"x\")</script> & ' ü"
+          }
+        ],
+        "table_title": "<script>alert(\"x\")</script> & ' ü",
+        "headers": [
+          "<script>alert(\"x\")</script> & ' ü",
+          "Wert"
+        ],
+        "rows": [
+          [
+            "<script>alert(\"x\")</script> & ' ü",
+            true
+          ],
+          [
+            null,
+            false
+          ],
+          [
+            12.5,
+            0
+          ]
+        ],
+        "empty_message": "<script>alert(\"x\")</script> & ' ü"
+      }
+    },
+    "sha256": "7426fa02e183fbd54f57582f2a3a3bce7c60c8cce69bb67712dd9c87c3726cbb"
+  }
+]

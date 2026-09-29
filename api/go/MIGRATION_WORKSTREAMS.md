@@ -1,126 +1,119 @@
-# Go migration: assigned workstreams
+# Go migration workstreams — 2026-09-27
 
-Updated 2026-09-22. This board assigns the remaining migration scope; assignment
-does not mean implementation or production readiness. Three agents can work in
-parallel with the integration owner. The three source-checked plans are complete.
-Pure script expansion, bounded NATS Publish and the one-shot pending-agent-update
-job are implemented and locally verified. The supported DB resolver subset,
-Windows-update cleanup and scan/callback flow are now also implemented.
-Subsequent packages remain queued
-until dependencies and file ownership permit implementation.
+A bounded production management-API trial began on 2026-09-27, with automatic
+rollback scheduled after 30 minutes. See [the operational record](deploy/PRODUCTION_TRIAL_2026-09-27.md).
+Agent callbacks and Python schedulers remain in place; this is not full cutover.
 
-| Owner | Current package | Queued scope |
+| Area | Implemented | Remaining |
 | --- | --- | --- |
-| `go_alerts` | [Stored scripts and completion](MIGRATION_SCRIPTS.md) | Accounts/SSO; remaining core API; check/task/automation mutations; alert creation/templates and model side effects |
-| `go_automation` | [NATS publish and Windows updates](MIGRATION_UPDATES.md) | Agent enrollment/deployment and v3/v4/beta protocol; remaining agent actions and software removal; Mesh, WebSockets, WebVNC and agent push-token integration |
-| `go_script_writes` | [Scheduled jobs and Celery retirement](MIGRATION_JOBS.md) | QDT inventory and encrypted attachments; SNMP/probes; reports/rendering/delivery; Matrix/push notification delivery; MCP |
-| Root | Integration, coverage and sequencing | Settings/files/templates; schema migration; operational commands; installation/update/backup/restore; deployment and rollback validation |
+| Agent runtime | Enrollment, scoped NATS credentials, telemetry, check/task callbacks; opt-in check remediation queue, POSIX task-result sync, scheduled execution and Windows task reconciliation | Shared policy-task removal and remaining automatic dispatch |
+| SNMP | Device CRUD, discovery/scan, custom presets, measurement history/monthly counters, scoped probe configuration/ingest, transactional provisioning, alarms and retention | Scheduler handover and remote polling rehearsal |
+| Reports | All ten QDT templates, archive creation/read/delete/comparison, delivery plans and SMTP/Matrix worker | Scheduler handover and production rehearsal; separate legacy reporting parity |
+| Inventory | Assets, profiles, source lookup/import, detail/history, nameplate extraction, CSV export and encrypted attachments, warranty/maintenance digest | Production encryption-key validation |
+| Notifications | SMTP transport, check/task and availability email queue, availability sweep, native Matrix queue and scoped mobile push for new check/task and manually created alerts | SMS, webhook/script actions and other push-producing flows |
 
-Latest validation: 394 Python/Go script-transformation comparisons plus 17
-explicit unsupported-case checks; 22 pending-job DB comparisons; 82 existing
-raw-command/callback comparisons after the transport refactor. Full Go race
-tests (including the local broker), `go vet` and formatting checks passed.
-CI now runs the new suites. No production timer, script route or deployment
-was enabled. The latest tranche adds 181 resolver, 26 cleanup and 93 scan/callback
-comparisons, plus 22 job and 420 endpoint-management regression checks; full
-Go race tests and vet passed. The next tranche is now also complete: 76 synchronous
-script execution, 54 plain script callback and 42 effective update-policy cases
-passed, alongside existing command, policy/log and endpoint regressions. Full
-race tests and vet passed. The following tranche adds 51 async script and 35 update-result comparisons,
-with 76 synchronous and 92 scan regressions passing. Next: separately
-replay-safe collector/note completion; update installation only with its full
-completion/reboot contract. Unsupported property forms and installation/reboot
-completion callbacks remain pending. No production deployment or schedule was changed.
+Inventory DELETE is a new Go endpoint requiring `expected_version` in its JSON
+body. Ciphertext attachment rows reside in PostgreSQL and are removed atomically
+with the asset; the encryption key is never removed. Deletion audit remains.
 
-## Scope cross-check
+## Next bounded work
 
-These packages cover the six remaining areas listed in `README.md`. Existing Go
-reads or CRUD handlers are reused; their presence does not cover execution,
-signals, callbacks or scheduling automatically.
+- Local operations: the Docker image includes `qdt-rmm-jobs`; Compose exposes it
+  as an explicit `jobs` profile with a one-shot SNMP retention dry-run default.
+  Fresh databases include migrations 006–011 before application-role grants.
+  Existing local Compose volumes initialized through 005 can use
+  `docker/qdt-rmm/upgrade_database.py --apply` for transactional extensions and
+  grants; its default preview does not connect to the database. No recurring
+  scheduler or production handover is installed.
+- Documents: verify the original encryption key and its backup on the restored
+  production clone. Native routes and limits are tested; no production key was read.
+- Reports: owner-scoped delivery CRUD and timezone/DST next-run calculation are
+  implemented and compared with Django. Archive creation/deletion is native.
+  The explicit `scheduled-jobs --job send-due-reports` command now claims schedules
+  transactionally, rechecks current owner/site permissions and sends SMTP plus
+  best-effort Matrix notices. Production scheduler handover remains unperformed.
+  All ten report templates now work in previews and
+  archives, including grouped computer inventory; 144 Django topic contracts cover
+  filtering, permissions, WMI/POSIX data and stored snapshots.
+  Native HTML rendering is implemented; 36 reference cases compare its output
+  byte-for-byte with Python, including grouped inventory and HTML escaping.
+  Ambiguous SMTP send outcomes must not cause blind retries.
+- Inventory: `scheduled-jobs --job inventory-due-digest` sends the native warranty/maintenance
+  digest after committed per-date claims (`007_inventory_digest.sql`). Date edits
+  rearm reminders; ambiguous SMTP outcomes require manual review before retry.
+  Python scheduler handover remains unperformed.
+- Housekeeping: native `unsnooze-alerts`, `prune-agent-history` and `prune-resolved-alerts`
+  one-shot jobs match Django state in 24 contracts, including exact cutoffs, dry-run,
+  concurrency, related delivery cleanup, locked rows and complete transaction rollback.
+  Retention must be explicit; scheduler handover remains unperformed.
+- Availability: explicit `agent-availability` sweep handles outage/recovery and queues
+  SMTP/Matrix with existing opt-in workers. SMS and webhook/script actions remain
+  limited. Existing open overdue alerts can be enqueued at handover; no historical
+  resolved backlog is replayed.
+- Task sync: `sync-posix-tasks` creates missing effective Linux/macOS task results
+  atomically. `sync-windows-tasks` installs/updates direct and inherited tasks and
+  removes direct tasks with durable uncertain-outcome handling. Shared policy-task
+  deletion remains open. POSIX `run-scheduled-tasks` uses migration 010 and durable
+  per-occurrence claims before NATS publication; 48 Django/NATS/claim contracts
+  pass, and ambiguous outcomes never replay. Windows synchronization
+  requires migration 009; 31 Django/NATS/claim contracts pass.
+- Nameplate extraction: native bounded image validation and fixed Open AI/MiniMax
+  transport, atomic Redis rate limit and 20 local Django response/payload contracts
+  plus Go safety/concurrency checks.
+  No asset writes or real AI calls in tests; 40MP and one decode per process cap
+  decoded image memory at roughly 320 MB for 16-bit PNG before HTTP buffers.
+- SNMP probe configuration: dedicated site API-key GET/HEAD serves only assigned
+  enabled devices; 27 Django contracts pass. Native ingestion is covered below.
+- Windows orphan removal: blocked by name-only agent deletion without revision/CAS;
+  coordinated writer handover/name locking or agent protocol support is required.
+- SNMP ingest: atomic measurement/state writes and threshold/unreachable alarm
+  transitions, strict DRF-compatible validation, durable origin-site authorization
+  (migration 011), and existing opt-in SMTP/Matrix/push queues. Native workers
+  never adopt Python alarm notification backlogs.
+- SNMP provisioning: native site/device repair and automatic setup on device writes;
+  minimal site identities, stable/rotated API keys, embedded script and five-minute
+  tasks commit atomically; 63 provisioning contracts pass. Existing Windows/POSIX
+  jobs perform installation/execution.
+  Unsafe Windows rehoming and ambiguous attempts remain explicit conflicts; no
+  name-only schedule deletion is sent. POSIX daily repetition now honors 5M/1D.
+- SNMP UI routes completed: native measurement history/monthly page counters,
+  custom preset create/delete, and device discovery through the embedded probe
+  payload and existing NATS transport. Discovery uses a per-user Redis lease,
+  validated scoped credentials and redacted audit/results. The focused suites pass
+  74 history, 93 preset and 55 discovery contracts. Live probe rehearsal
+  remains unperformed; all remote execution contracts use isolated mocks.
+- SNMP retention: `prune-snmp-readings` implements fixed 90-day cleanup with
+  nine Django/state/concurrency contracts; production handover remains open.
+- Alerts: SMS and webhook/script actions. Native Matrix check/task delivery
+  is implemented but disabled by default; only local mock transport was tested.
+- SMTP transport and `/core/emailtest/` are native Go now. TLS, authentication,
+  attachments and cancellation use the standard library. Local SMTP tests and
+  Django endpoint/message comparisons pass. Check/task alarm and recovery emails
+  now use an opt-in committed SMTP queue (`006_email_delivery_queue.sql`,
+  `QDT_EMAIL_DELIVERIES_ENABLED`). Report delivery is now native through the
+  scheduled-jobs command; availability now feeds the native queue through its explicit sweep.
+  No production mail was sent.
+- Push: opt-in scoped outbox (`008_push_delivery_queue.sql`) and Firebase HTTP v1
+  transport for new visible check/task and manually created site-bound alerts.
+  Native POST /alerts/ reuses relation permissions and commits push atomically;
+  43 creation contracts and the HTTP/outbox rollback test pass.
+  Local TLS/DB tests only; no real push.
+- Inventory export: native scoped UTF-8 CSV with Django-compatible filters,
+  quoting, BOM and formula protection; 80 Django byte/header/scope contracts pass.
+  Source imports and lazy agent/SNMP asset creation are native; source locks and
+  atomic asset/history writes protect concurrent calls. Agent links use the public
+  string ID, correcting the former Python source-serializer mismatch.
+- Inventory reads: source lists and linked assets are scoped; history uses 50-row
+  pagination. Full agent/switch details reuse existing report inventory logic.
+  700 read and 51 write contracts pass, as do the existing inventory CRUD and
+  144 report-topic regressions. Empty/Unicode/underscore page values use the
+  corrected common Django-compatible pagination helper.
+- Profiles: native create/detail/update, optimistic versions and full-customer
+  site scope; 97 Django/response/database contracts pass. DELETE remains unsupported
+  as in Python.
+- Production rehearsal: isolated restored production database + attachment key,
+  existing-agent/NATS/Mesh compatibility and rollback verification before cutover.
 
-- Identity/core owner: `tacticalrmm/accounts`, `ee/sso`, `core`, `checks`,
-  `autotasks`, `automation`, `alerts`. Include the remaining core routes listed
-  in README, agent-detail policy projection with the agent owner, cache
-  invalidation and model hooks. Task scheduling execution belongs to the jobs
-  owner; its API mutations belong here.
-- Agent/transport owner: `tacticalrmm/agents`, deployment routes in `clients`,
-  `apiv3`, `apiv4`, `beta/v1`, `software`, `winupdate`, and the consumers in
-  `agents/consumers.py` and `core/consumers.py`. Script callbacks belong to the
-  scripts owner; update callbacks belong to this owner. Reuse one transport.
-- Jobs/QDT owner: `tacticalrmm/tacticalrmm/celery.py`, task producers throughout
-  the application, `qdt_inventory`, `qdt_snmp`, `qdt_reports`, `ee/reporting`,
-  Matrix delivery under `alerts`, and `qdt_mcp`. Preserve existing encrypted
-  attachment data and access controls, report permissions and probe semantics.
-  Notification delivery is separate from alert configuration CRUD.
-- Integration owner: settings compatibility and Django/Go mixed-operation
-  behavior; `install.sh`, `update.sh`, `backup.sh`, `restore.sh`, `ansible`,
-  `docker`, database migrations and service/proxy configuration. Verify recovery
-  and scheduler ownership before any production cutover.
-
-## Execution order and handoffs
-
-1. Finish source checks and freeze each detailed package. Assign concrete files
-   before implementation; shared server routing, test-runner flags and top-level
-   documentation remain owned by root.
-2. Script expansion and synchronous execution, transport Publish, and the first
-   replay-safe scheduled job can then proceed independently. Publish must be
-   tested before update or asynchronous-script producers use it.
-3. Integrate each producer with its authenticated completion path. Test history
-   visibility before dispatch, tenant scope, failure rollback, ambiguous delivery
-   and duplicate callbacks using isolated services and simulated agents.
-4. Take remaining queued API/QDT packages as slots become available. Define their
-   runnable source comparisons before claiming completion; unsupported modes
-   stay explicitly unsupported or routed to Django.
-5. Inventory and replace each remaining job/producer with one active scheduler
-   owner. Do not stop Celery globally because selected jobs work in Go.
-6. Root performs the combined validation and records which routes and workers
-   can be switched, plus rollback steps. No production deployment is part of this
-   allocation tranche.
-
-Completed baseline: raw command execution and plain command-history callbacks;
-82 dedicated contracts plus 158 core and 419 endpoint-management checks passed,
-along with `go test -race ./...` and `go vet ./...`. See `MIGRATION_NEXT.md` and
-README for the other completed slices and their limits.
-
-Aktueller Teilabschluss: synchroner Skript-Notizmodus (50 Vergleiche) und
-Update-Abschluss ohne Neustart (36 Vergleiche). Callback-Notizen/Collector
-und Update-Abschluss mit Neustart bleiben offen; dafür fehlt dem Agent-Protokoll
-eine Ausführungsidentität. CI enthält beide neuen fokussierten Suiten.
-
-Abschlussprüfung dieser Runde: 336 Differentialvergleiche bestanden
-(50 Notiz, 36 Abschluss, 75 synchron, 50 async, 34 Einzelresultate, 91 Scan),
-zusätzlich vollständige Go-Race-Tests, go vet und Formatierung. Keine Produktion
-verändert. Weggefallene 501-Erwartungen erklären die kleineren Regressionstestzahlen.
-
-Collector-Tranche abgeschlossen: 173 neue Collector-Vergleiche einschließlich
-paralleler Standort-/Kundenwerte und 173 Regressionen (74 synchron, 49 async,
-50 Notiz) bestanden. Vollständige Go-Race-Tests, go vet und Formatierung bestanden.
-CI/Dokumentation ergänzt. Noch offen: Callback-Collector/Notizen, E-Mail- und
-Serverausführung sowie Installationsabschluss mit Neustart. Kein Deployment.
-
-Collector-Callbacks abgeschlossen: 156 neue Vergleiche, 54 einfache Skript-Callbacks,
-82 Befehls-/Callback- und 49 Async-Regressionen bestanden (341 insgesamt).
-Go-Race-Tests, go vet und Formatierung bestanden; CI ergänzt. Feld und Verlauf
-werden atomar gespeichert, die Sperrreihenfolge entspricht der Feldlöschung.
-Notiz-Callbacks bleiben 501; der dokumentierte nächste Schritt benötigt eine
-explizite Migration und eine Abschlusskennung ab Producer-Erstellung. Keine
-Schemaänderung und kein Produktionsdeploy in dieser Runde.
-
-Notiz-Abschluss umgesetzt: expliziter Go-Modus note_async mit vor Versand
-gespeicherter Abschlusskennung und wiederholungssicherem Callback. Migration
-002 ist vorbereitet, nicht produktiv angewandt. 24 neue Ablaufvergleiche und
-14 Schema-Prüfungen bestanden; 50 synchrone Notiz-, 156 Collector-Callback- und
-54 einfache Callback-Regressionen ebenfalls (298 Prüfungen insgesamt).
-Go-Race-Tests, go vet und Formatierung bestanden. Altbestände ohne Marker sowie
-kombinierte Collector-/Notiz-Callbacks bleiben gesperrt. Rollback-Routing darf
-diese Go-Histories nicht unkontrolliert an Django weiterreichen. Kein Deployment.
-
-Manuelle Windows-Update-Installation umgesetzt: Bereinigung, Auto-Approval und
-GUID-Auswahl vor Publish; POSIX-Ablehnung vor Mutation; 128 Scan-/Install-/
-Callback-Vergleiche bestanden. Reboot-pflichtiger Abschluss bleibt 501. Kein
-produktives Routing und kein Scheduler-Cutover.
-
-Periodische Auto-Freigabe umgesetzt: `scheduled-jobs --job auto-approve-win-updates`
-mit Dry-Run, Disable-Flag, Session-Lock, Chunk-Publish und 12 Vergleichen.
-Geplante Installation und Produktionstimer bleiben offen. CI enthält
-`--winupdate-auto-approve-only`.
+Native task and check callbacks explicitly report unavailable external actions.
+Saving an SNMP device attempts native poller setup when needed; setup errors return
+a warning while preserving the saved device.

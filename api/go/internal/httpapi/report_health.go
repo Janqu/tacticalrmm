@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -83,6 +84,8 @@ type healthReportAgent struct {
 	ID                                      int64
 	AgentID, Hostname, MonitoringType, Site string
 	SiteID                                  int64
+	TotalRAM                                *int64
+	Disks                                   json.RawMessage
 	OperatingSystem                         *string
 	LastSeen                                *time.Time
 	NeedsReboot                             bool
@@ -94,70 +97,76 @@ func (s *Server) reportHealth(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	switch filters["template"] {
-	case "health", "patches", "issues":
-	default:
-		return c.Status(501).JSON("Diese Berichtsvorlage ist in der Go-API noch nicht verfügbar.")
-	}
 	id, err := identifier(c)
 	if err != nil {
 		return err
 	}
 	var report fiber.Map
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		var client reportSiteOption
-		if err := tx.Table("clients_client").Select("id,name").Where("id = ?", id).Take(&client).Error; err != nil {
-			return lookupError(err, "Client")
-		}
-		sites := []reportSiteOption{}
-		if err := clientSiteScope(tx.Table("clients_site x"), c, false, false).Where("x.client_id = ?", id).
-			Select("x.id,x.name").Order("x.id").Find(&sites).Error; err != nil {
-			return err
-		}
-		if len(sites) == 0 {
-			// Empty clients remain available to unrestricted roles and explicit
-			// client grants, exactly like visible_sites in the Python reports.
-			var allowed int64
-			if err := clientSiteScope(tx.Table("clients_client x"), c, true, false).Where("x.id = ?", id).Count(&allowed).Error; err != nil {
-				return err
-			}
-			if allowed == 0 {
-				return errForbidden()
-			}
-		}
-		if site, ok := filters["site_id"].(int64); ok {
-			filtered := []reportSiteOption{}
-			for _, row := range sites {
-				if row.ID == site {
-					filtered = append(filtered, row)
-				}
-			}
-			if len(filtered) == 0 {
-				return lookupError(gorm.ErrRecordNotFound, "Site")
-			}
-			sites = filtered
-		}
-		siteIDs := make([]int64, 0, len(sites))
-		for _, site := range sites {
-			siteIDs = append(siteIDs, site.ID)
-		}
-		query := tx.Table("agents_agent a").Joins("JOIN clients_site s ON s.id = a.site_id").Where("a.site_id IN ?", siteIDs)
-		if filters["monitoring_type"] != "all" {
-			query = query.Where("a.monitoring_type = ?", filters["monitoring_type"])
-		}
-		agents := []healthReportAgent{}
-		if err := query.Select("a.id,a.agent_id,a.hostname,a.site_id,s.name AS site,a.monitoring_type,a.operating_system,a.last_seen,a.needs_reboot,a.offline_time,a.overdue_time").
-			Order("a.hostname,a.id").Find(&agents).Error; err != nil {
-			return err
-		}
-		var problem error
-		report, problem = buildGoHealthReport(tx, client, sites, agents, filters, time.Now().UTC())
-		return problem
+		var err error
+		report, err = buildHealthSnapshot(tx, c, id, filters)
+		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	return c.JSON(report)
+}
+
+func buildHealthSnapshot(tx *gorm.DB, c fiber.Ctx, id int64, filters fiber.Map) (fiber.Map, error) {
+	return buildHealthSnapshotForPrincipal(tx, principal(c), id, filters, time.Now().UTC())
+}
+
+func buildHealthSnapshotForPrincipal(tx *gorm.DB, p *accounts.Principal, id int64, filters fiber.Map, now time.Time) (fiber.Map, error) {
+	var client reportSiteOption
+	if err := tx.Table("clients_client").Select("id,name").Where("id = ?", id).Take(&client).Error; err != nil {
+		return nil, lookupError(err, "Client")
+	}
+	sites := []reportSiteOption{}
+	if err := clientSiteScopeForPrincipal(tx.Table("clients_site x"), p, false, false).Where("x.client_id = ?", id).
+		Select("x.id,x.name").Order("x.id").Find(&sites).Error; err != nil {
+		return nil, err
+	}
+	if len(sites) == 0 {
+		// Empty clients remain available to unrestricted roles and explicit
+		// client grants, exactly like visible_sites in the Python reports.
+		var allowed int64
+		if err := clientSiteScopeForPrincipal(tx.Table("clients_client x"), p, true, false).Where("x.id = ?", id).Count(&allowed).Error; err != nil {
+			return nil, err
+		}
+		if allowed == 0 {
+			return nil, errForbidden()
+		}
+	}
+	if site, ok := filters["site_id"].(int64); ok {
+		filtered := []reportSiteOption{}
+		for _, row := range sites {
+			if row.ID == site {
+				filtered = append(filtered, row)
+			}
+		}
+		if len(filtered) == 0 {
+			return nil, lookupError(gorm.ErrRecordNotFound, "Site")
+		}
+		sites = filtered
+	}
+	if filters["template"] == "printers" {
+		return buildPrinterReport(tx, client, sites, filters, now)
+	}
+	siteIDs := make([]int64, 0, len(sites))
+	for _, site := range sites {
+		siteIDs = append(siteIDs, site.ID)
+	}
+	query := tx.Table("agents_agent a").Joins("JOIN clients_site s ON s.id = a.site_id").Where("a.site_id IN ?", siteIDs)
+	if filters["monitoring_type"] != "all" {
+		query = query.Where("a.monitoring_type = ?", filters["monitoring_type"])
+	}
+	agents := []healthReportAgent{}
+	if err := query.Select("a.id,a.agent_id,a.hostname,a.site_id,s.name AS site,a.monitoring_type,a.operating_system,a.last_seen,a.total_ram,a.disks,a.needs_reboot,a.offline_time,a.overdue_time").
+		Order("a.hostname,a.id").Find(&agents).Error; err != nil {
+		return nil, err
+	}
+	return buildGoHealthReport(tx, client, sites, agents, filters, now)
 }
 
 func buildGoHealthReport(db *gorm.DB, client reportSiteOption, sites []reportSiteOption, agents []healthReportAgent, filters fiber.Map, now time.Time) (fiber.Map, error) {
@@ -174,8 +183,17 @@ func buildGoHealthReport(db *gorm.DB, client reportSiteOption, sites []reportSit
 	}
 	counts := map[int64]int64{}
 	if len(ids) > 0 {
+		siteIDs := make([]int64, 0, len(sites))
+		for _, site := range sites {
+			siteIDs = append(siteIDs, site.ID)
+		}
+		originSites := db.Table("clients_site").Select("id").Where("id IN ?", siteIDs)
+		alertQuery, err := restrictSNMPAlertOrigins(db, db.Table("alerts_alert al").Where("al.agent_id IN ? AND NOT al.resolved", ids), "al.id", originSites)
+		if err != nil {
+			return nil, err
+		}
 		var totals []struct{ AgentID, Total int64 }
-		if err := db.Table("alerts_alert").Where("agent_id IN ? AND NOT resolved", ids).Select("agent_id,count(*) AS total").Group("agent_id").Find(&totals).Error; err != nil {
+		if err := alertQuery.Session(&gorm.Session{}).Select("al.agent_id,count(*) AS total").Group("al.agent_id").Find(&totals).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range totals {
@@ -188,8 +206,8 @@ func buildGoHealthReport(db *gorm.DB, client reportSiteOption, sites []reportSit
 			Message                     *string
 			AlertTime                   time.Time
 		}
-		if err := db.Table("alerts_alert al").Joins("JOIN agents_agent a ON a.id = al.agent_id").
-			Where("al.agent_id IN ? AND NOT al.resolved", ids).Select("al.id,a.agent_id,a.hostname,al.severity,al.message,al.alert_time").
+		if err := alertQuery.Session(&gorm.Session{}).Joins("JOIN agents_agent a ON a.id = al.agent_id").
+			Select("al.id,a.agent_id,a.hostname,al.severity,al.message,al.alert_time").
 			Order("al.alert_time DESC,al.id").Limit(500).Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -229,8 +247,19 @@ func buildGoHealthReport(db *gorm.DB, client reportSiteOption, sites []reportSit
 			"status": status, "monitoring_type": agent.MonitoringType, "operating_system": agent.OperatingSystem, "last_seen": datetime(agent.LastSeen), "needs_reboot": agent.NeedsReboot,
 			"patches": fiber.Map{"installed": patches.Installed, "installed_recently": patches.InstalledRecently, "pending": patches.Pending, "missing": patches.Missing}, "checks": checks, "open_alerts": counts[agent.ID]})
 	}
-	return fiber.Map{"client": client, "generated_at": datetime(&now), "site_scope": sites, "patch_since": datetime(&since), "filters": filters,
-		"alerts_truncated": summary["open_alerts"] > 500, "patch_lookback_days": filters["patch_days"], "summary": summary, "agents": agentRows, "alerts": alertRows}, nil
+	report := fiber.Map{"client": client, "generated_at": datetime(&now), "site_scope": sites, "patch_since": datetime(&since), "filters": filters,
+		"alerts_truncated": summary["open_alerts"] > 500, "patch_lookback_days": filters["patch_days"], "summary": summary, "agents": agentRows, "alerts": alertRows}
+	topic, err := buildReportTopic(db, client.ID, agents, filters, now)
+	if err != nil {
+		return nil, err
+	}
+	if topic != nil {
+		report["topic"] = topic
+		for _, metric := range topic.Metrics {
+			summary[metric.Key] = metric.Value
+		}
+	}
+	return report, nil
 }
 
 func healthReportChecks(db *gorm.DB, agentID string) (map[string]int64, error) {
