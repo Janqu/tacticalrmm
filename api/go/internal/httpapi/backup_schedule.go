@@ -80,7 +80,7 @@ func (s *Server) runScheduledBackups(ctx context.Context, now time.Time, dryRun 
 		var agentSubject string
 		var runID int64
 		var hooks map[string]any
-		var hookErr error
+		var prepareErr error
 		eligible := false
 		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			err := tx.Table("qdt_backup_profile p").
@@ -131,10 +131,11 @@ func (s *Server) runScheduledBackups(ctx context.Context, now time.Time, dryRun 
 			if dryRun {
 				return nil
 			}
-			if backupHasHooks(profile.Hooks) {
-				hookErr = s.backupRequireHooks(ctx, agentSubject)
-				if hookErr == nil {
-					hooks, hookErr = s.backupHookPayload(tx, profile.AgentID, profile.Hooks)
+			prepareErr = s.backupRequireVSS(ctx, agentSubject, profile.VSSMode)
+			if prepareErr == nil && backupHasHooks(profile.Hooks) {
+				prepareErr = s.backupRequireHooks(ctx, agentSubject)
+				if prepareErr == nil {
+					hooks, prepareErr = s.backupHookPayload(tx, profile.AgentID, profile.Hooks)
 				}
 			}
 			return tx.Raw("INSERT INTO qdt_backup_run(profile_id, agent_id, trigger, created_at) VALUES (?, ?, 'scheduled', ?) RETURNING id", profile.ID, profile.AgentID, now).Scan(&runID).Error
@@ -153,15 +154,15 @@ func (s *Server) runScheduledBackups(ctx context.Context, now time.Time, dryRun 
 		if hooks != nil {
 			payload["hooks"] = hooks
 		}
-		sendErr := hookErr
+		sendErr := prepareErr
 		if sendErr == nil {
 			sendErr = publish(ctx, agentSubject, payload, 10*time.Second)
 		}
 		state, message := "queued", ""
 		if sendErr != nil {
 			state, message = "failed", "NATS ist nicht erreichbar."
-			if hookErr != nil {
-				message = "Backup-Skripte: " + hookErr.Error()
+			if prepareErr != nil {
+				message = "Backup-Vorbereitung: " + prepareErr.Error()
 			}
 			var publishErr *agentbus.PublishError
 			if errors.As(sendErr, &publishErr) && publishErr.Ambiguous {

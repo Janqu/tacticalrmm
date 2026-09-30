@@ -51,7 +51,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
  CREATE TABLE clients_site(id bigint PRIMARY KEY,client_id bigint);INSERT INTO clients_site VALUES(1,1),(2,2);
  CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint);
  INSERT INTO agents_agent VALUES(1,'source','Source',1),(2,'nas','NAS',1),(3,'foreign','Other customer',2);`)
-	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql", "021_backup_hooks.sql"} {
+	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql", "021_backup_hooks.sql", "022_backup_vss.sql"} {
 		data, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -128,6 +128,19 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 		}
 		return data
 	}
+	call("PATCH", "/profiles/1/", `{"vss_mode":"required","paths":["C:\\Data"]}`, "", 400)
+	exec("UPDATE agents_agent SET plat='windows' WHERE id=1")
+	call("PATCH", "/profiles/1/", `{"vss_mode":"required","paths":["\\\\nas\\share"]}`, "", 400)
+	call("PATCH", "/profiles/1/", `{"vss_mode":"required","paths":["C:\\Data"]}`, "", 200)
+	var vssProfile backupProfile
+	if err := tx.Table("qdt_backup_profile").Where("id=1").Take(&vssProfile).Error; err != nil {
+		t.Fatal(err)
+	}
+	if backupJobPayload("https://api.example.test", vssProfile, 1)["vss_mode"] != "required" {
+		t.Fatal("VSS mode missing from agent job")
+	}
+	call("PATCH", "/profiles/1/", `{"vss_mode":"off","paths":["/data"]}`, "", 200)
+	exec("UPDATE agents_agent SET plat='linux' WHERE id=1")
 	hooks := `{"hooks":{"pre":{"script_id":1,"timeout":90},"post_when":"always","pre_failure":"abort"}}`
 	superuser = false
 	call("PATCH", "/profiles/1/", hooks, "", 403)

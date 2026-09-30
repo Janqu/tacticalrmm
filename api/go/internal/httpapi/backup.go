@@ -20,6 +20,7 @@ import (
 )
 
 type backupProfile struct {
+	VSSMode           string          `json:"vss_mode"`
 	Hooks             json.RawMessage `json:"hooks"`
 	ReplicaMode       string          `json:"replica_mode"`
 	RetentionMode     string          `json:"retention_mode"`
@@ -57,6 +58,7 @@ type backupProfile struct {
 }
 
 type backupRun struct {
+	VSSResult     json.RawMessage `json:"vss_result"`
 	HookResults   json.RawMessage `json:"hook_results"`
 	ArchivedAt    *time.Time      `json:"archived_at"`
 	RecoveryReady bool            `json:"recovery_ready"`
@@ -267,6 +269,14 @@ func backupStringList(raw json.RawMessage, field string, required bool, max int)
 
 func backupProfileValues(input map[string]json.RawMessage, full bool) (map[string]any, validationError) {
 	values, problems := map[string]any{}, validationError{}
+	if raw, ok := input["vss_mode"]; ok {
+		var mode string
+		if json.Unmarshal(raw, &mode) != nil || (mode != "off" && mode != "required") {
+			problems["vss_mode"] = []string{"VSS-Modus muss off oder required sein."}
+		} else {
+			values["vss_mode"] = mode
+		}
+	}
 	if raw, ok := input["hooks"]; ok {
 		hooks, err := parseBackupHooks(raw)
 		if err != nil {
@@ -439,6 +449,7 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			merged["retention_mode"], merged["retention_versions"] = current.RetentionMode, current.RetentionVersions
 			merged["repo_id"] = current.RepoID
 			merged["hooks"] = current.Hooks
+			merged["vss_mode"] = current.VSSMode
 			if backupHasHooks(current.Hooks) && !principal(c).Can("can_run_scripts") {
 				return fiber.NewError(403, "Profile mit Skripten benötigen die Berechtigung zum Ausführen von Skripten.")
 			}
@@ -476,6 +487,9 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			if _, err := s.backupHookPayload(tx, merged["agent_id"].(int64), raw); err != nil {
 				return validationError{"hooks": {err.Error()}}
 			}
+		}
+		if err := backupVSSProfile(tx, merged); err != nil {
+			return err
 		}
 		if err := s.backupReplicaProfile(tx, c, merged); err != nil {
 			return err
@@ -636,6 +650,14 @@ func (s *Server) backupDeleteS3Objects(ctx context.Context, tx *gorm.DB, profile
 
 func backupRunUpdateValues(input map[string]json.RawMessage) (map[string]any, validationError) {
 	values, problems := map[string]any{}, validationError{}
+	if raw, ok := input["vss_result"]; ok {
+		result, err := backupVSSResults(raw)
+		if err != nil {
+			problems["vss_result"] = []string{err.Error()}
+		} else {
+			values["vss_result"] = result
+		}
+	}
 	if raw, ok := input["hook_results"]; ok {
 		results, err := backupHookResults(raw)
 		if err != nil {
@@ -985,6 +1007,7 @@ func backupJobPayload(base string, profile backupProfile, runID int64) map[strin
 	base = strings.TrimRight(base, "/")
 	return map[string]any{
 		"func":                  "backup",
+		"vss_mode":              profile.VSSMode,
 		"lan_cache":             profile.ReplicaMode == "lan",
 		"id":                    runID,
 		"profile_id":            profile.ID,
@@ -1073,6 +1096,9 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 			return err
 		} else if active {
 			return fiber.NewError(409, "Für dieses Profil läuft bereits ein Backup.")
+		}
+		if err := s.backupRequireVSS(c.Context(), profile.Agent, profile.VSSMode); err != nil {
+			return err
 		}
 		if backupHasHooks(profile.Hooks) {
 			if !principal(c).Can("can_run_scripts") {
