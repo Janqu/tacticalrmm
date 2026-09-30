@@ -14,7 +14,10 @@ import (
 )
 
 func (s *Server) registerBackupReplicaRoutes(app *fiber.App) {
+	app.Get("/qdt_backup/agent/transport-probe/", s.authenticateAgentCallback, func(c fiber.Ctx) error { return c.JSON(fiber.Map{"ok": true}) })
 	app.Get("/qdt_backup/replica-agents/", s.authenticate, require("can_manage_sites"), s.backupReplicaAgents)
+	app.Post("/qdt_backup/agent/lan-replicas/next/", s.authenticateAgentCallback, s.backupLANNext)
+	app.Post("/qdt_backup/destinations/:pk/test/", s.authenticate, require("can_manage_sites"), s.backupConnectionTest)
 	app.Post("/qdt_backup/agent/replicas/next/", s.authenticateAgentCallback, s.backupReplicaNext)
 	app.Get("/qdt_backup/agent/replicas/:pk/objects/", s.authenticateAgentCallback, s.backupReplicaObjects)
 	app.Get("/qdt_backup/agent/replicas/:pk/blobs/:blob/", s.authenticateAgentCallback, s.backupReplicaObject)
@@ -42,6 +45,14 @@ func (s *Server) backupReplicaAgents(c fiber.Ctx) error {
 }
 
 func (s *Server) backupReplicaProfile(tx *gorm.DB, c fiber.Ctx, values map[string]any) error {
+	mode, _ := values["replica_mode"].(string)
+	if mode == "" {
+		mode = "server"
+		values["replica_mode"] = mode
+	}
+	if mode != "server" && mode != "lan" {
+		return validationError{"replica_mode": {"Übertragungsweg muss server oder lan sein."}}
+	}
 	if raw, ok := values["replica_agent"].(string); ok {
 		delete(values, "replica_agent")
 		values["replica_agent_id"] = nil
@@ -61,6 +72,7 @@ func (s *Server) backupReplicaProfile(tx *gorm.DB, c fiber.Ctx, values map[strin
 	target, _ := values["replica_agent_id"].(*int64)
 	if target == nil {
 		values["replica_path"] = ""
+		values["destination_id"] = nil
 		return nil
 	}
 	path, _ := values["replica_path"].(string)
@@ -77,6 +89,21 @@ func (s *Server) backupReplicaProfile(tx *gorm.DB, c fiber.Ctx, values map[strin
 	if count != 1 {
 		return validationError{"replica_agent": {"Zweitkopie benötigt einen anderen Agenten desselben Kunden."}}
 	}
+	var registered struct {
+		ID         int64
+		LanAddress string
+	}
+	if err := tx.Table("qdt_backup_destination").Select("id,lan_address").Where("agent_id=? AND path=? AND enabled=true", *target, path).Take(&registered).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return validationError{"replica_path": {"Nur zentral freigegebene Backup-Speicher dürfen als Zweitkopie-Ziel verwendet werden."}}
+		}
+		return err
+	}
+	if mode == "lan" && !validBackupLANAddress(registered.LanAddress) {
+		return validationError{"replica_mode": {"Für diesen Speicher zuerst eine private LAN-Adresse hinterlegen."}}
+	}
+	values["destination_id"] = registered.ID
+
 	return nil
 }
 
@@ -96,7 +123,7 @@ func (s *Server) backupReplicaNext(c fiber.Ctx) error {
 	var job backupReplica
 	// One atomic claim survives process restarts; expired/failed copies retry without losing files.
 	err := s.DB.WithContext(c.Context()).Raw(`UPDATE qdt_backup_replica SET status='running', lease=?,retry_at=now()+interval '15 minutes',error=''
- WHERE run_id=(SELECT run_id FROM qdt_backup_replica WHERE agent_id=? AND status<>'success' AND retry_at<=now()
+ WHERE run_id=(SELECT run_id FROM qdt_backup_replica WHERE agent_id=? AND transfer_mode='server' AND status<>'success' AND retry_at<=now()
  ORDER BY retry_at,run_id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING run_id,agent_id,repo_id,path,lease`, uuid.New(), *user.AgentID).Scan(&job).Error
 	if err != nil {
 		return err
@@ -121,7 +148,7 @@ func (s *Server) backupReplicaClaim(c fiber.Ctx) (backupReplica, error) {
 	if err != nil {
 		return job, fiber.NewError(403, "Invalid copy lease.")
 	}
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_replica").Where("run_id=? AND agent_id=? AND lease=? AND status='running' AND retry_at>now()", id, *user.AgentID, lease).Take(&job).Error
+	err = s.DB.WithContext(c.Context()).Table("qdt_backup_replica").Where("run_id=? AND ((transfer_mode='server' AND agent_id=?) OR (transfer_mode='lan' AND EXISTS (SELECT 1 FROM qdt_backup_run r WHERE r.id=qdt_backup_replica.run_id AND r.agent_id=?))) AND lease=? AND status='running' AND retry_at>now()", id, *user.AgentID, *user.AgentID, lease).Take(&job).Error
 	return job, lookupError(err, "BackupReplica")
 }
 
@@ -206,14 +233,25 @@ func (s *Server) backupReplicaRestoreObject(c fiber.Ctx) error {
 	if user.AgentID == nil {
 		return agentNotFound()
 	}
+	var count int64
+	if err := s.DB.WithContext(c.Context()).Table("qdt_backup_run").Where("id=? AND agent_id=?", id, *user.AgentID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return fiber.NewError(404, "Not found.")
+	}
+	return s.backupReadReplica(c, id)
+}
+
+func (s *Server) backupReadReplica(c fiber.Ctx, id int64) error {
 	var copy struct {
 		Path   string
 		RepoID uuid.UUID
 		Agent  string
 	}
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_replica cp").Select("cp.path,cp.repo_id,a.agent_id AS agent").
+	err := s.DB.WithContext(c.Context()).Table("qdt_backup_replica cp").Select("cp.path,cp.repo_id,a.agent_id AS agent").
 		Joins("JOIN qdt_backup_run r ON r.id=cp.run_id").Joins("JOIN agents_agent a ON a.id=cp.agent_id").
-		Where("cp.run_id=? AND r.agent_id=? AND cp.status='success'", id, *user.AgentID).Take(&copy).Error
+		Where("cp.run_id=? AND cp.status='success'", id).Take(&copy).Error
 	if err != nil {
 		return lookupError(err, "BackupReplica")
 	}

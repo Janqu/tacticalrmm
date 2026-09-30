@@ -47,9 +47,10 @@ func TestBackupProfileMutationsPostgres(t *testing.T) {
 			exec("CREATE SCHEMA " + schema)
 			exec("SET LOCAL search_path TO " + schema)
 			exec(`CREATE TABLE accounts_user(id bigint PRIMARY KEY); INSERT INTO accounts_user VALUES(1)`)
-			exec(`CREATE TABLE clients_site(id bigint PRIMARY KEY); INSERT INTO clients_site VALUES(1)`)
+			exec(`CREATE TABLE clients_client(id bigint PRIMARY KEY,name text); INSERT INTO clients_client VALUES(1,'Client 1'),(2,'Client 2');
+ CREATE TABLE clients_site(id bigint PRIMARY KEY); INSERT INTO clients_site VALUES(1)`)
 			exec(`CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint); INSERT INTO agents_agent VALUES(1,'backup-test-agent','Test',1)`)
-			for _, name := range []string{"012_backup.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql"} {
+			for _, name := range []string{"012_backup.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql"} {
 				sql, err := os.ReadFile("../../migrations/" + name)
 				if err != nil {
 					t.Fatal(err)

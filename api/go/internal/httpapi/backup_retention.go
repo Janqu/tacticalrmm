@@ -29,10 +29,12 @@ func backupRetentionCutoff(now time.Time, days int) (time.Time, error) {
 func (s *Server) PruneBackupRetention(ctx context.Context, now time.Time, dryRun bool) (BackupRetentionStats, error) {
 	stats := BackupRetentionStats{DryRun: dryRun}
 	var profiles []struct {
-		ID            int64
-		RetentionDays int
+		ID                int64
+		RetentionMode     string
+		RetentionVersions int
+		RetentionDays     int
 	}
-	if err := s.DB.WithContext(ctx).Table("qdt_backup_profile").Select("id, retention_days").Order("id").Find(&profiles).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Table("qdt_backup_profile").Select("id, retention_days,retention_mode,retention_versions").Where("archived_at IS NULL").Order("id").Find(&profiles).Error; err != nil {
 		return stats, err
 	}
 	stats.Profiles = int64(len(profiles))
@@ -41,9 +43,15 @@ func (s *Server) PruneBackupRetention(ctx context.Context, now time.Time, dryRun
 		if err != nil {
 			return stats, err
 		}
-		query := s.DB.WithContext(ctx).Table("qdt_backup_run").Where("profile_id = ? AND created_at < ? AND status NOT IN ?", profile.ID, cutoff, backupRunActiveStatuses()).
+		query := s.DB.WithContext(ctx).Table("qdt_backup_run").Where("profile_id=? AND status NOT IN ?", profile.ID, backupRunActiveStatuses()).
 			Where("NOT EXISTS (SELECT 1 FROM qdt_backup_replica cp WHERE cp.run_id=qdt_backup_run.id AND cp.status <> 'success')").
 			Where("NOT EXISTS (SELECT 1 FROM qdt_backup_restore rs WHERE rs.run_id=qdt_backup_run.id AND rs.status IN ('queued','running'))")
+		if profile.RetentionMode == "versions" {
+			query = query.Where("(status='success' AND id NOT IN (SELECT keep.id FROM qdt_backup_run keep WHERE keep.profile_id=? AND keep.status='success' ORDER BY keep.created_at DESC,keep.id DESC LIMIT ?)) OR (status<>'success' AND created_at<?)", profile.ID, profile.RetentionVersions, now.AddDate(0, 0, -30))
+		} else {
+			query = query.Where("created_at<? AND id<>COALESCE((SELECT latest.id FROM qdt_backup_run latest WHERE latest.profile_id=? AND latest.status='success' ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),0)", cutoff, profile.ID)
+		}
+
 		if dryRun {
 			var count int64
 			if err := query.Count(&count).Error; err != nil {

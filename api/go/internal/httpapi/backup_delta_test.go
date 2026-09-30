@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,10 +47,11 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
 	exec(`CREATE TABLE accounts_user(id bigint PRIMARY KEY);INSERT INTO accounts_user VALUES(1);
+ CREATE TABLE clients_client(id bigint PRIMARY KEY,name text); INSERT INTO clients_client VALUES(1,'Client 1'),(2,'Client 2');
  CREATE TABLE clients_site(id bigint PRIMARY KEY,client_id bigint);INSERT INTO clients_site VALUES(1,1),(2,2);
  CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint);
  INSERT INTO agents_agent VALUES(1,'source','Source',1),(2,'nas','NAS',1),(3,'foreign','Other customer',2);`)
-	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql"} {
+	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql"} {
 		data, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -58,6 +60,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	}
 	repo := "00000000-0000-0000-0000-000000000001"
 	exec(`INSERT INTO qdt_backup_profile(id,agent_id,repo_id) VALUES(1,1,?)`, repo)
+	exec(`INSERT INTO qdt_backup_destination(agent_id,name,path) VALUES(2,'NAS','/backup')`)
 	exec(`INSERT INTO qdt_backup_run(id,profile_id,agent_id) VALUES(1,1,1),(2,1,1)`)
 	exec(`INSERT INTO qdt_backup_manifest(run_id,repo_id,size,content) VALUES(1,?,3,?)`, repo, []byte("one"))
 	blob := strings.Repeat("a", 64)
@@ -69,6 +72,20 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 		c.Locals("principal", &accounts.Principal{User: accounts.User{ID: 1, IsSuperuser: true}})
 		c.Locals(agentCallbackPrincipalKey{}, &accounts.AgentTokenPrincipal{AgentID: &who})
 		return c.Next()
+	})
+	app.Get("/profiles/", s.backupProfiles)
+	app.Get("/runs/", s.backupRuns)
+	app.Get("/access/:access/blobs/:blob/", s.backupAccessObject)
+	app.Post("/payload/:pk/", func(c fiber.Ctx) error {
+		var body backupRestoreRequest
+		if err := c.Bind().Body(&body); err != nil {
+			return err
+		}
+		_, payload, err := s.backupRestorePayload(c, body)
+		if err != nil {
+			return err
+		}
+		return c.JSON(payload)
 	})
 	app.Patch("/profiles/:pk/", s.backupWriteProfile)
 	app.Post("/check/:repo/", s.backupAgentCheckBlobs)
@@ -180,6 +197,59 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	if !strings.Contains(string(rows), "success") {
 		t.Fatal(string(rows))
 	}
+	call("POST", "/payload/1/", `{"target_agent":"foreign"}`, "", 404)
+	grantRaw := call("POST", "/payload/1/", `{"target_agent":"nas"}`, "", 200)
+	var payload map[string]any
+	if err := json.Unmarshal(grantRaw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	accessURL := payload["blob_url"].(string)
+	token := strings.Split(strings.TrimSuffix(accessURL, "/blobs/"), "/")
+	endpoint := "/access/" + token[len(token)-1] + "/blobs/" + blob + "/"
+	who = 3
+	call("GET", endpoint, "", "", 404)
+	who = 2
+	call("GET", endpoint, "", "", 200)
+	exec("DELETE FROM agents_agent WHERE id=1")
+	profiles := call("GET", "/profiles/?archived=true", "", "", 200)
+	if !strings.Contains(string(profiles), "Source") || strings.Contains(string(profiles), `"archived_at":null`) {
+		t.Fatalf("archive lost: %s", profiles)
+	}
+	var preserved int64
+	tx.Table("qdt_backup_manifest").Where("run_id=1").Count(&preserved)
+	if preserved != 1 {
+		t.Fatal("deleting source removed manifest")
+	}
+	call("GET", endpoint, "", "", 200)
+	call("POST", "/payload/1/", `{"target_agent":"nas"}`, "", 200)
+	call("POST", "/payload/1/", `{}`, "", 409)
+	exec("UPDATE qdt_backup_access SET expires_at=now()-interval '1 second'")
+	call("GET", endpoint, "", "", 404)
+
+	// Retention keeps the requested versions, unfinished copies, and archived repositories.
+	exec("INSERT INTO qdt_backup_profile(id,agent_id,repo_id,retention_mode,retention_versions) VALUES(2,2,'00000000-0000-0000-0000-000000000002','versions',2)")
+	exec("INSERT INTO qdt_backup_run(id,profile_id,agent_id,status,created_at) SELECT n,2,2,'success',now()-(20-n)*interval '1 day' FROM generate_series(10,14) n")
+	exec("INSERT INTO qdt_backup_replica(run_id,agent_id,repo_id,path) VALUES(10,2,'00000000-0000-0000-0000-000000000002','/backup')")
+	if _, err := s.PruneBackupRetention(context.Background(), time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	var retained []int64
+	tx.Table("qdt_backup_run").Where("profile_id=2").Order("id").Pluck("id", &retained)
+	if fmt.Sprint(retained) != "[10 13 14]" {
+		t.Fatalf("retention versions/protection: %v", retained)
+	}
+	tx.Table("qdt_backup_manifest").Where("run_id=1").Count(&preserved)
+	if preserved != 1 {
+		t.Fatal("archived snapshot pruned")
+	}
+	// Server workers must never claim a LAN-only job, and only its source may read the leased data.
+	exec("UPDATE qdt_backup_replica SET transfer_mode='lan',lease='00000000-0000-0000-0000-000000000009',retry_at=now()-interval '1 second' WHERE run_id=10")
+	call("POST", "/next/", "", "", 204)
+	exec("UPDATE qdt_backup_replica SET status='running',retry_at=now()+interval '15 minutes' WHERE run_id=10")
+	call("GET", "/copy/10/objects/", "", "00000000-0000-0000-0000-000000000009", 200)
+	who = 3
+	call("GET", "/copy/10/objects/", "", "00000000-0000-0000-0000-000000000009", 404)
+	who = 2
 	s.NATS = &agentbus.Client{}
 	call("POST", "/restore-start/1/", `{"paths":["/only/this.txt"]}`, "", 409)
 

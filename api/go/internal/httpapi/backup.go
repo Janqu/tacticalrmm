@@ -20,6 +20,18 @@ import (
 )
 
 type backupProfile struct {
+	ReplicaMode       string     `json:"replica_mode"`
+	RetentionMode     string     `json:"retention_mode"`
+	RetentionVersions int        `json:"retention_versions"`
+	NextRunAt         *time.Time `json:"next_run_at"`
+	LastScheduledAt   *time.Time `json:"-"`
+
+	SiteID         int64      `json:"site"`
+	SourceAgent    string     `json:"source_agent"`
+	SourceHostname string     `json:"source_hostname"`
+	ArchivedAt     *time.Time `json:"archived_at"`
+	RecoveryReady  bool       `json:"recovery_ready"`
+
 	ReplicaAgentID  *int64          `json:"-"`
 	ReplicaAgent    string          `json:"replica_agent"`
 	ReplicaHostname string          `json:"replica_hostname"`
@@ -44,6 +56,9 @@ type backupProfile struct {
 }
 
 type backupRun struct {
+	ArchivedAt    *time.Time `json:"archived_at"`
+	RecoveryReady bool       `json:"recovery_ready"`
+
 	ReplicaStatus  string     `json:"replica_status"`
 	ReplicaError   string     `json:"replica_error"`
 	ReplicaBytes   int64      `json:"replica_bytes"`
@@ -86,7 +101,7 @@ type backupStorageStats struct {
 
 const (
 	backupActiveMaxAge   = 72 * time.Hour
-	backupMinChunk       = 1024 * 1024
+	backupMinChunk       = 256 * 1024
 	backupMaxChunk       = 10 * 1024 * 1024
 	backupMaxObjectBytes = 10 * 1024 * 1024
 )
@@ -94,6 +109,7 @@ const (
 func (s *Server) registerBackupRoutes(app *fiber.App) {
 	s.registerBackupReplicaRoutes(app)
 	s.registerBackupRestoreRoutes(app)
+	s.registerBackupArchiveRoutes(app)
 	app.Post("/qdt_backup/agent/repos/:repo/blobs/check/", s.authenticateAgentCallback, s.backupAgentCheckBlobs)
 	app.Get("/qdt_backup/agent/repos/:repo/manifest/", s.authenticateAgentCallback, s.backupAgentPreviousManifest)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/s3/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.backupS3Settings)
@@ -180,21 +196,27 @@ func (s *Server) backupProfileQuery(c fiber.Ctx) *gorm.DB {
 func (s *Server) backupProfileQueryDB(db *gorm.DB, c fiber.Ctx) *gorm.DB {
 	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
 	return db.Table("qdt_backup_profile p").
-		Select("p.*, a.agent_id AS agent, a.hostname AS agent_hostname, s.name AS storage_name, ra.agent_id AS replica_agent, ra.hostname AS replica_hostname").
-		Joins("JOIN agents_agent a ON a.id = p.agent_id").
+		Select("p.*, (SELECT max(created_at) FROM qdt_backup_run sr WHERE sr.profile_id=p.id AND sr.trigger='scheduled') AS last_scheduled_at, (p.recovery_package <> '') AS recovery_ready, COALESCE(a.agent_id,p.source_agent) AS agent, COALESCE(a.hostname,p.source_hostname) AS agent_hostname, s.name AS storage_name, ra.agent_id AS replica_agent, ra.hostname AS replica_hostname").
+		Joins("LEFT JOIN agents_agent a ON a.id = p.agent_id").
 		Joins("LEFT JOIN qdt_backup_storage s ON s.id = p.storage_id").
 		Joins("LEFT JOIN agents_agent ra ON ra.id = p.replica_agent_id").
-		Where("a.site_id IN (?)", sites)
+		Where("p.site_id IN (?)", sites)
 }
 
 func (s *Server) backupProfiles(c fiber.Ctx) error {
 	var rows []backupProfile
 	query := s.backupProfileQuery(c).Order("a.hostname, p.name, p.id")
 	if agent := strings.TrimSpace(c.Query("agent")); agent != "" {
-		query = query.Where("a.agent_id = ?", agent)
+		query = query.Where("p.source_agent = ?", agent)
 	}
 	if err := query.Find(&rows).Error; err != nil {
 		return err
+	}
+	for index := range rows {
+		p := &rows[index]
+		if p.Enabled && p.ArchivedAt == nil {
+			p.NextRunAt, _ = backupNextRun(p.Schedule, time.Now().UTC(), p.LastScheduledAt)
+		}
 	}
 	return c.JSON(rows)
 }
@@ -290,7 +312,7 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 		}
 	}
 	if raw, ok := input["schedule"]; ok {
-		schedule, errs := charField(raw, 120, false, true)
+		schedule, errs := charField(raw, 512, false, true)
 		if len(errs) > 0 {
 			problems["schedule"] = errs
 		} else if errs := backupScheduleErrors(*schedule); len(errs) > 0 {
@@ -299,7 +321,7 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 			values["schedule"] = *schedule
 		}
 	}
-	for _, field := range []string{"retention_days", "chunk_bytes", "expected_version"} {
+	for _, field := range []string{"retention_days", "retention_versions", "chunk_bytes", "expected_version"} {
 		raw, ok := input[field]
 		if !ok {
 			continue
@@ -310,6 +332,12 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 			continue
 		}
 		switch field {
+		case "retention_versions":
+			if value < 1 || value > 10000 {
+				problems[field] = []string{"Zwischen 1 und 10000 Sicherungsständen wählen."}
+			} else {
+				values[field] = int(value)
+			}
 		case "retention_days":
 			if value < 1 || value > 3650 {
 				problems[field] = []string{"Retention muss zwischen 1 und 3650 Tagen liegen."}
@@ -318,7 +346,7 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 			}
 		case "chunk_bytes":
 			if value < backupMinChunk || value > backupMaxChunk {
-				problems[field] = []string{"Chunk-Größe muss zwischen 1 MiB und 10 MiB liegen."}
+				problems[field] = []string{"Blockgröße muss zwischen 256 KiB und 10 MiB liegen."}
 			} else {
 				values[field] = int(value)
 			}
@@ -328,6 +356,14 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 			} else {
 				values[field] = int(value)
 			}
+		}
+	}
+	if raw, ok := input["retention_mode"]; ok {
+		var mode string
+		if json.Unmarshal(raw, &mode) != nil || (mode != "days" && mode != "versions") {
+			problems["retention_mode"] = []string{"Nach Tagen oder Sicherungsständen aufbewahren."}
+		} else {
+			values["retention_mode"] = mode
 		}
 	}
 	if raw, ok := input["storage"]; ok {
@@ -342,7 +378,7 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 			}
 		}
 	}
-	for _, field := range []string{"replica_agent", "replica_path"} {
+	for _, field := range []string{"replica_agent", "replica_path", "replica_mode"} {
 		if raw, ok := input[field]; ok {
 			value, errs := charField(raw, 1000, false, true)
 			if len(errs) > 0 {
@@ -373,7 +409,7 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 	}
 	var output backupProfile
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		merged := map[string]any{"name": "Default", "enabled": true, "repo_id": uuid.New(), "paths": json.RawMessage("[]"), "excludes": json.RawMessage("[]"), "schedule": "", "retention_days": 30, "chunk_bytes": 8 * 1024 * 1024}
+		merged := map[string]any{"name": "Default", "enabled": true, "repo_id": uuid.New(), "paths": json.RawMessage("[]"), "excludes": json.RawMessage("[]"), "schedule": "", "retention_days": 30, "chunk_bytes": 1024 * 1024}
 		if id != 0 {
 			var current backupProfile
 			err := s.backupProfileQueryDB(tx, c).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "p"}}).Where("p.id = ?", id).Take(&current).Error
@@ -386,7 +422,12 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			if expected, ok := values["expected_version"].(int); ok && expected != current.Version {
 				return fiber.NewError(409, "Der Datensatz wurde zwischenzeitlich geändert. Bitte neu laden.")
 			}
+			if current.ArchivedAt != nil {
+				return fiber.NewError(409, "Archivierte Profile bleiben schreibgeschützt. Wiederherstellung ist weiterhin möglich.")
+			}
+			merged["retention_mode"], merged["retention_versions"] = current.RetentionMode, current.RetentionVersions
 			merged["repo_id"] = current.RepoID
+			merged["replica_mode"] = current.ReplicaMode
 			merged["agent_id"], merged["replica_agent_id"], merged["replica_path"] = current.AgentID, current.ReplicaAgentID, current.ReplicaPath
 			merged["name"], merged["enabled"], merged["paths"], merged["excludes"], merged["schedule"] = current.Name, current.Enabled, current.Paths, current.Excludes, current.Schedule
 			merged["retention_days"], merged["chunk_bytes"], merged["storage_id"] = current.RetentionDays, current.ChunkBytes, current.StorageID
@@ -722,24 +763,7 @@ func (s *Server) backupAgentBlobDownload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	var row struct {
-		Content []byte
-	}
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Select("content").Where("repo_id = ? AND blob_id = ?", repoID, blobID).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		body, s3Err := s.backupS3Get(c.Context(), s.backupS3Key("repos", repoID.String(), "blobs", blobID))
-		if errors.Is(s3Err, gorm.ErrRecordNotFound) {
-			return fiber.NewError(404, "Not found.")
-		}
-		if s3Err != nil {
-			return fiber.NewError(502, s3Err.Error())
-		}
-		return backupSendObject(c, body)
-	}
-	if err != nil {
-		return err
-	}
-	return backupSendObject(c, row.Content)
+	return s.backupReadBlob(c, repoID, blobID)
 }
 
 func (s *Server) backupAgentBlob(c fiber.Ctx) error {
@@ -905,9 +929,10 @@ func (s *Server) backupAgentUpdate(c fiber.Ctx) error {
 			return lookupError(gorm.ErrRecordNotFound, "BackupRun")
 		}
 		if values["status"] == "success" {
-			return tx.Exec(`INSERT INTO qdt_backup_replica(run_id,agent_id,repo_id,path)
-    SELECT r.id,p.replica_agent_id,p.repo_id,p.replica_path FROM qdt_backup_run r
+			return tx.Exec(`INSERT INTO qdt_backup_replica(run_id,agent_id,repo_id,path,transfer_mode,lan_address)
+    SELECT r.id,p.replica_agent_id,p.repo_id,p.replica_path,p.replica_mode,COALESCE(d.lan_address,'') FROM qdt_backup_run r
     JOIN qdt_backup_profile p ON p.id=r.profile_id
+    LEFT JOIN qdt_backup_destination d ON d.id=p.destination_id
     WHERE r.id=? AND p.replica_agent_id IS NOT NULL
     ON CONFLICT(run_id) DO NOTHING`, runID).Error
 		}
@@ -929,6 +954,7 @@ func backupJobPayload(base string, profile backupProfile, runID int64) map[strin
 	base = strings.TrimRight(base, "/")
 	return map[string]any{
 		"func":                  "backup",
+		"lan_cache":             profile.ReplicaMode == "lan",
 		"id":                    runID,
 		"profile_id":            profile.ID,
 		"repo_id":               profile.RepoID.String(),
@@ -947,14 +973,20 @@ func (s *Server) backupRuns(c fiber.Ctx) error {
 	sites := clientSiteScope(s.DB.WithContext(c.Context()).Table("clients_site x"), c, false, false).Select("x.id")
 	var rows []backupRun
 	query := s.DB.WithContext(c.Context()).Table("qdt_backup_run r").
-		Select("r.*, p.name AS profile_name, a.agent_id AS agent, a.hostname AS agent_hostname, cp.status AS replica_status, cp.error AS replica_error, cp.bytes_copied AS replica_bytes").
+		Select("r.*, p.name AS profile_name, p.archived_at, (p.recovery_package <> '') AS recovery_ready, COALESCE(a.agent_id,p.source_agent) AS agent, COALESCE(a.hostname,p.source_hostname) AS agent_hostname, cp.status AS replica_status, cp.error AS replica_error, cp.bytes_copied AS replica_bytes").
 		Joins("LEFT JOIN qdt_backup_replica cp ON cp.run_id = r.id").
 		Joins("JOIN qdt_backup_profile p ON p.id = r.profile_id").
-		Joins("JOIN agents_agent a ON a.id = r.agent_id").
-		Where("a.site_id IN (?)", sites).
+		Joins("LEFT JOIN agents_agent a ON a.id = r.agent_id").
+		Where("p.site_id IN (?)", sites).
 		Order("r.created_at DESC, r.id DESC")
 	if agent := strings.TrimSpace(c.Query("agent")); agent != "" {
-		query = query.Where("a.agent_id = ?", agent)
+		query = query.Where("p.source_agent = ?", agent)
+	}
+	if profile := c.Query("profile"); profile != "" {
+		query = query.Where("p.id=?", profile)
+	}
+	if c.Query("archived") == "true" {
+		query = query.Where("p.archived_at IS NOT NULL")
 	}
 	query = query.Limit(backupRunLimit(c))
 	err := query.Find(&rows).Error
@@ -1029,10 +1061,10 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 	}
 	var output backupRun
 	if err := s.DB.WithContext(c.Context()).Table("qdt_backup_run r").
-		Select("r.*, p.name AS profile_name, a.agent_id AS agent, a.hostname AS agent_hostname, cp.status AS replica_status, cp.error AS replica_error, cp.bytes_copied AS replica_bytes").
+		Select("r.*, p.name AS profile_name, p.archived_at, (p.recovery_package <> '') AS recovery_ready, COALESCE(a.agent_id,p.source_agent) AS agent, COALESCE(a.hostname,p.source_hostname) AS agent_hostname, cp.status AS replica_status, cp.error AS replica_error, cp.bytes_copied AS replica_bytes").
 		Joins("LEFT JOIN qdt_backup_replica cp ON cp.run_id = r.id").
 		Joins("JOIN qdt_backup_profile p ON p.id = r.profile_id").
-		Joins("JOIN agents_agent a ON a.id = r.agent_id").
+		Joins("LEFT JOIN agents_agent a ON a.id = r.agent_id").
 		Where("r.id = ?", runID).Take(&output).Error; err != nil {
 		return err
 	}
@@ -1056,7 +1088,7 @@ func (s *Server) backupRestore(c fiber.Ctx) error {
 	if request.Source == "" {
 		request.Source = c.Query("source")
 	}
-	if len(request.Paths) > 1000 || len(request.Destination) > 1000 || strings.ContainsRune(request.Destination, 0) {
+	if len(request.Target) > 200 || len(request.Paths) > 1000 || len(request.Destination) > 1000 || strings.ContainsRune(request.Destination, 0) {
 		return fiber.NewError(400, "Invalid restore selection.")
 	}
 	for _, path := range request.Paths {
@@ -1075,7 +1107,7 @@ func (s *Server) backupRestore(c fiber.Ctx) error {
 		return fiber.NewError(409, "Für diesen Restore muss der Quell-Agent auf 2.11.1-qdt3 oder neuer aktualisiert und erreichbar sein.")
 	}
 	var restoreID int64
-	err = s.DB.WithContext(c.Context()).Raw(`INSERT INTO qdt_backup_restore(run_id,agent_id,destination) SELECT id,agent_id,? FROM qdt_backup_run WHERE id=? RETURNING id`, request.Destination, payload["id"]).Scan(&restoreID).Error
+	err = s.DB.WithContext(c.Context()).Raw(`INSERT INTO qdt_backup_restore(run_id,agent_id,destination) SELECT id,?,? FROM qdt_backup_run WHERE id=? RETURNING id`, payload["target_id"], request.Destination, payload["id"]).Scan(&restoreID).Error
 	if err != nil {
 		return err
 	}
@@ -1101,8 +1133,8 @@ func (s *Server) backupCancelRun(c fiber.Ctx) error {
 	}
 	err = s.DB.WithContext(c.Context()).Table("qdt_backup_run r").
 		Select("r.id, r.status, a.agent_id AS agent").
-		Joins("JOIN agents_agent a ON a.id = r.agent_id").
-		Where("r.id = ? AND a.site_id IN (?)", id, sites).
+		Joins("LEFT JOIN agents_agent a ON a.id = r.agent_id").
+		Joins("JOIN qdt_backup_profile p ON p.id=r.profile_id").Where("r.id = ? AND p.site_id IN (?)", id, sites).
 		Take(&run).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return lookupError(err, "BackupRun")
@@ -1140,8 +1172,8 @@ func (s *Server) backupDeleteRun(c fiber.Ctx) error {
 	}
 	err = s.DB.WithContext(c.Context()).Table("qdt_backup_run r").
 		Select("r.id, r.status").
-		Joins("JOIN agents_agent a ON a.id = r.agent_id").
-		Where("r.id = ? AND a.site_id IN (?)", id, sites).
+		Joins("LEFT JOIN agents_agent a ON a.id = r.agent_id").
+		Joins("JOIN qdt_backup_profile p ON p.id=r.profile_id").Where("r.id = ? AND p.site_id IN (?)", id, sites).
 		Take(&run).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return lookupError(err, "BackupRun")

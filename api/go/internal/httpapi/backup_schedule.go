@@ -22,17 +22,8 @@ type BackupScheduleStats struct {
 }
 
 func backupScheduleDue(schedule string, now time.Time, last *time.Time) (bool, error) {
-	kind, tod, err := parseBackupSchedule(schedule)
-	if err != nil || kind == "" {
-		return false, err
-	}
-	now = now.UTC().Truncate(time.Minute)
-	if kind == "hourly" {
-		start := now.Truncate(time.Hour)
-		return last == nil || last.UTC().Before(start), nil
-	}
-	target := time.Date(now.Year(), now.Month(), now.Day(), tod.Hour(), tod.Minute(), 0, 0, time.UTC)
-	return !now.Before(target) && now.Before(target.Add(time.Hour)) && (last == nil || last.UTC().Before(target)), nil
+	next, err := backupNextRun(schedule, now, last)
+	return err == nil && next != nil && !next.After(now.UTC().Truncate(time.Minute)), err
 }
 
 func parseBackupSchedule(schedule string) (string, time.Time, error) {
@@ -54,8 +45,8 @@ func parseBackupSchedule(schedule string) (string, time.Time, error) {
 }
 
 func backupScheduleErrors(schedule string) []string {
-	if _, _, err := parseBackupSchedule(schedule); err != nil {
-		return []string{"Zeitplan muss leer, hourly oder daily HH:MM sein."}
+	if _, _, err := parseBackupCalendar(schedule); err != nil {
+		return []string{err.Error()}
 	}
 	return nil
 }
@@ -127,6 +118,12 @@ func (s *Server) runScheduledBackups(ctx context.Context, now time.Time, dryRun 
 			} else if active {
 				stats.Skipped++
 				return nil
+			}
+			if !dryRun && s.NATS != nil {
+				if _, err := s.NATS.Request(ctx, agentSubject, map[string]any{"func": "backup_capabilities"}, 3*time.Second); err != nil {
+					stats.Skipped++
+					return nil
+				}
 			}
 			eligible = true
 			if dryRun {
