@@ -51,13 +51,20 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
  CREATE TABLE clients_site(id bigint PRIMARY KEY,client_id bigint);INSERT INTO clients_site VALUES(1,1),(2,2);
  CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint);
  INSERT INTO agents_agent VALUES(1,'source','Source',1),(2,'nas','NAS',1),(3,'foreign','Other customer',2);`)
-	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql"} {
+	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql", "021_backup_hooks.sql"} {
 		data, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		exec(string(data))
 	}
+	exec(`ALTER TABLE agents_agent ADD COLUMN plat text DEFAULT 'linux';
+ CREATE TABLE scripts_script(id bigint PRIMARY KEY,name text,shell text,script_body text,run_as_user bool,args text[],env_vars text[],supported_platforms text[]);
+ INSERT INTO scripts_script VALUES(1,'Prepare','shell','#!/bin/sh',false,ARRAY['--export'],ARRAY['MODE=backup'],ARRAY['linux']),
+ (2,'Windows only','powershell','exit 0',false,ARRAY[]::text[],ARRAY[]::text[],ARRAY['windows']),
+ (3,'User session','shell','exit 0',true,ARRAY[]::text[],ARRAY[]::text[],ARRAY['linux']);
+ CREATE TABLE accounts_role_can_view_clients(role_id bigint,client_id bigint);
+ CREATE TABLE accounts_role_can_view_sites(role_id bigint,site_id bigint);`)
 	repo := "00000000-0000-0000-0000-000000000001"
 	exec(`INSERT INTO qdt_backup_profile(id,agent_id,repo_id) VALUES(1,1,?)`, repo)
 	exec(`INSERT INTO qdt_backup_destination(agent_id,name,path) VALUES(2,'NAS','/backup')`)
@@ -68,13 +75,15 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	var who int64 = 1
+	superuser := true
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("principal", &accounts.Principal{User: accounts.User{ID: 1, IsSuperuser: true}})
+		c.Locals("principal", &accounts.Principal{User: accounts.User{ID: 1, IsSuperuser: superuser}, Role: &accounts.Role{ID: 1}})
 		c.Locals(agentCallbackPrincipalKey{}, &accounts.AgentTokenPrincipal{AgentID: &who})
 		return c.Next()
 	})
 	app.Get("/profiles/", s.backupProfiles)
 	app.Get("/runs/", s.backupRuns)
+	app.Delete("/runs/:pk/", s.backupDeleteRun)
 	app.Get("/access/:access/blobs/:blob/", s.backupAccessObject)
 	app.Post("/payload/:pk/", func(c fiber.Ctx) error {
 		var body backupRestoreRequest
@@ -119,6 +128,65 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 		}
 		return data
 	}
+	hooks := `{"hooks":{"pre":{"script_id":1,"timeout":90},"post_when":"always","pre_failure":"abort"}}`
+	superuser = false
+	call("PATCH", "/profiles/1/", hooks, "", 403)
+	superuser = true
+	call("PATCH", "/profiles/1/", `{"hooks":{"pre":{"script_id":2,"timeout":90}}}`, "", 400)
+	call("PATCH", "/profiles/1/", `{"hooks":{"pre":{"script_id":3,"timeout":90}}}`, "", 400)
+	call("PATCH", "/profiles/1/", `{"hooks":{"pre":{"script_id":999,"timeout":90}}}`, "", 400)
+	call("PATCH", "/profiles/1/", hooks, "", 200)
+	var withHooks backupProfile
+	if err := tx.Table("qdt_backup_profile").Where("id=1").Take(&withHooks).Error; err != nil {
+		t.Fatal(err)
+	}
+	hookPayload, err := s.backupHookPayload(tx, 1, withHooks.Hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre := hookPayload["pre"].(map[string]any)
+	if pre["code"] != "#!/bin/sh" || pre["args"].([]string)[0] != "--export" || pre["env_vars"].([]string)[0] != "MODE=backup" {
+		t.Fatalf("hook payload: %+v", hookPayload)
+	}
+	if strings.Contains(string(call("GET", "/profiles/", "", "", 200)), "#!/bin/sh") {
+		t.Fatal("script body leaked into profile")
+	}
+	superuser = false
+	call("PATCH", "/profiles/1/", `{"hooks":{}}`, "", 403)
+	call("PATCH", "/profiles/1/", `{"name":"change scripted profile"}`, "", 403)
+	superuser = true
+	call("PATCH", "/profiles/1/", `{"hooks":{}}`, "", 200)
+	call("POST", "/status/", `{"id":1,"status":"success","hook_results":[{"phase":"post","script_id":1,"name":"Cleanup","status":"failed","exit_code":7,"stdout":"secret"}]}`, "", 200)
+	var hookRun backupRun
+	if err := tx.Table("qdt_backup_run").Where("id=1").Take(&hookRun).Error; err != nil {
+		t.Fatal(err)
+	}
+	if hookRun.Status != "success" || !strings.Contains(string(hookRun.HookResults), "failed") || strings.Contains(string(hookRun.HookResults), "secret") {
+		t.Fatalf("script warning lost or blocked restore: %+v", hookRun)
+	}
+	exec("UPDATE qdt_backup_run SET status='queued' WHERE id=1")
+	if err := backupMarkCancelRequested(tx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := backupProfileHasActiveRun(tx, 1); err != nil || !active {
+		t.Fatal("cancel request released active-run protection", err)
+	}
+	call("DELETE", "/runs/1/", "", "", 409)
+	call("POST", "/status/", `{"id":1,"status":"canceled","exit_code":130}`, "", 200)
+	if err := tx.Table("qdt_backup_run").Where("id=1").Take(&hookRun).Error; err != nil {
+		t.Fatal(err)
+	}
+	if hookRun.Status != "canceled" || hookRun.FinishedAt == nil {
+		t.Fatal("missing agent cancellation completion")
+	}
+	if err := backupMarkCancelRequested(tx, 1); err != nil {
+		t.Fatal(err)
+	}
+	var finalStatus string
+	if err := tx.Table("qdt_backup_run").Select("status").Where("id=1").Scan(&finalStatus).Error; err != nil || finalStatus != "canceled" {
+		t.Fatal("late cancellation changed terminal status", err)
+	}
+	exec("UPDATE qdt_backup_run SET status='queued',error='' WHERE id=1")
 	call("PATCH", "/profiles/1/", `{"replica_agent":"source","replica_path":"/backup"}`, "", 400)
 	call("PATCH", "/profiles/1/", `{"replica_agent":"foreign","replica_path":"/backup"}`, "", 400)
 	call("PATCH", "/profiles/1/", `{"replica_agent":"nas","replica_path":"/backup"}`, "", 200)

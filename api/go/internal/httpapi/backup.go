@@ -20,11 +20,12 @@ import (
 )
 
 type backupProfile struct {
-	ReplicaMode       string     `json:"replica_mode"`
-	RetentionMode     string     `json:"retention_mode"`
-	RetentionVersions int        `json:"retention_versions"`
-	NextRunAt         *time.Time `json:"next_run_at"`
-	LastScheduledAt   *time.Time `json:"-"`
+	Hooks             json.RawMessage `json:"hooks"`
+	ReplicaMode       string          `json:"replica_mode"`
+	RetentionMode     string          `json:"retention_mode"`
+	RetentionVersions int             `json:"retention_versions"`
+	NextRunAt         *time.Time      `json:"next_run_at"`
+	LastScheduledAt   *time.Time      `json:"-"`
 
 	SiteID         int64      `json:"site"`
 	SourceAgent    string     `json:"source_agent"`
@@ -56,8 +57,9 @@ type backupProfile struct {
 }
 
 type backupRun struct {
-	ArchivedAt    *time.Time `json:"archived_at"`
-	RecoveryReady bool       `json:"recovery_ready"`
+	HookResults   json.RawMessage `json:"hook_results"`
+	ArchivedAt    *time.Time      `json:"archived_at"`
+	RecoveryReady bool            `json:"recovery_ready"`
 
 	ReplicaStatus  string     `json:"replica_status"`
 	ReplicaError   string     `json:"replica_error"`
@@ -265,6 +267,15 @@ func backupStringList(raw json.RawMessage, field string, required bool, max int)
 
 func backupProfileValues(input map[string]json.RawMessage, full bool) (map[string]any, validationError) {
 	values, problems := map[string]any{}, validationError{}
+	if raw, ok := input["hooks"]; ok {
+		hooks, err := parseBackupHooks(raw)
+		if err != nil {
+			problems["hooks"] = []string{err.Error()}
+		} else {
+			encoded, _ := json.Marshal(hooks)
+			values["hooks"] = json.RawMessage(encoded)
+		}
+	}
 	if raw, ok := input["name"]; ok {
 		name, errs := charField(raw, 120, false, false)
 		if len(errs) > 0 {
@@ -427,6 +438,10 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			}
 			merged["retention_mode"], merged["retention_versions"] = current.RetentionMode, current.RetentionVersions
 			merged["repo_id"] = current.RepoID
+			merged["hooks"] = current.Hooks
+			if backupHasHooks(current.Hooks) && !principal(c).Can("can_run_scripts") {
+				return fiber.NewError(403, "Profile mit Skripten benötigen die Berechtigung zum Ausführen von Skripten.")
+			}
 			merged["replica_mode"] = current.ReplicaMode
 			merged["agent_id"], merged["replica_agent_id"], merged["replica_path"] = current.AgentID, current.ReplicaAgentID, current.ReplicaPath
 			merged["name"], merged["enabled"], merged["paths"], merged["excludes"], merged["schedule"] = current.Name, current.Enabled, current.Paths, current.Excludes, current.Schedule
@@ -453,6 +468,14 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 				return validationError{"agent": {"Der Quell-Agent eines bestehenden Profils kann nicht geändert werden."}}
 			}
 			merged["agent_id"] = agent.ID
+		}
+		if raw, ok := merged["hooks"].(json.RawMessage); ok && backupHasHooks(raw) {
+			if !principal(c).Can("can_run_scripts") {
+				return fiber.NewError(403, "Skripte dürfen nur mit Ausführungsberechtigung konfiguriert werden.")
+			}
+			if _, err := s.backupHookPayload(tx, merged["agent_id"].(int64), raw); err != nil {
+				return validationError{"hooks": {err.Error()}}
+			}
 		}
 		if err := s.backupReplicaProfile(tx, c, merged); err != nil {
 			return err
@@ -613,6 +636,14 @@ func (s *Server) backupDeleteS3Objects(ctx context.Context, tx *gorm.DB, profile
 
 func backupRunUpdateValues(input map[string]json.RawMessage) (map[string]any, validationError) {
 	values, problems := map[string]any{}, validationError{}
+	if raw, ok := input["hook_results"]; ok {
+		results, err := backupHookResults(raw)
+		if err != nil {
+			problems["hook_results"] = []string{err.Error()}
+		} else {
+			values["hook_results"] = results
+		}
+	}
 	if raw, ok := input["id"]; ok {
 		id, errs := positiveIntegerField(raw)
 		if len(errs) > 0 || id == 0 {
@@ -916,7 +947,7 @@ func (s *Server) backupAgentUpdate(c fiber.Ctx) error {
 		if status == "running" {
 			values["started_at"] = now
 		}
-		if status == "success" || status == "failed" {
+		if status == "success" || status == "failed" || status == "canceled" {
 			values["finished_at"] = now
 		}
 	}
@@ -1027,6 +1058,7 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 	user := principal(c).User
 	var profile backupProfile
 	var runID int64
+	var hooks map[string]any
 	if err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := s.backupProfileQueryDB(tx, c).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "p"}}).Where("p.id = ? AND p.enabled = true", id).Take(&profile).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1042,6 +1074,19 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 		} else if active {
 			return fiber.NewError(409, "Für dieses Profil läuft bereits ein Backup.")
 		}
+		if backupHasHooks(profile.Hooks) {
+			if !principal(c).Can("can_run_scripts") {
+				return fiber.NewError(403, "Dieses Profil führt Skripte aus; die Ausführungsberechtigung ist erforderlich.")
+			}
+			if err := s.backupRequireHooks(c.Context(), profile.Agent); err != nil {
+				return err
+			}
+			var err error
+			hooks, err = s.backupHookPayload(tx, profile.AgentID, profile.Hooks)
+			if err != nil {
+				return validationError{"hooks": {err.Error()}}
+			}
+		}
 		return tx.Raw(
 			"INSERT INTO qdt_backup_run(profile_id, agent_id, started_by_id) VALUES (?, ?, ?) RETURNING id",
 			profile.ID, profile.AgentID, user.ID,
@@ -1050,6 +1095,9 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 		return err
 	}
 	payload := backupJobPayload(s.backupAPIURL(c), profile, runID)
+	if hooks != nil {
+		payload["hooks"] = hooks
+	}
 	err = s.NATS.Publish(c.Context(), profile.Agent, payload, 10*time.Second)
 	if err != nil {
 		status, message := "failed", "NATS ist nicht erreichbar."
@@ -1145,19 +1193,23 @@ func (s *Server) backupCancelRun(c fiber.Ctx) error {
 	if !backupRunIsActiveStatus(run.Status) {
 		return fiber.NewError(409, "Dieser Backup-Lauf ist nicht mehr aktiv.")
 	}
-	if s.NATS != nil {
-		_ = s.NATS.Publish(c.Context(), run.Agent, map[string]any{"func": "backup_cancel", "id": run.ID}, 5*time.Second)
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	now := time.Now().UTC()
-	if err := s.DB.WithContext(c.Context()).Table("qdt_backup_run").Where("id = ?", run.ID).Updates(map[string]any{
-		"status":      "canceled",
-		"error":       "Backup wurde abgebrochen.",
-		"exit_code":   130,
-		"finished_at": now,
-	}).Error; err != nil {
+	if err := s.NATS.Publish(c.Context(), run.Agent, map[string]any{"func": "backup_cancel", "id": run.ID}, 5*time.Second); err != nil {
+		return fiber.NewError(502, "Der Abbruch konnte nicht bestätigt werden. Bitte den Laufstatus prüfen.")
+	}
+	// Only the agent can confirm that file I/O and cleanup scripts have ended.
+	// Keep the run active so deletion and another start remain blocked.
+	if err := backupMarkCancelRequested(s.DB.WithContext(c.Context()), run.ID); err != nil {
 		return err
 	}
 	return c.JSON("ok")
+}
+
+func backupMarkCancelRequested(tx *gorm.DB, id int64) error {
+	return tx.Table("qdt_backup_run").Where("id = ? AND status IN ?", id, backupRunActiveStatuses()).
+		Update("error", "Abbruch angefordert; Agent und Nach-Skript werden noch abgewartet.").Error
 }
 
 func (s *Server) backupDeleteRun(c fiber.Ctx) error {
