@@ -1,11 +1,13 @@
 package httpapi
 
 import (
-	"github.com/gofiber/fiber/v3"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 func TestInstallerToken(t *testing.T) {
@@ -57,5 +59,44 @@ func TestInstallerURL(t *testing.T) {
 	}
 	if _, err := installerURL("http://localhost:8088/downloads"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInstallerArgsAreAgentOnlyByDefault(t *testing.T) {
+	got := installerArgs("https://rmm.example.test", "token")
+	for _, want := range []string{"-m install", "-nomesh", "-api https://rmm.example.test", "-auth token"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("installer args %q missing %q", got, want)
+		}
+	}
+	for _, hidden := range []string{"-client-id", "-site-id", "-agent-type", "-power", "-rdp", "-ping"} {
+		if strings.Contains(got, hidden) {
+			t.Fatalf("installer args %q should not expose %q", got, hidden)
+		}
+	}
+	if got := installerUIArgs("https://rmm.example.test"); got != " -m installui -api https://rmm.example.test" {
+		t.Fatalf("installer ui args %q", got)
+	}
+}
+
+func TestInstallerInfoReturnsTokenScope(t *testing.T) {
+	scope := &installerScope{Site: 7, MonitoringType: "workstation", Power: true, RDP: true}
+	s := &Server{}
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Get("/", func(c fiber.Ctx) error { c.Locals("installerScope", scope); return c.Next() }, s.installerInfo)
+	res, err := app.Test(httptest.NewRequest("GET", "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(body)
+	for _, want := range []string{`"site":7`, `"monitoring_type":"workstation"`, `"power":true`, `"rdp":true`, `"ping":false`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("installer info %s missing %s", got, want)
+		}
 	}
 }

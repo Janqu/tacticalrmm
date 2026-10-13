@@ -88,17 +88,12 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 		}
 		if tc.status == 200 {
 			var output map[string]string
-			if json.Unmarshal(body, &output) != nil || !strings.Contains(output["cmd"], "-nomesh") || output["url"] != "http://localhost:8088/downloads/qdt-rmm-agent-linux-amd64" {
+			if json.Unmarshal(body, &output) != nil || !strings.Contains(output["cmd"], "-m installui") || strings.Contains(output["cmd"], "-auth") || output["token"] == "" || output["url"] != "http://localhost:8088/downloads/qdt-rmm-agent-linux-amd64" {
 				t.Fatal("invalid installer response")
 			}
-			args := strings.Fields(output["cmd"])
-			for i, v := range args {
-				if v == "-auth" {
-					scope, err := verifyInstaller(args[i+1], s.Login.SecretKey, time.Now())
-					if err != nil || scope.Site != 1 || scope.User != 42 {
-						t.Fatal("invalid generated scope")
-					}
-				}
+			scope, err := verifyInstaller(output["token"], s.Login.SecretKey, time.Now())
+			if err != nil || scope.Site != 1 || scope.User != 42 {
+				t.Fatal("invalid generated scope")
 			}
 		}
 	}

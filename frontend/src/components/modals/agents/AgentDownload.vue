@@ -11,8 +11,8 @@
     </CardHeader>
     <CardFooter>
       <p v-if="info.plat === 'windows'" class="text-subtitle1">
-        Download the installer then run the following command from an elevated
-        command prompt on the device you want to add.
+        Download the installer, start it as administrator and paste the token below into the installer UI.
+        The command is available for scripted installs.
       </p>
       <p v-else-if="info.plat === 'darwin'" class="text-subtitle1">
         Run the following command from a terminal
@@ -22,6 +22,12 @@
           <code>{{ info.data.cmd }}</code>
         </q-field>
         <UiButton variant="ghost" @click="copyValueToClip(info.data.cmd)"><Copy class="h-4 w-4" />Copy to clipboard</UiButton>
+      </p>
+      <p v-if="info.data.token">
+        <q-field outlined :color="$q.dark.isActive ? 'white' : 'black'">
+          <code>{{ info.data.token }}</code>
+        </q-field>
+        <UiButton variant="ghost" @click="copyValueToClip(info.data.token)"><Copy class="h-4 w-4" />Copy token</UiButton>
       </p>
       <q-expansion-item
         switch-toggle-side
@@ -40,12 +46,6 @@
             <code>-silent</code>
           </q-badge>
           <span>Do not popup any message boxes during install</span>
-        </div>
-        <div class="p-1 gap-1">
-          <q-badge class="text-caption mr-1" color="grey" text-color="black">
-            <code>-nomesh</code>
-          </q-badge>
-          <span>Don't install the mesh agent</span>
         </div>
         <div v-if="info.plat === 'windows'" class="p-1 gap-1">
           <q-badge class="text-caption mr-1" color="grey" text-color="black">
@@ -87,13 +87,13 @@ import Card from "@/components/ui/Card.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
+import { Copy, X } from "lucide-vue-next";
 
 export default {
   components: {
-
-
+    Copy,
     UiButton,
-
+    X,
     CardHeader, CardFooter,
     Card,
   },

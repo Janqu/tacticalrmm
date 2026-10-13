@@ -19,7 +19,7 @@ import (
 )
 
 func (s *Server) registerAgentEnrollment(app *fiber.App) {
-	app.Get("/api/v3/installer/", s.authenticateEnrollment, requireEnrollment, func(c fiber.Ctx) error { return c.JSON("ok") })
+	app.Get("/api/v3/installer/", s.authenticateEnrollment, requireEnrollment, s.installerInfo)
 	app.Post("/api/v3/installer/", s.authenticateEnrollment, requireEnrollment, s.installerHandshake)
 	app.Post("/api/v3/newagent/", s.authenticateEnrollment, requireEnrollment, s.enrollAgent)
 }
@@ -41,7 +41,7 @@ func (s *Server) installerHandshake(c fiber.Ctx) error {
 	if json.Unmarshal(input["version"], &version) != nil || len(version) > 255 {
 		return validationError{"version": {"A valid agent version is required."}}
 	}
-	parsed, err := pep440.Parse(version)
+	parsed, err := agentCompatibilityVersion(version)
 	if err != nil {
 		return validationError{"version": {"A valid agent version is required."}}
 	}
@@ -49,7 +49,7 @@ func (s *Server) installerHandshake(c fiber.Ctx) error {
 	if latest == "" {
 		latest = "2.11.0"
 	}
-	minimum, err := pep440.Parse(latest)
+	minimum, err := agentCompatibilityVersion(latest)
 	if err != nil {
 		return fiber.NewError(503, "Agent version configuration is invalid.")
 	}

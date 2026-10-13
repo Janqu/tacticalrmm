@@ -1,0 +1,285 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, path, data string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func fakeTools(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_TIMESTAMP_URL", "QDT_TEST_FAIL", "CC"} {
+		t.Setenv(key, "")
+	}
+	script := `#!/bin/sh
+printf '%s\n' "$@" >> "$QDT_TEST_DIR/calls"
+action=$1
+shift
+printf '%s/%s/%s\n' "$GOOS" "$GOARCH" "$CGO_ENABLED" >> "$QDT_TEST_DIR/env"
+if [ "$action" = "$QDT_TEST_FAIL" ]; then
+    echo never-in-output >&2
+    exit 1
+fi
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o|-out) destination=$2; shift ;;
+    esac
+    shift
+done
+case "$action" in
+    build) printf unsigned > "$destination" ;;
+    sign) printf signed > "$destination" ;;
+esac
+`
+	writeFile(t, filepath.Join(dir, "go"), script, 0o700)
+	writeFile(t, filepath.Join(dir, "osslsigncode"), script, 0o700)
+	writeFile(t, filepath.Join(dir, "x86_64-w64-mingw32-gcc"), "#!/bin/sh\nexit 0\n", 0o700)
+	writeFile(t, filepath.Join(dir, "i686-w64-mingw32-gcc"), "#!/bin/sh\nexit 0\n", 0o700)
+	t.Setenv("QDT_TEST_DIR", dir)
+	t.Setenv("PATH", dir)
+	return dir
+}
+
+func signingFiles(t *testing.T, dir string) {
+	t.Helper()
+	for key, name := range map[string]string{"QDT_CODESIGN_PFX": "certificate.pfx", "QDT_CODESIGN_PASSWORD_FILE": "password", "QDT_CODESIGN_CA_FILE": "ca.pem"} {
+		path := filepath.Join(dir, name)
+		writeFile(t, path, "never-in-argv", 0o600)
+		t.Setenv(key, path)
+	}
+	t.Setenv("QDT_CODESIGN_TIMESTAMP_URL", "https://timestamp.example.test")
+}
+
+func TestSigningConfiguration(t *testing.T) {
+	dir := fakeTools(t)
+	if config, err := loadSigningConfig(); err != nil || config != nil {
+		t.Fatal("unsigned default failed")
+	}
+	t.Setenv("QDT_CODESIGN_PFX", "/missing")
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("partial configuration accepted")
+	}
+	signingFiles(t, dir)
+	if _, err := loadSigningConfig(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE"} {
+		path := os.Getenv(key)
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadSigningConfig(); err == nil {
+			t.Fatal("readable private file accepted")
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, timestamp := range []string{"", "file:///tmp/timestamp", "https://user:secret@example.test", "https://", "https://example.test/\n"} {
+		t.Setenv("QDT_CODESIGN_TIMESTAMP_URL", timestamp)
+		if _, err := loadSigningConfig(); err == nil {
+			t.Fatalf("invalid timestamp accepted: %q", timestamp)
+		}
+	}
+	t.Setenv("QDT_CODESIGN_TIMESTAMP_URL", "https://timestamp.example.test")
+	t.Setenv("QDT_CODESIGN_CA_FILE", dir)
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("non-file CA accepted")
+	}
+	t.Setenv("QDT_CODESIGN_CA_FILE", filepath.Join(dir, "ca.pem"))
+	t.Setenv("PATH", t.TempDir())
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("missing signing tool accepted")
+	}
+}
+
+func TestBuildSigningAndPublication(t *testing.T) {
+	for _, failure := range []string{"build", "sign", "verify", ""} {
+		t.Run("failure="+failure, func(t *testing.T) {
+			dir := fakeTools(t)
+			signingFiles(t, dir)
+			config, err := loadSigningConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("QDT_TEST_FAIL", failure)
+			output := filepath.Join(dir, "artifacts")
+			if err := os.Mkdir(output, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			published := filepath.Join(output, "qdt-rmm-agent-windows-amd64.exe")
+			writeFile(t, published, "previous-good-exe", 0o755)
+			err = buildAgent(dir, output, "windows", "amd64", buildConfig{signing: config})
+			want := "signed"
+			if failure != "" {
+				want = "previous-good-exe"
+			}
+			if (err != nil) != (failure != "") {
+				t.Fatalf("unexpected build result: %v", err)
+			}
+			if readFile(t, published) != want {
+				t.Fatal("incorrect published artifact")
+			}
+			calls := readFile(t, filepath.Join(dir, "calls"))
+			if strings.Contains(calls, "never-in-argv") || strings.Contains(calls, "\n-pass\n") {
+				t.Fatal("password exposed")
+			}
+			if failure != "build" && !strings.Contains(calls, "-readpass\n"+config.password+"\n") {
+				t.Fatal("password file not passed")
+			}
+			if failure == "" && !strings.Contains(calls, "-CAfile\n"+config.ca+"\n") {
+				t.Fatal("verification trust chain missing")
+			}
+			if !strings.HasPrefix(readFile(t, filepath.Join(dir, "env")), "windows/amd64/0\n") {
+				t.Fatal("cross-build environment missing")
+			}
+			leftovers, err := filepath.Glob(filepath.Join(dir, ".build-*"))
+			if err != nil || len(leftovers) != 0 {
+				t.Fatal("staging files left behind")
+			}
+		})
+	}
+}
+
+func TestCLIAllTargetsAndUnsignedBuilds(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	output := filepath.Join(dir, "artifacts")
+	var out bytes.Buffer
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", ""}, &out); code != 0 {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	entries, err := os.ReadDir(output)
+	if err != nil || len(entries) != 6 {
+		t.Fatal("expected six artifacts")
+	}
+	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64"} {
+		if readFile(t, filepath.Join(output, "qdt-rmm-agent-"+name)) != "unsigned" {
+			t.Fatal("unexpected artifact")
+		}
+	}
+	if strings.Count(out.String(), "unsigned local build") != 6 {
+		t.Fatal("missing unsigned build notices")
+	}
+	calls := readFile(t, filepath.Join(dir, "calls"))
+	if strings.Contains(calls, "\nsign\n") || strings.Count(calls, "-mod=readonly") != 6 {
+		t.Fatal("unexpected build commands")
+	}
+}
+
+func TestCLIWindowsUIBuildTag(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	output := filepath.Join(dir, "artifacts")
+	var out bytes.Buffer
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", "", "--windows-ui"}, &out); code != 0 {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	if strings.Count(out.String(), "Fyne installer UI") != 2 {
+		t.Fatalf("missing UI build status: %s", &out)
+	}
+	calls := readFile(t, filepath.Join(dir, "calls"))
+	if strings.Count(calls, "-tags\nfyne") != 2 {
+		t.Fatalf("windows fyne tags missing from calls:\n%s", calls)
+	}
+	env := readFile(t, filepath.Join(dir, "env"))
+	if !strings.Contains(env, "windows/amd64/1\n") || !strings.Contains(env, "windows/386/1\n") {
+		t.Fatalf("windows cgo env missing:\n%s", env)
+	}
+	if strings.Contains(env, "linux/amd64/1\n") || strings.Contains(env, "darwin/amd64/1\n") {
+		t.Fatalf("non-windows cgo enabled:\n%s", env)
+	}
+}
+
+func TestCLIWindowsUIRequiresCompiler(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	if err := os.Remove(filepath.Join(dir, "x86_64-w64-mingw32-gcc")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"--source", dir, "--output", filepath.Join(dir, "artifacts"), "--snmp-module", "", "--windows-ui"}, &out); code != 1 {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	if !strings.Contains(out.String(), "Windows UI build requires") {
+		t.Fatalf("missing toolchain error: %s", &out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "calls")); !os.IsNotExist(err) {
+		t.Fatal("build started despite missing Windows UI compiler")
+	}
+}
+
+func TestCLIFailsClosed(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	var out bytes.Buffer
+	t.Setenv("QDT_CODESIGN_PFX", "/missing")
+	if run([]string{"--source", dir, "--output", filepath.Join(dir, "artifacts"), "--snmp-module", ""}, &out) != 1 {
+		t.Fatal("partial signing configuration accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "calls")); !os.IsNotExist(err) {
+		t.Fatal("build started despite invalid configuration")
+	}
+	t.Setenv("QDT_CODESIGN_PFX", "")
+	t.Setenv("QDT_TEST_FAIL", "build")
+	out.Reset()
+	if run([]string{"--source", dir, "--output", filepath.Join(dir, "artifacts"), "--snmp-module", ""}, &out) != 1 {
+		t.Fatal("compiler failure ignored")
+	}
+	if strings.Contains(out.String(), "never-in-output") {
+		t.Fatal("tool output leaked")
+	}
+	if strings.Count(readFile(t, filepath.Join(dir, "calls")), "-mod=readonly") != 1 {
+		t.Fatal("continued after failure")
+	}
+}
+
+func TestCLISNMPProbeBuilds(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	module := filepath.Join(dir, "snmp-module")
+	if err := os.MkdirAll(filepath.Join(module, "cmd", "snmp-probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(module, "go.mod"), "module test.invalid/snmp\n", 0o600)
+	output := filepath.Join(dir, "artifacts")
+	var out bytes.Buffer
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", module}, &out); code != 0 {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	entries, err := os.ReadDir(output)
+	if err != nil || len(entries) != 12 {
+		t.Fatalf("expected twelve artifacts, got %d", len(entries))
+	}
+	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64"} {
+		if readFile(t, filepath.Join(output, "qdt-rmm-agent-"+name)) != "unsigned" {
+			t.Fatal("unexpected agent artifact")
+		}
+		if readFile(t, filepath.Join(output, "qdt-snmp-probe-"+name)) != "unsigned" {
+			t.Fatal("unexpected snmp probe artifact")
+		}
+	}
+	calls := readFile(t, filepath.Join(dir, "calls"))
+	if strings.Count(calls, "./cmd/snmp-probe") != 6 || strings.Count(calls, "-mod=readonly") != 12 {
+		t.Fatal("unexpected snmp probe build commands")
+	}
+}

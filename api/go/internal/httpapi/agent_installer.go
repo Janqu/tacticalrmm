@@ -19,6 +19,9 @@ type installerScope struct {
 	Site           int64  `json:"s"`
 	MonitoringType string `json:"m"`
 	Expires        int64  `json:"e"`
+	Power          bool   `json:"p,omitempty"`
+	RDP            bool   `json:"r,omitempty"`
+	Ping           bool   `json:"i,omitempty"`
 }
 
 func signInstaller(scope installerScope, secret string) (string, error) {
@@ -93,6 +96,19 @@ func (s *Server) registerAgentInstaller(app *fiber.App) {
 	app.Post("/agents/installer/", s.authenticate, require("can_install_agents"), s.agentInstaller)
 }
 
+func (s *Server) installerInfo(c fiber.Ctx) error {
+	if scope, ok := c.Locals("installerScope").(*installerScope); ok {
+		return c.JSON(fiber.Map{
+			"site":            scope.Site,
+			"monitoring_type": scope.MonitoringType,
+			"power":           scope.Power,
+			"rdp":             scope.RDP,
+			"ping":            scope.Ping,
+		})
+	}
+	return c.JSON("ok")
+}
+
 func installerURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
@@ -106,6 +122,14 @@ func installerURL(raw string) (string, error) {
 }
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+
+func installerArgs(api, token string) string {
+	return fmt.Sprintf(" -m install -nomesh -api %s -auth %s", api, token)
+}
+
+func installerUIArgs(api string) string {
+	return fmt.Sprintf(" -m installui -api %s", api)
+}
 
 func (s *Server) agentInstaller(c fiber.Ctx) error {
 	p := principal(c)
@@ -164,7 +188,7 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 	if site.ClientID != in.Client {
 		return fiber.NewError(400, "Site does not belong to selected client.")
 	}
-	token, err := signInstaller(installerScope{User: p.User.ID, Site: in.Site, MonitoringType: in.Type, Expires: time.Now().Add(time.Duration(in.Expires) * time.Hour).Unix()}, s.Login.SecretKey)
+	token, err := signInstaller(installerScope{User: p.User.ID, Site: in.Site, MonitoringType: in.Type, Expires: time.Now().Add(time.Duration(in.Expires) * time.Hour).Unix(), Power: in.Power == 1, RDP: in.RDP == 1, Ping: in.Ping == 1}, s.Login.SecretKey)
 	if err != nil {
 		return err
 	}
@@ -173,19 +197,10 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 		name += ".exe"
 	}
 	artifact := base + "/" + name
-	args := fmt.Sprintf(" -m install -api %s -client-id %d -site-id %d -agent-type %s -auth %s -nomesh", api, in.Client, in.Site, in.Type, token)
-	if in.Power == 1 {
-		args += " -power"
-	}
-	if in.RDP == 1 {
-		args += " -rdp"
-	}
-	if in.Ping == 1 {
-		args += " -ping"
-	}
+	args := installerArgs(api, token)
 	c.Set("Cache-Control", "no-store")
 	if in.Method == "manual" {
-		return c.JSON(fiber.Map{"cmd": name + args, "url": artifact})
+		return c.JSON(fiber.Map{"cmd": name + installerUIArgs(api), "token": token, "url": artifact})
 	}
 	script := "#!/bin/sh\nset -eu\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT HUP INT TERM\ncurl --fail --location --proto '=https,http' " + shellQuote(artifact) + " -o \"$work/agent\"\nchmod 700 \"$work/agent\"\nif [ \"$(id -u)\" -eq 0 ]; then\n \"$work/agent\"" + args + "\nelse\n sudo \"$work/agent\"" + args + "\nfi\n"
 	if in.Method == "mac" {

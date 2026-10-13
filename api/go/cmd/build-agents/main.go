@@ -1,0 +1,286 @@
+// Command build-agents builds local QDT downloads, optionally signing Windows.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+var targets = [][2]string{
+	{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"},
+	{"windows", "386"}, {"darwin", "amd64"}, {"darwin", "arm64"},
+}
+
+type signingConfig struct{ tool, pfx, password, ca, timestamp string }
+
+type buildConfig struct {
+	signing   *signingConfig
+	windowsUI bool
+}
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
+
+func run(args []string, out io.Writer) int {
+	flags := flag.NewFlagSet("build-agents", flag.ContinueOnError)
+	flags.SetOutput(out)
+	source := flags.String("source", "../rmmagent", "agent source directory (run from the repository root)")
+	snmpModule := flags.String("snmp-module", "api/go", "Go module containing ./cmd/snmp-probe; empty disables probe builds")
+	output := flags.String("output", "docker/qdt-rmm/artifacts", "local artifact directory")
+	windowsUI := flags.Bool("windows-ui", false, "build Windows agent artifacts with the optional Fyne installer UI")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(out, "Unexpected arguments.")
+		return 2
+	}
+	signing, err := loadSigningConfig()
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 1
+	}
+	sourcePath, err := absolutePath(*source)
+	if err != nil {
+		fmt.Fprintln(out, "Cannot resolve source directory.")
+		return 1
+	}
+	outputPath, err := absolutePath(*output)
+	if err != nil {
+		fmt.Fprintln(out, "Cannot resolve output directory.")
+		return 1
+	}
+	if info, err := os.Stat(filepath.Join(sourcePath, "go.mod")); err != nil || !info.Mode().IsRegular() {
+		fmt.Fprintln(out, "Agent source must contain go.mod.")
+		return 1
+	}
+	var snmpPath string
+	if strings.TrimSpace(*snmpModule) != "" {
+		snmpPath, err = absolutePath(*snmpModule)
+		if err != nil {
+			fmt.Fprintln(out, "Cannot resolve SNMP probe module.")
+			return 1
+		}
+		if info, err := os.Stat(filepath.Join(snmpPath, "go.mod")); err != nil || !info.Mode().IsRegular() {
+			fmt.Fprintln(out, "SNMP probe module must contain go.mod.")
+			return 1
+		}
+		if info, err := os.Stat(filepath.Join(snmpPath, "cmd", "snmp-probe")); err != nil || !info.IsDir() {
+			fmt.Fprintln(out, "SNMP probe module must contain cmd/snmp-probe.")
+			return 1
+		}
+	}
+	if err := os.MkdirAll(outputPath, 0o755); err != nil {
+		fmt.Fprintln(out, "Cannot create output directory.")
+		return 1
+	}
+	config := buildConfig{signing: signing, windowsUI: *windowsUI}
+	if config.windowsUI {
+		for _, arch := range []string{"amd64", "386"} {
+			if _, err := windowsUICCompiler(arch); err != nil {
+				fmt.Fprintln(out, err)
+				return 1
+			}
+		}
+	}
+	for _, target := range targets {
+		name := artifactName(target[0], target[1])
+		fmt.Fprintln(out, "Building", name)
+		if err := buildAgent(sourcePath, outputPath, target[0], target[1], config); err != nil {
+			fmt.Fprintf(out, "%s: %v; previous artifact retained.\n", name, err)
+			return 1
+		}
+		status := "unsigned local build"
+		if signing != nil && target[0] == "windows" {
+			status = "signed and verified"
+		}
+		if config.windowsUI && target[0] == "windows" {
+			status += ", Fyne installer UI"
+		}
+		fmt.Fprintf(out, "Built %s (%s)\n", name, status)
+		if snmpPath == "" {
+			continue
+		}
+		probeName := snmpProbeArtifactName(target[0], target[1])
+		fmt.Fprintln(out, "Building", probeName)
+		if err := buildSNMPProbe(snmpPath, outputPath, target[0], target[1]); err != nil {
+			fmt.Fprintf(out, "%s: %v; previous artifact retained.\n", probeName, err)
+			return 1
+		}
+		fmt.Fprintf(out, "Built %s (unsigned local build)\n", probeName)
+	}
+	return 0
+}
+
+func absolutePath(path string) (string, error) {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+	}
+	return filepath.Abs(path)
+}
+
+func loadSigningConfig() (*signingConfig, error) {
+	pfx, password := os.Getenv("QDT_CODESIGN_PFX"), os.Getenv("QDT_CODESIGN_PASSWORD_FILE")
+	if pfx == "" && password == "" {
+		return nil, nil
+	}
+	if pfx == "" || password == "" {
+		return nil, errors.New("set both QDT_CODESIGN_PFX and QDT_CODESIGN_PASSWORD_FILE")
+	}
+	tool, err := exec.LookPath("osslsigncode")
+	if err != nil {
+		return nil, errors.New("Windows signing requires osslsigncode on PATH")
+	}
+	config := &signingConfig{tool: tool, pfx: pfx, password: password, ca: os.Getenv("QDT_CODESIGN_CA_FILE")}
+	for _, file := range []struct {
+		name    string
+		path    *string
+		private bool
+	}{
+		{"pfx", &config.pfx, true}, {"password", &config.password, true}, {"ca", &config.ca, false},
+	} {
+		if *file.path == "" {
+			continue
+		}
+		path, err := absolutePath(*file.path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot resolve signing %s file", file.name)
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("signing %s file is missing or not regular", file.name)
+		}
+		if file.private && info.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("signing %s file must only be accessible to its owner (chmod 600)", file.name)
+		}
+		*file.path = path
+	}
+	config.timestamp = os.Getenv("QDT_CODESIGN_TIMESTAMP_URL")
+	if _, set := os.LookupEnv("QDT_CODESIGN_TIMESTAMP_URL"); !set {
+		config.timestamp = "http://timestamp.digicert.com"
+	}
+	u, err := url.Parse(config.timestamp)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("set a valid HTTP(S) RFC3161 timestamp URL without credentials")
+	}
+	return config, nil
+}
+
+func artifactName(platform, arch string) string {
+	name := "qdt-rmm-agent-" + platform + "-" + arch
+	if platform == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+func snmpProbeArtifactName(platform, arch string) string {
+	name := "qdt-snmp-probe-" + platform + "-" + arch
+	if platform == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+func buildAgent(source, output, platform, arch string, config buildConfig) error {
+	// Stage outside the served directory, on the same filesystem as the output.
+	tmp, err := os.MkdirTemp(filepath.Dir(output), ".build-*")
+	if err != nil {
+		return errors.New("cannot create build staging directory")
+	}
+	defer os.RemoveAll(tmp)
+	name := artifactName(platform, arch)
+	artifact := filepath.Join(tmp, name)
+	args := []string{"build", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", artifact}
+	cgo := "0"
+	if config.windowsUI && platform == "windows" {
+		args = append(args, "-tags", "fyne")
+		cgo = "1"
+	}
+	args = append(args, ".")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = source
+	cmd.Env = append(os.Environ(), "GOOS="+platform, "GOARCH="+arch, "CGO_ENABLED="+cgo)
+	if cgo == "1" {
+		cc, err := windowsUICCompiler(arch)
+		if err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "CC="+cc)
+	}
+	if err := cmd.Run(); err != nil {
+		return errors.New("Go build failed (check compiler, dependencies and source)")
+	}
+	if config.signing != nil && platform == "windows" {
+		signed := filepath.Join(tmp, "signed-"+name)
+		// Never pass password contents in argv or expose signing-tool output.
+		if err := exec.Command(config.signing.tool, "sign", "-pkcs12", config.signing.pfx, "-readpass", config.signing.password,
+			"-h", "sha256", "-n", "QDT RMM Agent", "-ts", config.signing.timestamp, "-in", artifact, "-out", signed).Run(); err != nil {
+			return errors.New("Windows signing failed")
+		}
+		args := []string{"verify", "-in", signed}
+		if config.signing.ca != "" {
+			args = append(args, "-CAfile", config.signing.ca)
+		}
+		if err := exec.Command(config.signing.tool, args...).Run(); err != nil {
+			return errors.New("Windows signature verification failed")
+		}
+		artifact = signed
+	}
+	if err := os.Rename(artifact, filepath.Join(output, name)); err != nil {
+		return errors.New("cannot publish built artifact")
+	}
+	return nil
+}
+
+func windowsUICCompiler(arch string) (string, error) {
+	if cc := strings.TrimSpace(os.Getenv("CC")); cc != "" {
+		if _, err := exec.LookPath(cc); err == nil {
+			return cc, nil
+		}
+		return "", fmt.Errorf("Windows UI build requires CC=%s on PATH", cc)
+	}
+	candidates := []string{"x86_64-w64-mingw32-gcc"}
+	if arch == "386" {
+		candidates = []string{"i686-w64-mingw32-gcc"}
+	}
+	for _, name := range candidates {
+		if path, err := exec.LookPath(name); err == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("Windows UI build requires a Windows CGO compiler: set CC or install mingw-w64")
+}
+
+func buildSNMPProbe(module, output, platform, arch string) error {
+	tmp, err := os.MkdirTemp(filepath.Dir(output), ".build-*")
+	if err != nil {
+		return errors.New("cannot create build staging directory")
+	}
+	defer os.RemoveAll(tmp)
+	name := snmpProbeArtifactName(platform, arch)
+	artifact := filepath.Join(tmp, name)
+	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", artifact, "./cmd/snmp-probe")
+	cmd.Dir = module
+	cmd.Env = append(os.Environ(), "GOOS="+platform, "GOARCH="+arch, "CGO_ENABLED=0")
+	if err := cmd.Run(); err != nil {
+		return errors.New("Go build failed (check compiler, dependencies and source)")
+	}
+	if err := os.Rename(artifact, filepath.Join(output, name)); err != nil {
+		return errors.New("cannot publish built artifact")
+	}
+	return nil
+}
