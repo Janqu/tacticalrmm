@@ -23,7 +23,7 @@ func TestServerMaintenanceValidation(t *testing.T) {
 		status int
 	}{
 		{`{}`, 400}, {`{"action":42}`, 400}, {`{"action":"bad"}`, 400},
-		{`{"action":"reload_nats"}`, 501}, {`{"action":"rm_orphaned_tasks"}`, 501},
+		{`{"action":"reload_nats"}`, 503}, {`{"action":"rm_orphaned_tasks"}`, 503},
 		{`{"action":"prune_db"}`, 400}, {`{"action":"prune_db","prune_tables":null}`, 400},
 		{`{"action":"prune_db","prune_tables":"alerts"}`, 400},
 		{`{"action":"prune_db","prune_tables":["users"]}`, 400},
@@ -74,7 +74,7 @@ func TestServerMaintenancePermissions(t *testing.T) {
 		response.Body.Close()
 		want := 403
 		if allowed {
-			want = 501
+			want = 503
 		}
 		if response.StatusCode != want {
 			t.Fatalf("allowed=%v got %d", allowed, response.StatusCode)

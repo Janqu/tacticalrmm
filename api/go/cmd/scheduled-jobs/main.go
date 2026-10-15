@@ -18,6 +18,7 @@ import (
 	"github.com/amidaware/tacticalrmm/api/go/internal/database"
 	"github.com/amidaware/tacticalrmm/api/go/internal/httpapi"
 	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
+	"github.com/redis/go-redis/v9"
 )
 
 func envTruthy(name string) bool {
@@ -30,7 +31,7 @@ func envTruthy(name string) bool {
 }
 
 func run() error {
-	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles")
+	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache")
 	latest := flag.String("latest-agent-version", os.Getenv("LATEST_AGENT_VER"), "configured latest agent version")
 	dryRun := flag.Bool("dry-run", false, "report eligible work without changing state or publishing")
 	at := flag.String("now", "", "explicit RFC3339 job clock; defaults to current UTC time")
@@ -56,7 +57,7 @@ func run() error {
 	defer stop()
 
 	switch *job {
-	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles":
+	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache":
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		db, err := database.Open(ctx, dsn)
@@ -74,7 +75,52 @@ func run() error {
 			report, err = jobs.Housekeeping(ctx, db, *job, now, *days, *dryRun)
 		} else if *job == "prune-backup-retention" {
 			report, err = worker.PruneBackupRetention(ctx, now, *dryRun)
-		} else if *job == "agent-availability" {
+		} else if *job == "install-scheduled-win-updates" || *job == "agent-auto-update" {
+			if *scanPause < 0 {
+				return errors.New("--scan-pause must not be negative")
+			}
+			var bus httpapi.JobPublisher
+			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
+				bus = natsClient(address)
+			}
+			if *job == "agent-auto-update" {
+				report, err = worker.AutoUpdateAgents(ctx, bus, now, *latest, os.Getenv("AGENT_ARTIFACT_BASE_URL"), *dryRun, envTruthy("TRMM_DISABLE_AGENT_AUTO_UPDATE_TASK"), *scanPause)
+			} else {
+				report, err = worker.InstallScheduledWinUpdates(ctx, bus, now, *dryRun, envTruthy("TRMM_DISABLE_WINUPDATES_INSTALL_TASK"), *scanPause)
+			}
+		} else if *job == "cache-db-fields" {
+			if address := os.Getenv("DJANGO_CACHE_REDIS_URL"); address != "" {
+				options, parseErr := redis.ParseURL(address)
+				if parseErr != nil {
+					return errors.New("invalid DJANGO_CACHE_REDIS_URL")
+				}
+				worker.Cache = redis.NewClient(options)
+				defer worker.Cache.Close()
+			}
+			report, err = worker.CacheDBFields(ctx, now, *dryRun)
+		} else if *job == "refresh-client-site-checks" {
+			report, err = worker.RefreshClientSiteChecks(ctx, now, *dryRun)
+		} else if *job == "sync-policy-cache" {
+			if *dryRun {
+				var pending bool
+				err = db.Raw("SELECT EXISTS(SELECT 1 FROM go_policy_sync WHERE generation>completed_generation)").Scan(&pending).Error
+				report = map[string]any{"pending": pending, "dry_run": true}
+			} else {
+				if cacheURL := os.Getenv("DJANGO_CACHE_REDIS_URL"); cacheURL != "" {
+					options, parseErr := redis.ParseURL(cacheURL)
+					if parseErr != nil {
+						return errors.New("invalid DJANGO_CACHE_REDIS_URL")
+					}
+					worker.Cache = redis.NewClient(options)
+					defer worker.Cache.Close()
+				}
+				var processed bool
+				processed, err = worker.ProcessPolicySync(ctx)
+				report = map[string]any{"processed": processed}
+			}
+		} else if *job == "core-maintenance" {
+			report, err = worker.CoreMaintenance(ctx, now, *dryRun)
+		} else if *job == "agent-availability" || *job == "resolve-alerts" {
 			for key, target := range map[string]*bool{
 				"QDT_EMAIL_DELIVERIES_ENABLED":  &worker.EmailDeliveriesEnabled,
 				"QDT_MATRIX_DELIVERIES_ENABLED": &worker.MatrixDeliveriesEnabled,
@@ -87,16 +133,22 @@ func run() error {
 					*target = enabled
 				}
 			}
-			report, err = worker.ProcessAgentAvailability(ctx, now, *dryRun)
-		} else if *job == "sync-windows-tasks" || *job == "run-scheduled-tasks" || *job == "run-backup-profiles" {
-			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
-				worker.NATS = &agentbus.Client{URL: address, User: os.Getenv("NATS_USER"), Password: os.Getenv("NATS_PASSWORD")}
+			if *job == "resolve-alerts" {
+				report, err = worker.ResolveAvailabilityAlerts(ctx, now, *dryRun)
+			} else {
+				report, err = worker.ProcessAgentAvailability(ctx, now, *dryRun)
+			}
+		} else if *job == "sync-windows-tasks" || *job == "run-scheduled-tasks" || *job == "run-backup-profiles" || *job == "remove-orphaned-tasks" {
+			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && (!*dryRun || *job == "remove-orphaned-tasks") {
+				worker.NATS = natsClient(address)
 			}
 			if *job == "run-scheduled-tasks" {
 				report, err = worker.RunScheduledTasks(ctx, now, *dryRun)
 			} else if *job == "run-backup-profiles" {
 				worker.AgentAPIURL = os.Getenv("AGENT_API_URL")
 				report, err = worker.RunScheduledBackups(ctx, now, *dryRun)
+			} else if *job == "remove-orphaned-tasks" {
+				report, err = worker.RemoveOrphanedWinTasks(ctx, now, *dryRun)
 			} else {
 				report, err = worker.SyncWindowsTasks(ctx, now, *dryRun)
 			}
@@ -108,6 +160,11 @@ func run() error {
 			report, err = worker.SendDueReports(ctx, now, *dryRun)
 		}
 		if err != nil {
+			if *job == "install-scheduled-win-updates" || *job == "agent-auto-update" {
+				// Partial counts (published/uncertain) are the explicit run log.
+				_ = json.NewEncoder(os.Stdout).Encode(report)
+				slog.Error("scheduled job failed", "job", *job, "reason", err.Error())
+			}
 			return errors.New("scheduled job failed")
 		}
 		return json.NewEncoder(os.Stdout).Encode(report)
@@ -149,7 +206,7 @@ func run() error {
 		defer pool.Close()
 		var bus *agentbus.Client
 		if url := strings.TrimSpace(os.Getenv("NATS_URL")); url != "" && !*dryRun && !envTruthy("TRMM_DISABLE_APPROVE_UPDATES_TASK") {
-			bus = &agentbus.Client{URL: url, User: os.Getenv("NATS_USER"), Password: os.Getenv("NATS_PASSWORD")}
+			bus = natsClient(url)
 		}
 		if pauseEnv := strings.TrimSpace(os.Getenv("TRMM_WINUPDATE_APPROVE_SCAN_PAUSE_MS")); pauseEnv != "" {
 			ms, err := strconv.Atoi(pauseEnv)
@@ -172,8 +229,12 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(report)
 
 	default:
-		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles is required")
+		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles|install-scheduled-win-updates|agent-auto-update|resolve-alerts|cache-db-fields|refresh-client-site-checks|core-maintenance|remove-orphaned-tasks|sync-policy-cache is required")
 	}
+}
+
+func natsClient(address string) *agentbus.Client {
+	return &agentbus.Client{URL: address, User: os.Getenv("NATS_USER"), Password: os.Getenv("NATS_PASSWORD"), TLSCAFile: os.Getenv("NATS_TLS_CA_FILE"), TLSCertFile: os.Getenv("NATS_TLS_CERT_FILE"), TLSKeyFile: os.Getenv("NATS_TLS_KEY_FILE")}
 }
 
 func main() {

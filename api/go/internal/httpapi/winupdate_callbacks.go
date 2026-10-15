@@ -357,13 +357,14 @@ func updateCompletionReboot(policy any, needsReboot bool) bool {
 	return policy == "always" || (policy == "required" && needsReboot)
 }
 
-// Only completion branches without a remote reboot are implemented. A callback
-// has no execution identity, so reboot requests cannot safely be deduplicated.
+// State, reboot claim and log commit before rebootnow is published; see
+// claimUpdateReboot for the replay boundary.
 func (s *Server) winUpdateCompletionCallback(c fiber.Ctx) error {
 	user := c.Locals(agentCallbackPrincipalKey{}).(*accounts.AgentTokenPrincipal)
 	if user.AgentID == nil {
 		return agentNotFound()
 	}
+	var reboot *updateRebootClaim
 	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		pk := *user.AgentID
 		if err := lockCallbackAgent(tx, pk); err != nil {
@@ -387,7 +388,12 @@ func (s *Server) winUpdateCompletionCallback(c fiber.Ctx) error {
 			return err
 		}
 		if updateCompletionReboot(policy["reboot_after_install"], needsReboot) {
-			return fiber.NewError(501, "Windows update completion requiring a reboot is not implemented.")
+			if s.NATS == nil {
+				return fiber.NewError(501, "Agent messaging is not configured.")
+			}
+			if reboot, err = claimUpdateReboot(tx, pk); err != nil {
+				return err
+			}
 		}
 		if err := tx.Table("agents_agent").Where("id = ?", pk).Update("needs_reboot", needsReboot).Error; err != nil {
 			return err
@@ -396,6 +402,9 @@ func (s *Server) winUpdateCompletionCallback(c fiber.Ctx) error {
 	})
 	if err != nil {
 		return err
+	}
+	if reboot != nil {
+		return s.publishUpdateReboot(c, reboot)
 	}
 	return c.JSON("ok")
 }

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
@@ -23,9 +25,23 @@ func (s *Server) serverMaintenance(c fiber.Ctx) error {
 	}
 	switch action {
 	case "reload_nats":
-		return c.Status(501).JSON("Das Neuladen der NATS-Konfiguration ist in der Go-Testumgebung noch nicht verfügbar.")
+		if s.NATSAuth == nil {
+			return fiber.NewError(503, "NATS authorization reload is not configured.")
+		}
+		s.reloadNATSAuth(c.Context())
+		return c.JSON("Nats configuration was reloaded successfully.")
 	case "rm_orphaned_tasks":
-		return c.Status(501).JSON("Das Entfernen verwaister Agent-Aufgaben ist in der Go-Testumgebung noch nicht verfügbar.")
+		if s.NATS == nil || strings.TrimSpace(s.NATS.URL) == "" {
+			return fiber.NewError(503, "Agent messaging is not configured.")
+		}
+		stats, err := s.RemoveOrphanedWinTasks(c.Context(), time.Now().UTC(), false)
+		if err != nil {
+			return err
+		}
+		if stats.AlreadyRunning {
+			return c.JSON("Orphaned task removal is already running.")
+		}
+		return c.JSON(fmt.Sprintf("Orphaned task removal finished: %d agents, %d orphans, %d deleted", stats.Agents, stats.Orphans, stats.Published))
 	case "prune_db":
 		tables, err := maintenancePruneTables(input["prune_tables"])
 		if err != nil {
