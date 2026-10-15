@@ -10,7 +10,8 @@ erscheint als Hinweis. Dieselbe lokale Prüfung läuft vor jedem nativen Export.
 Diese Prüfung testet Dateirechte, Pflichtfelder und Werkzeugverfügbarkeit, aber stellt
 noch keine Datenbankverbindung her und garantiert keinen freien Staging-Speicher.
 Native Exporte mit VSS-Modus `off` verwenden; die Werkzeuge erzeugen ihre eigenen
-Sicherungen. Dateiausschlüsse werden auf vollständige native Archive nicht angewendet.
+Sicherungen. Zu `vss_mode: required` für Dateiquellen und zur Einschränkung auf
+Windows Server siehe [VSS-Schattenkopien](VSS_SHADOW_COPY.md). Dateiausschlüsse werden auf vollständige native Archive nicht angewendet.
 
 ## Quellen auf dem Agenten einrichten
 
