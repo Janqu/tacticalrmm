@@ -131,21 +131,18 @@ func (s *Server) historyResultCallback(c fiber.Ctx) error {
 		if fieldBefore == nil && row["custom_field_id"] != nil || fieldBefore != nil && (row["custom_field_id"] == nil || pyStr(row["custom_field_id"]) != pyStr(*fieldBefore)) {
 			return fiber.NewError(409, "The collector field changed while processing the callback.")
 		}
-		if (row["type"] != "cmd_run" && row["type"] != "script_run") || (row["type"] == "cmd_run" && (row["script_id"] != nil || row["custom_field_id"] != nil || row["collector_all_output"] == true || row["save_to_agent_note"] == true)) || (row["save_to_agent_note"] == true && row["custom_field_id"] != nil) {
-			return fiber.NewError(501, "Task and combined collector-note callbacks are not supported.")
-		}
 		input, err := jsonObject(c)
 		if err != nil {
 			return err
 		}
-		if row["type"] == "script_run" {
+		// Plain command results keep their narrow field set. Script, task and
+		// combined collector-note histories share the script result fields.
+		if row["type"] != "cmd_run" || row["script_id"] != nil || row["custom_field_id"] != nil || row["collector_all_output"] == true || row["save_to_agent_note"] == true {
 			updates, err := scriptHistoryCallbackUpdates(input)
 			if err != nil {
 				return err
 			}
-			if row["save_to_agent_note"] == true {
-				return completeScriptNote(tx, pk, *user.AgentID, user.UserID, input, updates)
-			}
+			var collect func() error
 			if row["custom_field_id"] != nil {
 				value, err := collectorCallbackValue(input, row["collector_all_output"] == true)
 				if err != nil {
@@ -159,9 +156,18 @@ func (s *Server) historyResultCallback(c fiber.Ctx) error {
 				if err != nil {
 					return err
 				}
-				if err := saveScriptCollector(tx, *user.AgentID, collector, value); err != nil {
+				collect = func() error { return saveScriptCollector(tx, *user.AgentID, collector, value) }
+			}
+			if row["save_to_agent_note"] == true {
+				return completeScriptNote(tx, pk, *user.AgentID, user.UserID, input, updates, collect)
+			}
+			if collect != nil {
+				if err := collect(); err != nil {
 					return err
 				}
+			}
+			if err := completeScriptEmail(tx, pk, input); err != nil {
+				return err
 			}
 			if len(updates) == 0 {
 				return nil
