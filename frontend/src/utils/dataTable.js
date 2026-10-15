@@ -14,14 +14,20 @@ export function toColumnDefs(columns = []) {
     // name would print "statusicon" above an icon column.
     header: column.label ?? "",
     accessorFn: (row) => columnValue(column, row),
-    // Quasar only sorts a column that opts in, so the default is off. Getting
-    // this backwards made icon and checkbox columns sortable.
-    enableSorting: column.sortable === true,
+    // Sorting stays possible for every column, because a start sort via sortBy
+    // applies in Quasar too, whether or not the header is clickable. Only the
+    // header control follows the column's opt-in, through meta.sortable.
+    enableSorting: true,
     enableGlobalFilter: column.searchable !== false,
     // A column may bring its own comparator; Quasar's returns a boolean or a
     // number, TanStack needs -1/0/1.
-    sortingFn: typeof column.sort === "function" ? comparator(column.sort, column) : undefined,
+    sortingFn:
+      typeof column.sort === "function"
+        ? comparator(column.sort, column)
+        : undefined,
     meta: {
+      // Whether the user may sort by clicking the header; Quasar's default is no.
+      sortable: column.sortable === true,
       align: column.align ?? "left",
       format: column.format,
       column,
@@ -51,13 +57,17 @@ export function resolvePageSize(size, total) {
 
 export function pageSizeLabel(size) {
   const wanted = Number(size);
-  return !Number.isFinite(wanted) || wanted <= 0 ? "Alle" : String(Math.trunc(wanted));
+  return !Number.isFinite(wanted) || wanted <= 0
+    ? "Alle"
+    : String(Math.trunc(wanted));
 }
 
 // TanStack keeps selection as a map of row id to boolean; callers of the old
 // table expect the row objects back, in the order the rows are given.
 export function selectedRows(rowSelection = {}, rows = [], rowKey = "id") {
-  const wanted = new Set(Object.keys(rowSelection).filter((key) => rowSelection[key]));
+  const wanted = new Set(
+    Object.keys(rowSelection).filter((key) => rowSelection[key]),
+  );
   if (!wanted.size) return [];
   return rows.filter((row) => wanted.has(String(row?.[rowKey])));
 }

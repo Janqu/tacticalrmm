@@ -48,7 +48,7 @@ const props = defineProps({
   class: { type: null, default: "" },
 });
 
-const emit = defineEmits(["update:selected", "row-click", "row-dblclick"]);
+const emit = defineEmits(["update:selected", "row-click", "row-dblclick", "row-contextmenu"]);
 
 const sorting = ref(props.sortBy ? [{ id: props.sortBy, desc: props.descending }] : []);
 const pagination = ref({
@@ -207,18 +207,26 @@ function cellText(columnDef, row) {
                     : 'none'
               "
             >
-              <slot :name="`header-${header.column.id}`" :column="header.column.columnDef.meta?.column">
-                <button
-                  v-if="header.column.getCanSort()"
-                  type="button"
-                  class="inline-flex items-center gap-1 hover:text-foreground"
-                  @click="header.column.toggleSorting()"
-                >
+              <!-- A header slot fills the label only: the sort button stays, or a
+                   column with custom header markup would lose its sorting. -->
+              <button
+                v-if="header.column.columnDef.meta?.sortable"
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-foreground"
+                @click="header.column.toggleSorting()"
+              >
+                <slot :name="`header-${header.column.id}`" :column="header.column.columnDef.meta?.column">
                   <FlexRender :render="header.column.columnDef.header" :props="header.getContext()" />
-                  <ArrowUp v-if="header.column.getIsSorted() === 'asc'" class="h-3 w-3" />
-                  <ArrowDown v-else-if="header.column.getIsSorted() === 'desc'" class="h-3 w-3" />
-                </button>
-                <FlexRender v-else :render="header.column.columnDef.header" :props="header.getContext()" />
+                </slot>
+                <ArrowUp v-if="header.column.getIsSorted() === 'asc'" class="h-3 w-3" />
+                <ArrowDown v-else-if="header.column.getIsSorted() === 'desc'" class="h-3 w-3" />
+              </button>
+              <slot
+                v-else
+                :name="`header-${header.column.id}`"
+                :column="header.column.columnDef.meta?.column"
+              >
+                <FlexRender :render="header.column.columnDef.header" :props="header.getContext()" />
               </slot>
             </th>
           </tr>
@@ -240,6 +248,7 @@ function cellText(columnDef, row) {
             :class="cn('hover:bg-muted/35', dense ? 'leading-tight' : '', rowClasses(row.original))"
             @click="emit('row-click', row.original)"
             @dblclick="emit('row-dblclick', row.original)"
+            @contextmenu="emit('row-contextmenu', row.original)"
           >
             <!-- Row-wide context menus anchor here: a teleporting menu leaves
                  no inline markup, and per-cell copies would be duplicates. -->

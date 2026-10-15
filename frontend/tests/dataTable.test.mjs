@@ -21,13 +21,16 @@ test("quasar columns keep their field, alignment and sortability", () => {
   // A field function is as valid as a field name, exactly as before.
   assert.equal(defs[1].accessorFn(row), "Zentrale");
   assert.equal(defs[2].meta.align, "right");
-  assert.equal(defs[0].enableSorting, true);
-  assert.equal(defs[3].enableSorting, false);
   assert.equal(defs[3].enableGlobalFilter, false);
-  // Sorting is opt-in, as in Quasar: a column without the flag stays unsorted,
-  // which keeps icon and checkbox columns out of the sort.
-  assert.equal(defs[2].enableSorting, false);
-  assert.equal(defs[4].enableSorting, false);
+  // Clicking a header is opt-in, as in Quasar, which keeps icon and checkbox
+  // columns out of the sort…
+  assert.equal(defs[0].meta.sortable, true);
+  assert.equal(defs[2].meta.sortable, false);
+  assert.equal(defs[3].meta.sortable, false);
+  assert.equal(defs[4].meta.sortable, false);
+  // …while sorting itself stays available, so a start sort still applies to a
+  // column whose header is not clickable.
+  for (const def of defs) assert.equal(def.enableSorting, true);
   // A missing label means an empty header, not the column name.
   assert.equal(defs[4].header, "");
 });
