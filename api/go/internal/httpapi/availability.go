@@ -21,6 +21,16 @@ type AvailabilityStats struct {
 // ProcessAgentAvailability explicitly replaces agent_outages_task and the
 // availability portion of resolve_alerts_task. Network I/O stays in the outboxes.
 func (s *Server) ProcessAgentAvailability(ctx context.Context, now time.Time, dryRun bool) (AvailabilityStats, error) {
+	return s.processAgentAvailability(ctx, now, dryRun, false)
+}
+
+// ResolveAvailabilityAlerts replaces resolve_alerts_task alone: recoveries only,
+// no outage alert creation. It shares the availability lock with the full sweep.
+func (s *Server) ResolveAvailabilityAlerts(ctx context.Context, now time.Time, dryRun bool) (AvailabilityStats, error) {
+	return s.processAgentAvailability(ctx, now, dryRun, true)
+}
+
+func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dryRun, resolveOnly bool) (AvailabilityStats, error) {
 	var stats AvailabilityStats
 	now = now.UTC()
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -51,11 +61,11 @@ func (s *Server) ProcessAgentAvailability(ctx context.Context, now time.Time, dr
 			}
 			status := agentStatus(&agentListRow{LastSeen: &seen, OfflineTime: int64(checkResultInt(agent["offline_time"])), OverdueTime: int64(checkResultInt(agent["overdue_time"]))}, now)
 			recovery := status == "online"
-			if status != "overdue" && !recovery {
+			if (status != "overdue" || resolveOnly) && !recovery {
 				continue
 			}
 			if recovery {
-				version, err := pep440.Parse(checkResultText(agent["version"]))
+				version, err := agentCompatibilityVersion(checkResultText(agent["version"]))
 				minimum, _ := pep440.Parse("1.6.0")
 				if err != nil || pep440.Compare(version, minimum) < 0 {
 					continue
@@ -91,7 +101,7 @@ func (s *Server) ProcessAgentAvailability(ctx context.Context, now time.Time, dr
 			if len(open) == 0 && !(dashboard || email || sms || creationActions || matrix) {
 				continue
 			}
-			if sms || actions || (!recovery && creationActions) || (email && !s.EmailDeliveriesEnabled) || (matrix && !s.MatrixDeliveriesEnabled) {
+			if (sms && !s.SMSDeliveriesEnabled) || (actions && !s.AlertActionsEnabled) || (!recovery && creationActions && !s.AlertActionsEnabled) || (email && !s.EmailDeliveriesEnabled) || (matrix && !s.MatrixDeliveriesEnabled) {
 				stats.Limited++
 			}
 			if recovery {
@@ -139,6 +149,12 @@ func (s *Server) ProcessAgentAvailability(ctx context.Context, now time.Time, dr
 				return err
 			}
 			if err := s.enqueueMatrixAlert(tx, alertID, recovery); err != nil {
+				return err
+			}
+			if err := s.enqueueSMSAlert(tx, alertID, recovery); err != nil {
+				return err
+			}
+			if err := s.enqueueAlertAction(tx, alertID, recovery); err != nil {
 				return err
 			}
 		}

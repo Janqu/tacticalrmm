@@ -24,6 +24,7 @@ type scriptExecutionInput struct {
 	Output            string
 	CustomFieldID     int64
 	SaveAllOutput     bool
+	Emails            []string
 }
 
 func parseScriptExecution(input map[string]json.RawMessage) (scriptExecutionInput, error) {
@@ -32,7 +33,7 @@ func parseScriptExecution(input map[string]json.RawMessage) (scriptExecutionInpu
 	if jsonType(input["output"]) != "str" || json.Unmarshal(input["output"], &mode) != nil {
 		return out, validationError{"output": {"A string is required."}}
 	}
-	if mode != "wait" && mode != "forget" && mode != "note" && mode != "collector" && mode != "note_async" {
+	if mode != "wait" && mode != "forget" && mode != "note" && mode != "collector" && mode != "note_async" && mode != "email" {
 		return out, fiber.NewError(501, "Unsupported script output mode.")
 	}
 	out.Output = mode
@@ -48,6 +49,12 @@ func parseScriptExecution(input map[string]json.RawMessage) (scriptExecutionInpu
 		}
 		if jsonType(input["save_all_output"]) != "bool" || json.Unmarshal(input["save_all_output"], &out.SaveAllOutput) != nil {
 			return out, validationError{"save_all_output": {"A boolean is required."}}
+		}
+	}
+	if mode == "email" {
+		var err error
+		if out.Emails, err = scriptEmailRecipients(input); err != nil {
+			return out, err
 		}
 	}
 	if raw, present := input["run_on_server"]; present && jsonType(raw) != "NoneType" {
@@ -137,6 +144,10 @@ func (s *Server) executeStoredScript(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Without the SMTP worker an email request could never be delivered.
+	if mode := ""; json.Unmarshal(input["output"], &mode) == nil && mode == "email" && !s.EmailDeliveriesEnabled {
+		return fiber.NewError(501, "Script email delivery is not enabled.")
+	}
 	request, err := parseScriptExecution(input)
 	if err != nil {
 		return err
@@ -147,6 +158,14 @@ func (s *Server) executeStoredScript(c fiber.Ctx) error {
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		if request.Output == "note_async" {
 			if err := requireScriptNoteCompletion(tx); err != nil {
+				return err
+			}
+		}
+		if request.Output == "email" {
+			if exists, err := scriptEmailStorage(tx); err != nil || !exists {
+				if err == nil {
+					err = fiber.NewError(501, "Script email delivery storage is not installed.")
+				}
 				return err
 			}
 		}
@@ -231,7 +250,16 @@ func (s *Server) executeStoredScript(c fiber.Ctx) error {
 				return err
 			}
 		}
-		payload = map[string]any{"func": "runscript", "timeout": request.Timeout + 3, "script_args": args, "payload": map[string]any{"code": code, "shell": script.Shell}, "id": historyID,
+		if request.Output == "email" {
+			if err := queueScriptEmail(tx, pk, historyID, hostname, script.Name, request.Emails, request.Timeout); err != nil {
+				return err
+			}
+		}
+		function := "runscript"
+		if request.Output == "email" {
+			function = "runscriptfull" // run_script(full=True) in run_script_email_results_task
+		}
+		payload = map[string]any{"func": function, "timeout": request.Timeout + 3, "script_args": args, "payload": map[string]any{"code": code, "shell": script.Shell}, "id": historyID,
 			"run_as_user": request.RunAsUser || script.RunAsUser, "env_vars": env, "nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": s.DenoDefaultPermissions}
 		return nil
 	})
@@ -240,9 +268,15 @@ func (s *Server) executeStoredScript(c fiber.Ctx) error {
 	}
 	// History and audit are committed before callbacks can arrive; no DB
 	// transaction remains open and ambiguous commands are never resent.
-	if request.Output == "forget" || request.Output == "note_async" {
+	if request.Output == "forget" || request.Output == "note_async" || request.Output == "email" {
 		err := s.NATS.Publish(c.Context(), id, payload, 10*time.Second)
 		status, message := scriptPublishResponse(err, successMessage)
+		if request.Output == "email" && status == 503 {
+			// Definitely unsent: no result will arrive, so close the email row.
+			if err := cancelScriptEmail(c.Context(), s.DB, payload["id"].(int64)); err != nil {
+				return err
+			}
+		}
 		return c.Status(status).JSON(message)
 	}
 	reply, requestErr := s.NATS.Request(c.Context(), id, payload, time.Duration(request.Timeout+3)*time.Second)

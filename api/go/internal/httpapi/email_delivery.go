@@ -155,6 +155,9 @@ func (s *Server) RunEmailDeliveries(ctx context.Context) error {
 			if err := s.deliverOneEmail(ctx, mailer.Send); err != nil && ctx.Err() == nil && s.Logger != nil {
 				s.Logger.Error("SMTP queue processing failed")
 			}
+			if err := s.deliverOneScriptEmail(ctx, mailer.Send); err != nil && ctx.Err() == nil && s.Logger != nil {
+				s.Logger.Error("Script email queue processing failed")
+			}
 		}
 	}
 }

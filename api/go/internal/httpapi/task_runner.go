@@ -278,6 +278,12 @@ func (s *Server) taskRunnerAlerts(tx *gorm.DB, agent, task map[string]any, statu
 			if err := s.enqueueMatrixAlert(tx, id, true); err != nil {
 				return false, err
 			}
+			if err := s.enqueueSMSAlert(tx, id, true); err != nil {
+				return false, err
+			}
+			if err := s.enqueueAlertAction(tx, id, true); err != nil {
+				return false, err
+			}
 		}
 	} else if status == "failing" {
 		var matrixTransitions []int64
@@ -323,9 +329,15 @@ func (s *Server) taskRunnerAlerts(tx *gorm.DB, agent, task map[string]any, statu
 			if err := s.enqueueEmailAlert(tx, id, false); err != nil {
 				return false, err
 			}
+			if err := s.enqueueSMSAlert(tx, id, false); err != nil {
+				return false, err
+			}
+			if err := s.enqueueAlertAction(tx, id, false); err != nil {
+				return false, err
+			}
 		}
 	}
-	unavailable := (matrix && !s.MatrixDeliveriesEnabled) || ((task["email_alert"] == true || flag("task_always_email") || flag("task_email_on_resolved")) && !s.EmailDeliveriesEnabled) || task["text_alert"] == true || flag("task_always_text") || flag("task_script_actions") || flag("task_text_on_resolved")
+	unavailable := (matrix && !s.MatrixDeliveriesEnabled) || ((task["email_alert"] == true || flag("task_always_email") || flag("task_email_on_resolved")) && !s.EmailDeliveriesEnabled) || ((task["text_alert"] == true || flag("task_always_text")) && !s.SMSDeliveriesEnabled) || (flag("task_script_actions") && !s.AlertActionsEnabled) || (flag("task_text_on_resolved") && !s.SMSDeliveriesEnabled)
 	if unavailable && transition {
 		if err := tx.Table("logs_debuglog").Create(map[string]any{"agent_id": agentID, "entry_time": now, "log_level": "warning", "log_type": "system_issues", "message": fmt.Sprintf("QDT Go migration: task %d result stored; configured external notifications/actions were not dispatched.", taskID)}).Error; err != nil {
 			return false, err
