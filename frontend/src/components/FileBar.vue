@@ -197,6 +197,7 @@
           </q-menu></UiButton>
                                                                   
         <UiButton variant="ghost" @click="showQdtReports">QDT Reports</UiButton>
+        <UiButton variant="ghost" @click="showReportArchive">Berichtsarchiv</UiButton>
                                                                                
         <UiButton variant="ghost" @click="showSnmpDevices">SNMP-Geräte</UiButton>
         <UiButton variant="ghost" @click="showMobileDevices">Mobile Geräte</UiButton>
@@ -283,6 +284,7 @@ import ServerMaintenance from "@/components/modals/core/ServerMaintenance.vue";
 import CodeSign from "@/components/modals/coresettings/CodeSign.vue";
 import PermissionsManager from "@/components/accounts/PermissionsManager.vue";
 import ClientHealthReport from "@/components/qdt/ClientHealthReport.vue";
+import ReportArchive from "@/components/qdt/ReportArchive.vue";
 import SnmpDevices from "@/components/qdt/SnmpDevices.vue";
 import MobileDevices from "@/components/qdt/MobileDevices.vue";
 import BackupStorage from "@/components/qdt/BackupStorage.vue";
@@ -430,6 +432,11 @@ export default {
     showQdtReports() {
       this.$q.dialog({
         component: ClientHealthReport,
+      });
+    },
+    showReportArchive() {
+      this.$q.dialog({
+        component: ReportArchive,
       });
     },
     showSnmpDevices() {

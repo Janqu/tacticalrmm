@@ -82,6 +82,57 @@ export const reportTemplates = [
   },
 ];
 
+// Which extra filters the API evaluates per template. Sending the others would
+// only pad the query string and the saved configuration.
+export const templateFilters = {
+  backup: ["rpo_hours"],
+  low_ram: ["ram_below_gb"],
+  low_disk: ["disk_free_below_percent"],
+  software: ["software_query"],
+  inventory: ["ram_below_gb", "disk_free_below_percent"],
+};
+
+// Templates that do not look back over installed patches.
+const withoutPatchWindow = ["reboots", "offline", "backup", "printers"];
+
+const filterBounds = {
+  rpo_hours: { min: 1, max: 8760, fallback: 24 },
+  ram_below_gb: { min: 1, max: 4096, fallback: 8 },
+  disk_free_below_percent: { min: 1, max: 100, fallback: 10 },
+  patch_days: { min: 1, max: 365, fallback: 30 },
+};
+
+function boundedFilter(name, value) {
+  const bounds = filterBounds[name];
+  const number = Math.trunc(Number(value));
+  if (!Number.isFinite(number)) return bounds.fallback;
+  return Math.min(bounds.max, Math.max(bounds.min, number));
+}
+
+// Clamped here as well as server side: an out-of-range value would come back as
+// a validation error instead of a report.
+export function reportQueryParams(template, filters = {}) {
+  const params = {
+    template,
+    monitoring_type: ["all", "server", "workstation"].includes(filters.monitoring_type)
+      ? filters.monitoring_type
+      : "all",
+  };
+  if (filters.site_id) params.site_id = filters.site_id;
+  if (!withoutPatchWindow.includes(template)) {
+    params.patch_days = boundedFilter("patch_days", filters.patch_days);
+  }
+  for (const name of templateFilters[template] ?? []) {
+    if (name === "software_query") {
+      const query = String(filters.software_query ?? "").trim().slice(0, 120);
+      if (query) params.software_query = query;
+      continue;
+    }
+    params[name] = boundedFilter(name, filters[name]);
+  }
+  return params;
+}
+
 export function reportAgents(report, template) {
   if (!report) return [];
   return template === "issues"
