@@ -53,8 +53,8 @@ type scanPublisher interface {
 // AutoApproveUpdates mirrors winupdate.tasks.auto_approve_updates_task: prune and
 // approve every agent under separate commits, then publish getwinupdates to online
 // agents at or above 1.3.0 in chunks of 40. Approval errors are skipped like the
-// source bare except; an invalid version on an otherwise online agent aborts the
-// scan phase after approvals have already committed.
+// source bare except. Invalid legacy versions are not scan-compatible and are
+// skipped so one stale agent cannot stop approval work for every other agent.
 func AutoApproveUpdates(ctx context.Context, db *gorm.DB, bus scanPublisher, options AutoApproveOptions) (AutoApproveReport, error) {
 	report := AutoApproveReport{Job: "auto-approve-win-updates", DryRun: options.DryRun, Disabled: options.Disabled}
 	if options.Disabled {
@@ -133,9 +133,9 @@ func AutoApproveUpdates(ctx context.Context, db *gorm.DB, bus scanPublisher, opt
 		if !online {
 			continue
 		}
-		version, err := pep440.Parse(agent.Version)
+		version, err := agentCompatibilityVersion(agent.Version)
 		if err != nil {
-			return report, fmt.Errorf("invalid agent version for agent %s", agent.AgentID)
+			continue
 		}
 		if pep440.Compare(version, minVersion) < 0 {
 			continue

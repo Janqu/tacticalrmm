@@ -3,6 +3,8 @@ package jobs
 import (
 	"testing"
 	"time"
+
+	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
 )
 
 func TestPEP440Equality(t *testing.T) {
@@ -30,6 +32,50 @@ func TestPEP440Equality(t *testing.T) {
 	}
 	for _, raw := range []string{"", "unknown", "2..10", "2.10+", "2.10++x", "2.10evil", "٢.١٠", "2.10rc١", "1!", "-2.10"} {
 		if _, err := canonicalVersion(raw); err == nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+}
+
+func TestPendingQDTVersions(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"2.11.1-qdt6", "2.11.1-qdt06"},
+		{"02.011.001-qdt6", "2.11.1-qdt6"},
+		{"2.11.1-qdt0", "2.11.1"},
+	} {
+		a, errA := canonicalVersion(pair[0])
+		b, errB := canonicalVersion(pair[1])
+		if errA != nil || errB != nil || a != b {
+			t.Fatal("equivalent QDT builds rejected", pair, errA, errB)
+		}
+	}
+	build, err := canonicalVersion("2.11.1-qdt6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"2.11.1", "2.11.1-qdt5", "2.11.1-qdt7", "2.11.2-qdt6", "2.11.1+qdt.6"} {
+		value, err := canonicalVersion(other)
+		if err != nil || value == build {
+			t.Fatal("different build matched", other, err)
+		}
+	}
+	for _, invalid := range []string{"2.11.1-qdt", "2.11.1-qdt-1", "2.11.1-qdt6/extra", "2.11.1-qdt18446744073709551616"} {
+		if _, err := canonicalVersion(invalid); err == nil {
+			t.Fatal("invalid QDT build accepted", invalid)
+		}
+	}
+}
+
+func TestAgentCompatibilityVersion(t *testing.T) {
+	minimum, _ := pep440.Parse("1.3.0")
+	for _, raw := range []string{"2.11.1", "2.11.1-qdt4", " 02.011.001-qdt04 "} {
+		version, err := agentCompatibilityVersion(raw)
+		if err != nil || pep440.Compare(version, minimum) < 0 {
+			t.Fatal(raw, err)
+		}
+	}
+	for _, raw := range []string{"unknown", "2.11.1-qdt", "2.11.1-qdt18446744073709551616"} {
+		if _, err := agentCompatibilityVersion(raw); err == nil {
 			t.Fatal("accepted", raw)
 		}
 	}

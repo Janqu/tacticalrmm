@@ -20,6 +20,8 @@
       tool to manually trigger an agent update cycle.
     </q-banner>
 
+    <p v-if="updateError" role="alert" class="px-4 text-sm text-destructive">{{ updateError }}</p>
+
     <CardHeader>
       Select Version
       <q-select
@@ -63,6 +65,7 @@
         variant="brand"
         type="button"
         class="ml-12"
+        :disabled="updating"
         @click="update"
       >
         Update
@@ -115,6 +118,8 @@ Separator,UiButton, RefreshCw, X },
 
   data() {
     return {
+      updating: false,
+      updateError: "",
       versions: [],
       version: null,
       agents: [],
@@ -144,12 +149,27 @@ Separator,UiButton, RefreshCw, X },
         });
     },
 
-    update() {
-      const data = { agent_ids: this.group };
-      this.$axios.post("/agents/update/", data).then(() => {
+    async update() {
+      if (this.group.length === 0 || this.updating) return;
+      this.updating = true;
+      this.updateError = "";
+      try {
+        const { data } = await this.$axios.post("/agents/update/", {
+          agent_ids: this.group,
+          version: this.version,
+        });
         this.$emit("close");
-        this.notifySuccess("Agents will now be updated");
-      });
+        this.notifySuccess(
+          typeof data?.queued === "number"
+            ? `${data.queued} Updates beauftragt; ${data.skipped} bereits aktuell, vorgemerkt oder nicht unterstützt.`
+            : "Agent-Updates wurden beauftragt.",
+        );
+      } catch (error) {
+        this.updateError = error.response?.data?.detail ||
+          "Update-Auftrag konnte nicht bestätigt werden. Bitte vorgemerkte Aktionen prüfen und erneut versuchen.";
+      } finally {
+        this.updating = false;
+      }
     },
   },
 

@@ -107,7 +107,7 @@ func ResolvePendingActions(ctx context.Context, db *gorm.DB, options PendingOpti
 		for _, row := range rows {
 			version, err := canonicalVersion(row.Version)
 			if err != nil {
-				return fmt.Errorf("invalid agent version for pending action %d", row.ID)
+				continue
 			}
 			if version != latest {
 				continue

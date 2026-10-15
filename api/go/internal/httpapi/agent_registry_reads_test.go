@@ -6,7 +6,7 @@ import (
 )
 
 func TestRegistryVersionGuard(t *testing.T) {
-	for _, v := range []string{"2.10", "2.10.0", "v2.10.0", "2.10.0+local.1", "2.10.0.post1.dev0", "2.11.0rc1", "1!1.0", "2.10.0.1"} {
+	for _, v := range []string{"2.10", "2.10.0", "v2.10.0", "2.10.0+local.1", "2.10.0.post1.dev0", "2.11.0rc1", "2.11.1-qdt8", "1!1.0", "2.10.0.1"} {
 		supported, valid := registryVersionSupported(v)
 		if !supported || !valid {
 			t.Fatal("rejected", v)

@@ -18,7 +18,7 @@ func (s *Server) registerRegistryReads(app *fiber.App) {
 }
 
 // This guard compares valid PEP 440 versions specifically against 2.10.0.
-var registryVersionPattern = regexp.MustCompile(`(?i)^v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)([-_.]?(?:alpha|beta|preview|pre|rc|a|b|c)[-_.]?[0-9]*)?((?:-[0-9]+)|(?:[-_.]?(?:post|rev|r)[-_.]?[0-9]*))?([-_.]?dev[-_.]?[0-9]*)?(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$`)
+var registryVersionPattern = regexp.MustCompile(`(?i)^v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)([-_.]?(?:alpha|beta|preview|pre|rc|qdt|a|b|c)[-_.]?[0-9]*)?((?:-[0-9]+)|(?:[-_.]?(?:post|rev|r)[-_.]?[0-9]*))?([-_.]?dev[-_.]?[0-9]*)?(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$`)
 
 func registryVersionSupported(value string) (bool, bool) {
 	return versionAtLeast(value, []int64{2, 10, 0})

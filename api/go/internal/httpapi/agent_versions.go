@@ -1,10 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -48,34 +52,70 @@ type agentUpdateTarget struct {
 }
 
 func (s *Server) agentUpdate(c fiber.Ctx) error {
+	var publish func(context.Context, string, map[string]any, time.Duration) error
+	if s.NATS != nil {
+		publish = s.NATS.Publish
+	}
+	return s.agentUpdateWithPublisher(c, publish, loadAgentUpdateManifest)
+}
+
+func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Context, string, map[string]any, time.Duration) error, manifest func(context.Context, string, string) (map[string]string, error)) error {
 	var in agentUpdateRequest
 	if err := c.Bind().JSON(&in); err != nil {
 		return fiber.NewError(400, "Invalid agent update request.")
-	}
-	if len(in.AgentIDs) == 0 {
-		return c.JSON("ok")
 	}
 	version := strings.TrimSpace(in.Version)
 	if version == "" {
 		version = s.LatestAgentVersion
 	}
+	if version != s.LatestAgentVersion {
+		return fiber.NewError(400, "Only the published agent version can be installed.")
+	}
+	if _, ok := agentUpdateVersion(version); !ok {
+		return fiber.NewError(503, "Invalid published agent version.")
+	}
+	queued, skipped := 0, 0
+	if len(in.AgentIDs) == 0 {
+		return c.JSON(fiber.Map{"queued": queued, "skipped": skipped})
+	}
 	base, err := installerURL(s.AgentArtifactBaseURL)
 	if err != nil {
 		return err
 	}
+	if !strings.HasPrefix(base, "https://") {
+		return fiber.NewError(503, "Agent updates require an HTTPS artifact URL.")
+	}
 	targets := []agentUpdateTarget{}
 	db := s.DB.WithContext(c.Context()).Table("agents_agent a").Joins("JOIN clients_site s ON s.id = a.site_id")
 	err = agentScope(db, c).
-		Where("a.agent_id IN ? AND COALESCE(a.version, '') <> ?", in.AgentIDs, version).
+		Where("a.agent_id IN ?", in.AgentIDs).
 		Select("a.id,a.agent_id,a.version,a.plat,a.goarch").
 		Scan(&targets).Error
 	if err != nil {
 		return err
 	}
+	var hashes map[string]string
 	for _, target := range targets {
+		if !agentUpdateOlder(target.Version, version) {
+			skipped++
+			continue
+		}
 		name, err := qdtAgentArtifactName(version, target.Plat, target.GoArch)
 		if err != nil {
+			skipped++
 			continue
+		}
+		if publish == nil {
+			return fiber.NewError(503, "Agent messaging is not configured.")
+		}
+		if hashes == nil {
+			hashes, err = manifest(c.Context(), base, version)
+			if err != nil {
+				return fiber.NewError(503, "Published agent checksums could not be verified. No update was dispatched for this agent.")
+			}
+		}
+		if hashes[name] == "" {
+			return fiber.NewError(503, "The published agent package has no verified checksum.")
 		}
 		payload := map[string]any{
 			"func": "agentupdate",
@@ -83,25 +123,91 @@ func (s *Server) agentUpdate(c fiber.Ctx) error {
 				"url":     base + "/" + name,
 				"version": version,
 				"inno":    name,
+				"sha256":  hashes[name],
 			},
 		}
 		details, err := json.Marshal(payload["payload"])
 		if err != nil {
 			return err
 		}
+		claimed := false
 		if err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Exec("DELETE FROM logs_pendingaction WHERE agent_id = ? AND action_type = 'agentupdate' AND status = 'pending'", target.PK).Error; err != nil {
+			agent, err := readRow(tx, "agents_agent", target.PK, true)
+			if err != nil {
 				return err
 			}
+			if !agentUpdateOlder(checkResultText(agent["version"]), version) {
+				return nil
+			}
+			var pending bool
+			if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM logs_pendingaction WHERE agent_id = ? AND action_type = 'agentupdate' AND status = 'pending')", target.PK).Scan(&pending).Error; err != nil {
+				return err
+			}
+			if pending {
+				return nil
+			}
+			claimed = true
 			return tx.Exec("INSERT INTO logs_pendingaction (agent_id,entry_time,action_type,status,details) VALUES (?, ?, 'agentupdate', 'pending', ?::jsonb)", target.PK, time.Now().UTC(), string(details)).Error
 		}); err != nil {
 			return err
 		}
-		if s.NATS != nil {
-			_ = s.NATS.Publish(c.Context(), target.AgentID, payload, 10*time.Second)
+		if !claimed {
+			skipped++
+			continue
+		}
+		if err := publish(c.Context(), target.AgentID, payload, 10*time.Second); err != nil {
+			// Preserve the pending action: publication may have reached the agent.
+			return fiber.NewError(503, "Update delivery could not be confirmed. Pending actions were retained; check their status before retrying.")
+		}
+		queued++
+	}
+	return c.JSON(fiber.Map{"queued": queued, "skipped": skipped})
+}
+
+var agentUpdateVersionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-qdt([0-9]+))?$`)
+
+func agentCompatibilityVersion(value string) (pep440.Version, error) {
+	value = strings.TrimSpace(value)
+	if parts := agentUpdateVersionPattern.FindStringSubmatch(value); parts != nil && parts[4] != "" {
+		if _, valid := agentUpdateVersion(value); valid {
+			value = strings.Join(parts[1:4], ".")
 		}
 	}
-	return c.JSON("ok")
+	return pep440.Parse(value)
+}
+
+// QDT revisions are newer builds of the same release, not SemVer prereleases.
+func agentUpdateVersion(value string) ([4]uint64, bool) {
+	var result [4]uint64
+	parts := agentUpdateVersionPattern.FindStringSubmatch(value)
+	if parts == nil {
+		return result, false
+	}
+	for i, part := range parts[1:] {
+		if part == "" {
+			continue
+		}
+		n, err := strconv.ParseUint(part, 10, 64)
+		if err != nil {
+			return result, false
+		}
+		result[i] = n
+	}
+	return result, true
+}
+
+func agentUpdateOlder(current, target string) bool {
+	a, validA := agentUpdateVersion(current)
+	b, validB := agentUpdateVersion(target)
+	if !validA || !validB {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
 }
 
 func qdtAgentArtifactName(version, platform, arch string) (string, error) {
