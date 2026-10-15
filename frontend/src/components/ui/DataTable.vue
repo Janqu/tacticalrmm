@@ -42,6 +42,9 @@ const props = defineProps({
   dense: { type: Boolean, default: false },
   bordered: { type: Boolean, default: true },
   emptyMessage: { type: String, default: "Keine Daten" },
+  // String or (row) => string: carries the per-row styling the old tables put
+  // on <q-tr>, from a cursor hint to severity colouring.
+  rowClass: { type: [String, Function], default: "" },
   class: { type: null, default: "" },
 });
 
@@ -159,6 +162,10 @@ function changePageSize(size) {
   pagination.value = { pageIndex: 0, pageSize: resolvePageSize(size, props.rows.length) };
 }
 
+function rowClasses(row) {
+  return typeof props.rowClass === "function" ? props.rowClass(row) : props.rowClass;
+}
+
 function alignClass(meta) {
   const align = meta?.align ?? "left";
   if (align === "right") return "text-right tabular-nums";
@@ -230,7 +237,7 @@ function cellText(columnDef, row) {
           <tr
             v-for="row in visibleRows"
             :key="row.id"
-            :class="cn('hover:bg-muted/35', dense ? 'leading-tight' : '')"
+            :class="cn('hover:bg-muted/35', dense ? 'leading-tight' : '', rowClasses(row.original))"
             @click="emit('row-click', row.original)"
             @dblclick="emit('row-dblclick', row.original)"
           >

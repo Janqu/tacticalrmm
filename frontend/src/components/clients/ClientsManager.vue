@@ -10,92 +10,74 @@
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
+        dense
         :rows="clients"
         :columns="columns"
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="settings-tbl-sticky"
-        style="height: 70vh"
-        :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: false }"
-        dense
         row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
-        no-data-label="No Clients"
         :loading="loading"
+        row-class="cursor-pointer"
+        sort-by="name"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        empty-message="No Clients"
+        @row-dblclick="showEditClient"
       >
-          <!-- top slot -->       <template v-slot:top>
+        <template #top>
           <UiButton variant="ghost" @click="showAddClient"><Plus class="h-4 w-4" />New</UiButton>
         </template>
 
-          <!-- loading slot -->       <template v-slot:loading>
-          <q-inner-loading showing color="primary" />
-        </template>
-
-          <!-- body slots -->       <template v-slot:body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="showEditClient(props.row)"
-          >
-              <!-- context menu -->           <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showEditClient(props.row)"
-                >
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showClientDeleteModal(props.row)"
-                >
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-
-                <q-separator></q-separator>
-
-                <q-item clickable v-close-popup @click="showAddSite(props.row)">
-                  <q-item-section side>
-                    <Plus />
-                  </q-item-section>
-                  <q-item-section>Add Site</q-item-section>
-                </q-item>
-
-                <q-separator></q-separator>
-
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-              <!-- name -->           <q-td>
-              {{ props.row.name }}
-            </q-td>
-            <q-td>
-              <span
-                style="cursor: pointer; text-decoration: underline"
-                class="text-primary"
-                @click="showSitesTable(props.row)"
-                >Show Sites ({{ props.row.sites.length }})</span
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
+              <q-item
+                clickable
+                v-close-popup
+                @click="showEditClient(row)"
               >
-            </q-td>
-            <q-td>{{ props.row.agent_count }}</q-td>
-          </q-tr>
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+              <q-item
+                clickable
+                v-close-popup
+                @click="showClientDeleteModal(row)"
+              >
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+
+              <q-separator></q-separator>
+
+              <q-item clickable v-close-popup @click="showAddSite(row)">
+                <q-item-section side>
+                  <Plus />
+                </q-item-section>
+                <q-item-section>Add Site</q-item-section>
+              </q-item>
+
+              <q-separator></q-separator>
+
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+
+        <template #cell-sites="{ row }">
+          <span
+            style="cursor: pointer; text-decoration: underline"
+            class="text-primary"
+            @click="showSitesTable(row)"
+            >Show Sites ({{ row.sites.length }})</span
+          >
+        </template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -114,6 +96,7 @@ import SitesForm from "@/components/clients/SitesForm.vue";
 import DeleteClient from "@/components/clients/DeleteClient.vue";
 import SitesTable from "@/components/clients/SitesTable.vue";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Plus } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -131,21 +114,16 @@ const columns = [
 
 export default {
   components: {
+    DataTable,
 
+    UiButton,
 
+    Plus,
 
+    Trash2,
 
- UiButton,
-
-
-
- Plus,
-
-
- Trash2,
-
- Pencil,
- Card, Tooltip },
+    Pencil,
+    Card, Tooltip },
   name: "ClientsManager",
   emits: [...useDialogPluginComponent.emits],
   setup() {

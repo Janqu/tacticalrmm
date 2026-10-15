@@ -15,81 +15,66 @@
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 300 - 32}px` }"
-        class="tbl-sticky"
         :rows="snippets"
         :columns="columns"
         :loading="loading"
-        :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: true }"
+        row-class="cursor-pointer"
+        sort-by="name"
+        descending
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
         row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        @row-dblclick="editSnippetModal"
       >
         <template v-slot:top>
           <UiButton variant="ghost" @click="newSnippetModal"><Plus class="h-4 w-4" />New</UiButton>
         </template>
-        <template v-slot:header-cell-shell="props">
-          <q-th :props="props" auto-width> Shell </q-th>
+
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
+              <q-item
+                clickable
+                v-close-popup
+                @click="editSnippetModal(row)"
+              >
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+
+              <q-item
+                clickable
+                v-close-popup
+                @click="deleteSnippet(row)"
+              >
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
 
-        <template v-slot:body="props">
-                             
-          <q-tr
-            :props="props"
-            @dblclick="editSnippetModal(props.row)"
-            class="cursor-pointer"
-          >
-                                 
-            <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="editSnippetModal(props.row)"
-                >
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="deleteSnippet(props.row)"
-                >
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <q-td>
-              <Terminal class="h-4 w-4 text-primary" v-if="props.row.shell === 'powershell'" />
-              <Code class="h-4 w-4 text-primary" v-else-if="props.row.shell === 'python'" />
-              <Monitor class="h-4 w-4 text-primary" v-else-if="props.row.shell === 'cmd'" />
-              <Terminal class="h-4 w-4 text-primary" v-else-if="props.row.shell === 'shell'" />
-              <Terminal class="h-4 w-4 text-primary" v-else-if="props.row.shell === 'nushell'" />
-              <FileCode class="h-4 w-4 text-primary" v-else-if="props.row.shell === 'deno'" />
-            </q-td>
-                         
-            <q-td>{{ props.row.name }}</q-td>
-            <q-td>{{ props.row.desc }}</q-td>
-          </q-tr>
+        <template #cell-shell="{ row }">
+          <Terminal class="h-4 w-4 text-primary" v-if="row.shell === 'powershell'" />
+          <Code class="h-4 w-4 text-primary" v-else-if="row.shell === 'python'" />
+          <Monitor class="h-4 w-4 text-primary" v-else-if="row.shell === 'cmd'" />
+          <Terminal class="h-4 w-4 text-primary" v-else-if="row.shell === 'shell'" />
+          <Terminal class="h-4 w-4 text-primary" v-else-if="row.shell === 'nushell'" />
+          <FileCode class="h-4 w-4 text-primary" v-else-if="row.shell === 'deno'" />
         </template>
-      </q-table>
+
+        <template #cell-desc="{ row }">{{ row.desc }}</template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -105,6 +90,7 @@ import { notifySuccess } from "@/utils/notify";
 // ui imports
 import ScriptSnippetFormModal from "@/components/scripts/ScriptSnippetFormModal.vue";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Terminal, Code, Monitor, FileCode } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -135,42 +121,22 @@ const columns = [
 
 export default {
   components: {
+    DataTable,
 
+    UiButton,
 
+    FileCode,
 
+    Monitor,
 
+    Code,
 
+    Terminal,
 
+    Trash2,
 
- UiButton,
-
-
-
-
-
-
- FileCode,
-
-
-
-
-
- Monitor,
-
-
-
-
- Code,
-
-
-
- Terminal,
-
-
- Trash2,
-
- Pencil,
- Card, Tooltip },
+    Pencil,
+    Card, Tooltip },
   name: "ScriptSnippetManager",
   emits: [...useDialogPluginComponent.emits],
   setup() {

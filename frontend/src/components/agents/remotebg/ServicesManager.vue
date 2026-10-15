@@ -2,88 +2,74 @@
   <div v-if="agentPlatform.toLowerCase() !== 'windows'" class="p-2">
     Only supported for Windows agents at this time
   </div>
-  <q-table
+  <DataTable
     v-else
     dense
-    :table-class="{
-      'table-bgcolor': !$q.dark.isActive,
-      'table-bgcolor-dark': $q.dark.isActive,
-    }"
-    class="remote-bg-tbl-sticky"
-    :style="{ 'max-height': `${$q.screen.height - 36}px` }"
     :rows="services"
     :columns="columns"
-    :pagination="{ rowsPerPage: 0, sortBy: 'display_name', descending: false }"
-    :filter="filter"
+    sort-by="display_name"
+    :filter="filter ?? ''"
+    row-class="cursor-pointer"
     row-key="display_name"
-    binary-state-sort
-    :rows-per-page-options="[0]"
+    :page-size="0"
+    :page-size-options="[0, 50, 100]"
     :loading="loading"
+    @row-dblclick="showServiceDetail"
   >
     <template v-slot:top>
-      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getServices"><RefreshCw class="h-4 w-4" /></UiButton>
-      <div class="flex-1 min-w-0" />
-      <q-input v-model="filter" outlined label="Search" dense clearable>
-        <template v-slot:prepend>
-          <Search />
-        </template>
-      </q-input>
-                                                      
-      <export-table-btn
-        v-show="false"
-        class="ml-2"
-        :columns="columns"
-        :data="services"
-      />
+      <div class="flex items-center gap-2 pb-2">
+        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getServices"><RefreshCw class="h-4 w-4" /></UiButton>
+        <div class="flex-1 min-w-0"></div>
+        <Search class="h-4 w-4 text-primary" />
+        <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Search" />
+        <export-table-btn
+          v-show="false"
+          class="ml-2"
+          :columns="columns"
+          :data="services"
+        />
+      </div>
     </template>
-    <template v-slot:body="props">
-      <q-tr
-        :props="props"
-        class="cursor-pointer"
-        @dblclick="showServiceDetail(props.row)"
-      >
-        <q-menu context-menu auto-close>
-          <q-list dense style="min-width: 200px">
-            <q-item clickable @click="sendServiceAction(props.row, 'start')">
-              <q-item-section>Start</q-item-section>
-            </q-item>
-            <q-item clickable @click="sendServiceAction(props.row, 'stop')">
-              <q-item-section>Stop</q-item-section>
-            </q-item>
-            <q-item clickable @click="sendServiceAction(props.row, 'restart')">
-              <q-item-section>Restart</q-item-section>
-            </q-item>
-            <Separator />
-            <q-item clickable @click="showServiceDetail(props.row)">
-              <q-item-section>Service Details</q-item-section>
-            </q-item>
-            <Separator />
-            <q-item clickable>
-              <q-item-section>Close</q-item-section>
-            </q-item>
-          </q-list>
-        </q-menu>
-        <q-td key="display_name" :props="props">
-          <Settings />
-          &nbsp;&nbsp;&nbsp;{{ truncateText(props.row.display_name, 30) }}
-        </q-td>
-        <q-td key="name" :props="props">{{ props.row.name }}</q-td>
-        <q-td key="start_type" :props="props">{{
-          props.row.start_type.toLowerCase() === "automatic" &&
-          props.row.autodelay
-            ? `${props.row.start_type} (Delayed)`
-            : `${props.row.start_type}`
-        }}</q-td>
-        <q-td key="pid" :props="props">{{
-          props.row.pid === 0 ? "" : props.row.pid
-        }}</q-td>
-        <q-td key="status" :props="props">{{ props.row.status }}</q-td>
-        <q-td key="username" :props="props">{{
-          props.row.username ? props.row.username : "LocalSystem"
-        }}</q-td>
-      </q-tr>
+    <template #row-menu="{ row }">
+      <q-menu context-menu auto-close>
+        <q-list dense style="min-width: 200px">
+          <q-item clickable @click="sendServiceAction(row, 'start')">
+            <q-item-section>Start</q-item-section>
+          </q-item>
+          <q-item clickable @click="sendServiceAction(row, 'stop')">
+            <q-item-section>Stop</q-item-section>
+          </q-item>
+          <q-item clickable @click="sendServiceAction(row, 'restart')">
+            <q-item-section>Restart</q-item-section>
+          </q-item>
+          <Separator />
+          <q-item clickable @click="showServiceDetail(row)">
+            <q-item-section>Service Details</q-item-section>
+          </q-item>
+          <Separator />
+          <q-item clickable>
+            <q-item-section>Close</q-item-section>
+          </q-item>
+        </q-list>
+      </q-menu>
     </template>
-  </q-table>
+    <template #cell-display_name="{ row }">
+      <Settings />
+      &nbsp;&nbsp;&nbsp;{{ truncateText(row.display_name, 30) }}
+    </template>
+    <template #cell-start_type="{ row }">{{
+      row.start_type.toLowerCase() === "automatic" &&
+      row.autodelay
+        ? `${row.start_type} (Delayed)`
+        : `${row.start_type}`
+    }}</template>
+    <template #cell-pid="{ row }">{{
+      row.pid === 0 ? "" : row.pid
+    }}</template>
+    <template #cell-username="{ row }">{{
+      row.username ? row.username : "LocalSystem"
+    }}</template>
+  </DataTable>
 </template>
 
 <script>
@@ -98,6 +84,8 @@ import { truncateText } from "@/utils/format";
 import ServiceDetail from "@/components/agents/remotebg/ServiceDetail.vue";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import Separator from "@/components/ui/Separator.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search, Settings } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -170,16 +158,13 @@ const startupOptions = [
 export default {
   name: "ServicesManager",
   components: {
+    DataTable,
 
-
-
+    Input,
 
     UiButton,
 
-
-
     Settings,
-
 
     Search,
 
