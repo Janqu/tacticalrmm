@@ -288,6 +288,7 @@ import ReportArchive from "@/components/qdt/ReportArchive.vue";
 import SnmpDevices from "@/components/qdt/SnmpDevices.vue";
 import MobileDevices from "@/components/qdt/MobileDevices.vue";
 import BackupStorage from "@/components/qdt/BackupStorage.vue";
+import { openDialog } from "@/composables/dialog";
 import BackupOverview from "@/components/qdt/BackupOverview.vue";
 import MatrixChannels from "@/components/qdt/MatrixChannels.vue";
 
@@ -451,9 +452,7 @@ export default {
       this.$q.dialog({ component: BackupOverview });
     },
     showBackupStorage() {
-      this.$q.dialog({
-        component: BackupStorage,
-      });
+      openDialog(BackupStorage, { width: "760px" });
     },
     showMatrixChannels() {
       this.$q.dialog({ component: MatrixChannels });

@@ -1,14 +1,22 @@
 <template>
   <router-view />
   <Toaster />
+  <!-- Dialogs opened with openDialog() live here, one host each so every
+       dialog can provide its own id to the component it mounts. -->
+  <DialogHost v-for="dialog in dialogs" :key="dialog.id" :dialog="dialog" />
 </template>
 
 <script>
 import Toaster from "@/components/ui/Toaster.vue";
+import DialogHost from "@/components/ui/DialogHost.vue";
+import { openDialogs } from "@/composables/dialog";
 
 export default {
   name: "App",
-  components: { Toaster },
+  components: { Toaster, DialogHost },
+  setup() {
+    return { dialogs: openDialogs() };
+  },
 };
 </script>
 

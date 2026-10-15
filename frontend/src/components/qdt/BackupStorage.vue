@@ -1,99 +1,98 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin qdt-backup-storage">
-      <div class="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <HardDrive class="h-4 w-4" />
-        <span class="text-sm font-semibold">QDT · Backup S3 Speicher</span>
-        <div class="flex-1"></div>
-        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
-      </div>
+  <Card class="qdt-backup-storage flex min-h-0 flex-col">
+    <div class="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
+      <HardDrive class="h-4 w-4" />
+      <span class="text-sm font-semibold">QDT · Backup S3 Speicher</span>
+      <div class="flex-1"></div>
+      <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+    </div>
 
-      <div v-if="loading" class="h-1 w-full overflow-hidden bg-muted" role="status" aria-label="Wird geladen">
-        <div class="h-full w-1/3 animate-pulse bg-primary"></div>
-      </div>
+    <div v-if="loading" class="h-1 w-full overflow-hidden bg-muted" role="status" aria-label="Wird geladen">
+      <div class="h-full w-1/3 animate-pulse bg-primary"></div>
+    </div>
 
-      <form @submit.prevent="save">
-        <CardContent class="space-y-3">
-          <p class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-            Agenten verbinden sich nur mit diesem RMM-Server. S3-Zugangsdaten bleiben serverseitig.
-          </p>
-          <label class="space-y-1 text-sm"><span>Endpoint</span><Input v-model.trim="settings.endpoint" placeholder="https://s3.example.com" /></label>
-          <div class="grid gap-3 md:grid-cols-2">
-            <div>
-              <label class="space-y-1 text-sm"><span>Region</span><Input v-model.trim="settings.region" placeholder="eu-central-1" /></label>
-            </div>
-            <div>
-              <label class="space-y-1 text-sm"><span>Bucket</span><Input v-model.trim="settings.bucket" /></label>
-            </div>
+    <form @submit.prevent="save">
+      <CardContent class="space-y-3">
+        <p class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+          Agenten verbinden sich nur mit diesem RMM-Server. S3-Zugangsdaten bleiben serverseitig.
+        </p>
+        <label class="space-y-1 text-sm"><span>Endpoint</span><Input v-model.trim="settings.endpoint" placeholder="https://s3.example.com" /></label>
+        <div class="grid gap-3 md:grid-cols-2">
+          <div>
+            <label class="space-y-1 text-sm"><span>Region</span><Input v-model.trim="settings.region" placeholder="eu-central-1" /></label>
           </div>
-          <label class="space-y-1 text-sm"><span>Prefix</span><Input v-model.trim="settings.prefix" placeholder="rmm-backups" /></label>
-          <label class="space-y-1 text-sm"><span>Access Key</span><Input v-model.trim="settings.access_key" /></label>
-          <label class="space-y-1 text-sm">
-            <span>{{ secretLabel }}</span>
-            <Input v-model="settings.secret_key" type="password" autocomplete="new-password" />
-          </label>
-
-          <Separator />
-
-          <section class="space-y-2 rounded-md border p-3 text-sm" aria-label="Löschschutz prüfen">
-            <UiButton variant="outline" type="button" :disabled="checkingProtection" @click="checkProtection">Löschschutz-Konfiguration prüfen</UiButton>
-            <p class="text-xs text-muted-foreground">Prüft ausschließlich das gespeicherte S3-Ziel. Ungespeicherte Änderungen werden nicht verwendet.</p>
-            <div v-if="protection" role="status" class="border-l-4 pl-3" :style="{ borderColor: protection.state === 'configured' ? '#0ea5e9' : '#eab308' }">
-              <strong>{{ protection.state === 'configured' ? 'Aufbewahrungsregel konfiguriert' : 'Löschschutz nicht nachgewiesen' }}</strong>
-              <p v-if="protection.mode">{{ protection.mode }} · {{ protection.days ? protection.days + ' Tage' : protection.years + ' Jahre' }}</p>
-              <p class="text-xs">{{ protection.message }}</p>
-            </div>
-          </section>
-
-          <div class="qdt-backup-stats grid grid-cols-2 gap-3 md:grid-cols-4">
-            <div>
-              <div class="text-xs text-muted-foreground">Profile</div>
-              <div class="text-lg font-semibold">{{ stats.profiles || 0 }}</div>
-            </div>
-            <div>
-              <div class="text-xs text-muted-foreground">Runs</div>
-              <div class="text-lg font-semibold">{{ stats.runs || 0 }}</div>
-            </div>
-            <div>
-              <div class="text-xs text-muted-foreground">Blobs</div>
-              <div class="text-lg font-semibold">{{ stats.blobs || 0 }}</div>
-            </div>
-            <div>
-              <div class="text-xs text-muted-foreground">Lokal</div>
-              <div class="text-lg font-semibold">{{ bytes(stats.total_bytes) }}</div>
-            </div>
+          <div>
+            <label class="space-y-1 text-sm"><span>Bucket</span><Input v-model.trim="settings.bucket" /></label>
           </div>
-        </CardContent>
+        </div>
+        <label class="space-y-1 text-sm"><span>Prefix</span><Input v-model.trim="settings.prefix" placeholder="rmm-backups" /></label>
+        <label class="space-y-1 text-sm"><span>Access Key</span><Input v-model.trim="settings.access_key" /></label>
+        <label class="space-y-1 text-sm">
+          <span>{{ secretLabel }}</span>
+          <Input v-model="settings.secret_key" type="password" autocomplete="new-password" />
+        </label>
 
         <Separator />
 
-        <CardFooter class="flex items-center gap-2">
-          <Badge :variant="settings.enabled ? 'success' : 'secondary'">
-            {{ settings.enabled ? "Aktiv" : "Inaktiv" }}
-          </Badge>
-          <div class="flex-1"></div>
-          <UiButton variant="ghost" type="button" :disabled="testing" @click="testConnection">
-            <CheckCircle class="h-4 w-4" />
-            Testen
-          </UiButton>
-          <UiButton variant="ghost" type="button" :disabled="pruning" @click="pruneRetention">
-            <Trash2 class="h-4 w-4" />
-            Retention
-          </UiButton>
-          <UiButton variant="ghost" type="button" @click="onDialogHide">Abbrechen</UiButton>
-          <UiButton type="submit" :disabled="saving">
-            <Save class="h-4 w-4" />
-            Speichern
-          </UiButton>
-        </CardFooter>
-      </form>
-    </Card>
-  </q-dialog>
+        <section class="space-y-2 rounded-md border p-3 text-sm" aria-label="Löschschutz prüfen">
+          <UiButton variant="outline" type="button" :disabled="checkingProtection" @click="checkProtection">Löschschutz-Konfiguration prüfen</UiButton>
+          <p class="text-xs text-muted-foreground">Prüft ausschließlich das gespeicherte S3-Ziel. Ungespeicherte Änderungen werden nicht verwendet.</p>
+          <div v-if="protection" role="status" class="border-l-4 pl-3" :style="{ borderColor: protection.state === 'configured' ? '#0ea5e9' : '#eab308' }">
+            <strong>{{ protection.state === 'configured' ? 'Aufbewahrungsregel konfiguriert' : 'Löschschutz nicht nachgewiesen' }}</strong>
+            <p v-if="protection.mode">{{ protection.mode }} · {{ protection.days ? protection.days + ' Tage' : protection.years + ' Jahre' }}</p>
+            <p class="text-xs">{{ protection.message }}</p>
+          </div>
+        </section>
+
+        <div class="qdt-backup-stats grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div>
+            <div class="text-xs text-muted-foreground">Profile</div>
+            <div class="text-lg font-semibold">{{ stats.profiles || 0 }}</div>
+          </div>
+          <div>
+            <div class="text-xs text-muted-foreground">Runs</div>
+            <div class="text-lg font-semibold">{{ stats.runs || 0 }}</div>
+          </div>
+          <div>
+            <div class="text-xs text-muted-foreground">Blobs</div>
+            <div class="text-lg font-semibold">{{ stats.blobs || 0 }}</div>
+          </div>
+          <div>
+            <div class="text-xs text-muted-foreground">Lokal</div>
+            <div class="text-lg font-semibold">{{ bytes(stats.total_bytes) }}</div>
+          </div>
+        </div>
+      </CardContent>
+
+      <Separator />
+
+      <CardFooter class="flex items-center gap-2">
+        <Badge :variant="settings.enabled ? 'success' : 'secondary'">
+          {{ settings.enabled ? "Aktiv" : "Inaktiv" }}
+        </Badge>
+        <div class="flex-1"></div>
+        <UiButton variant="ghost" type="button" :disabled="testing" @click="testConnection">
+          <CheckCircle class="h-4 w-4" />
+          Testen
+        </UiButton>
+        <UiButton variant="ghost" type="button" :disabled="pruning" @click="pruneRetention">
+          <Trash2 class="h-4 w-4" />
+          Retention
+        </UiButton>
+        <UiButton variant="ghost" type="button" @click="onDialogHide">Abbrechen</UiButton>
+        <UiButton type="submit" :disabled="saving">
+          <Save class="h-4 w-4" />
+          Speichern
+        </UiButton>
+      </CardFooter>
+    </form>
+  </Card>
 </template>
 
 <script>
 import { computed, onMounted, ref } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { CheckCircle, HardDrive, Save, Trash2, X } from "lucide-vue-next";
 import { fetchBackupProtection, fetchBackupS3Settings, fetchBackupStorageStats, pruneBackupRetention, saveBackupS3Settings, testBackupS3Settings } from "@/api/qdtBackup";
 import { notifySuccess } from "@/utils/notify";
@@ -108,10 +107,10 @@ import Separator from "@/components/ui/Separator.vue";
 export default {
   name: "BackupStorage",
   components: { Badge, Card, CardContent, CardFooter, CheckCircle, HardDrive, Input, Save, Separator, Trash2, UiButton, X },
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
     const $q = useQuasar();
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    const { dialogRef, onDialogHide, onDialogOK } = useDialogComponent();
     const loading = ref(false);
     const pruning = ref(false);
     const saving = ref(false);
