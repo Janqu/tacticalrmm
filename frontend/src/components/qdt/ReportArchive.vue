@@ -235,7 +235,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useQuasar } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import {
   History,
   X,
@@ -371,9 +371,9 @@ async function openRun(run: Run) {
   try {
     const data = await fetchReportRun(run.id);
     if (!disposed)
-      $q.dialog({
-        component: ClientHealthReport,
+      openDialog(ClientHealthReport, {
         componentProps: { archivedRun: data },
+        maximized: true,
       });
   } catch {
     error.value =

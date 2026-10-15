@@ -358,11 +358,11 @@ function _saveDataSourcesInTemplate(
 }
 
 function openQueryAddDialog() {
-  $q.dialog({
-    component: ReportDataQueryForm,
-  }).onOk((dataQuery: ReportDataQuery) => {
-    _saveDataSourcesInTemplate(dataQuery);
-  });
+  openDialog(ReportDataQueryForm, { maximized: true }).onOk(
+    (dataQuery: ReportDataQuery) => {
+      _saveDataSourcesInTemplate(dataQuery);
+    },
+  );
 }
 
 function insertDataQuery() {
@@ -388,12 +388,12 @@ function editDataQuery() {
       dataSources,
     },
   }).onOk((dataQuery) => {
-    $q.dialog({
-      component: ReportDataQueryForm,
+    openDialog(ReportDataQueryForm, {
       componentProps: {
         dataQuery: dataQuery,
         editInTemplate: true,
       },
+      maximized: true,
     }).onOk((dataQuery: ReportDataQuery) => {
       _saveDataSourcesInTemplate(dataQuery, false);
       notifySuccess(`${dataQuery.name} was saved successfully in template`);

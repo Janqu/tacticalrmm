@@ -5,57 +5,55 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card>
-      <q-bar>
-        File Upload
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <div class="q-pa-md column items-start q-gutter-y-md">
-        <q-file
-          v-model="files"
-          label="Select files"
-          outlined
-          multiple
-          :clearable="!loading"
-          style="width: 400px"
-        >
-          <template #file="{ file }">
-            <Tooltip :content="(file.name)">
-              <template #trigger>
-              <q-chip class="full-width q-my-xs" square>
-                <q-avatar>
-                  <File />
-                </q-avatar>
+  <Card>
+    <q-bar>
+      File Upload
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <div class="q-pa-md column items-start q-gutter-y-md">
+      <q-file
+        v-model="files"
+        label="Select files"
+        outlined
+        multiple
+        :clearable="!loading"
+        style="width: 400px"
+      >
+        <template #file="{ file }">
+          <Tooltip :content="(file.name)">
+            <template #trigger>
+            <q-chip class="full-width q-my-xs" square>
+              <q-avatar>
+                <File />
+              </q-avatar>
 
-                <div class="ellipsis relative-position">
-                  {{ file.name }}
-                </div>
+              <div class="ellipsis relative-position">
+                {{ file.name }}
+              </div>
 
-              </q-chip>
-              </template>
-            </Tooltip>
-          </template>
-        </q-file>
-      </div>
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="upload">Upload</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+            </q-chip>
+            </template>
+          </Tooltip>
+        </template>
+      </q-file>
+    </div>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="upload">Upload</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script lang="ts" setup>
 // composition imports
 import { ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { uploadAssets } from "../api/reporting";
 import { notifySuccess } from "@/utils/notify";
 import CardFooter from "@/components/ui/CardFooter.vue";
@@ -64,13 +62,13 @@ import { File } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // props
 const props = defineProps<{ parentPath: string }>();
 
-// setup quasar dialog
-const { dialogRef, onDialogOK, onDialogHide } = useDialogPluginComponent();
+// dialog setup
+const { onDialogOK, onDialogHide } = useDialogComponent();
 
 const files = ref<File[]>([]);
 const loading = ref(false);

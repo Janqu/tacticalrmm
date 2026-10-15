@@ -104,7 +104,7 @@ import {
   downloadAsset,
 } from "../api/reporting";
 import { useQuasar, exportFile } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 
 // ui imports
 import FileBrowser from "@/components/FileBrowser.vue";
@@ -150,8 +150,7 @@ async function loadAssets({ path, isDone, isFail }: LazyLoadCallbackParams) {
 }
 
 function uploadFiles(node: QTreeFileNode) {
-  $q.dialog({
-    component: AssetFileUpload,
+  openDialog(AssetFileUpload, {
     componentProps: {
       parentPath: node.path,
     },

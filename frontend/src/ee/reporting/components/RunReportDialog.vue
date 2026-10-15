@@ -5,56 +5,54 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 400px">
-      <q-bar>
-        {{ download ? "Download" : "Run" }} {{ capitalize(type) }} Report
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card style="width: 400px">
+    <q-bar>
+      {{ download ? "Download" : "Run" }} {{ capitalize(type) }} Report
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-      <CardHeader v-if="reportTemplates.length === 0">
-        There are no report templates that depend on {{ capitalize(type) }}. You
-        must select a dependency in the Report Template of type {{ type }} using
-        the dependencies dropdown.
-      </CardHeader>
-      <div v-else>
-        <CardContent>
-          <tactical-dropdown
-            v-model="reportTemplate"
-            :options="reportTemplateOptions"
-            label="Report Template"
-            outlined
-            mapOptions
-            filterable
-          />
-        </CardContent>
+    <CardHeader v-if="reportTemplates.length === 0">
+      There are no report templates that depend on {{ capitalize(type) }}. You
+      must select a dependency in the Report Template of type {{ type }} using
+      the dependencies dropdown.
+    </CardHeader>
+    <div v-else>
+      <CardContent>
+        <tactical-dropdown
+          v-model="reportTemplate"
+          :options="reportTemplateOptions"
+          label="Report Template"
+          outlined
+          mapOptions
+          filterable
+        />
+      </CardContent>
 
-        <CardFooter>
-          <q-option-group
-            v-model="reportFormat"
-            :options="reportFormatOptions"
-            inline
-          />
-        </CardFooter>
+      <CardFooter>
+        <q-option-group
+          v-model="reportFormat"
+          :options="reportFormatOptions"
+          inline
+        />
+      </CardFooter>
 
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
-          <UiButton variant="ghost" :loading="isLoading" :disable="!reportTemplate" @click="submit">Run Report</UiButton>
-        </CardFooter>
-      </div>
-    </Card>
-  </q-dialog>
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
+        <UiButton variant="ghost" :loading="isLoading" :disable="!reportTemplate" @click="submit">Run Report</UiButton>
+      </CardFooter>
+    </div>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, computed, onBeforeMount } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { capitalize } from "@/utils/format";
 import { useSharedReportTemplates } from "../api/reporting";
 import { notifyError } from "@/utils/notify";
@@ -72,7 +70,7 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // props
 const props = defineProps<{
@@ -81,8 +79,8 @@ const props = defineProps<{
   download: boolean;
 }>();
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const {
   reportTemplates,
