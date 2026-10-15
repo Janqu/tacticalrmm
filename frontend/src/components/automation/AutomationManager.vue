@@ -490,50 +490,39 @@ export default {
         });
     },
     showRelations(policy) {
-      this.$q.dialog({
-        component: RelationsView,
+      openDialog(RelationsView, {
         componentProps: {
           policy: policy,
         },
       });
     },
     showPolicyOverview() {
-      this.$q.dialog({
-        component: PolicyOverview,
+      openDialog(PolicyOverview, {
       });
     },
     showAddPolicyForm() {
-      this.$q
-        .dialog({
-          component: PolicyForm,
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(PolicyForm, {
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showCopyPolicyForm(policy) {
-      this.$q
-        .dialog({
-          component: PolicyForm,
-          componentProps: {
-            copyPolicy: policy,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(PolicyForm, {
+        componentProps: {
+          copyPolicy: policy,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showEditPolicyForm(policy) {
-      this.$q
-        .dialog({
-          component: PolicyForm,
-          componentProps: {
-            policy: policy,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(PolicyForm, {
+        componentProps: {
+          policy: policy,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showAlertTemplateAdd(policy) {
       openDialog(AlertTemplateAdd, {
@@ -562,16 +551,13 @@ export default {
       });
     },
     showPolicyExclusions(policy) {
-      this.$q
-        .dialog({
-          component: PolicyExclusions,
-          componentProps: {
-            policy: policy,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(PolicyExclusions, {
+        componentProps: {
+          policy: policy,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     toggleCheckbox(policy, type) {
       this.$q.loading.show();

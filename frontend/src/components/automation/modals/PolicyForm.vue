@@ -1,61 +1,60 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="width: 60vw">
-      <q-bar>
-        {{ title }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <q-form @submit="submit">
-        <CardHeader v-if="copyPolicy">
-          <div class="text-subtitle1">
-            You are copying checks and tasks from Policy:
-            <b>{{ copyPolicy.name }}</b> into a new policy.
-          </div>
-        </CardHeader>
-        <CardContent class="row">
-          <div class="col-2">Name:</div>
-          <div class="col-10">
-            <q-input
-              outlined
-              dense
-              v-model="localPolicy.name"
-              :rules="[(val) => !!val || '*Required']"
-            />
-          </div>
-        </CardContent>
-        <CardContent class="row">
-          <div class="col-2">Description:</div>
-          <div class="col-10">
-            <q-input outlined dense v-model="localPolicy.desc" />
-          </div>
-        </CardContent>
-        <CardContent class="row">
-          <div class="col-2">Active:</div>
-          <div class="col-10">
-            <q-toggle v-model="localPolicy.active" color="green" />
-          </div>
-        </CardContent>
-        <CardFooter class="row">
-          <div class="col-2">Enforced:</div>
-          <div class="col-10">
-            <q-toggle v-model="localPolicy.enforced" color="green" />
-          </div>
-        </CardFooter>
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" type="submit">Submit</UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+  <Card class="q-dialog-plugin" style="width: 60vw">
+    <q-bar>
+      {{ title }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="close"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <q-form @submit="submit">
+      <CardHeader v-if="copyPolicy">
+        <div class="text-subtitle1">
+          You are copying checks and tasks from Policy:
+          <b>{{ copyPolicy.name }}</b> into a new policy.
+        </div>
+      </CardHeader>
+      <CardContent class="row">
+        <div class="col-2">Name:</div>
+        <div class="col-10">
+          <q-input
+            outlined
+            dense
+            v-model="localPolicy.name"
+            :rules="[(val) => !!val || '*Required']"
+          />
+        </div>
+      </CardContent>
+      <CardContent class="row">
+        <div class="col-2">Description:</div>
+        <div class="col-10">
+          <q-input outlined dense v-model="localPolicy.desc" />
+        </div>
+      </CardContent>
+      <CardContent class="row">
+        <div class="col-2">Active:</div>
+        <div class="col-10">
+          <q-toggle v-model="localPolicy.active" color="green" />
+        </div>
+      </CardContent>
+      <CardFooter class="row">
+        <div class="col-2">Enforced:</div>
+        <div class="col-10">
+          <q-toggle v-model="localPolicy.enforced" color="green" />
+        </div>
+      </CardFooter>
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+        <UiButton variant="ghost" type="submit">Submit</UiButton>
+      </CardFooter>
+    </q-form>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import mixins from "@/mixins/mixins";
 
 import Tooltip from "@/components/ui/Tooltip.vue";
@@ -76,6 +75,10 @@ export default {
   emits: ["hide", "ok", "cancel"],
   mixins: [mixins],
   props: { policy: Object, copyPolicy: Object },
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       localPolicy: {
@@ -107,7 +110,7 @@ export default {
           .put(`/automation/policies/${data.id}/`, data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess("Policy edited!");
           })
           .catch(() => {
@@ -122,7 +125,7 @@ export default {
           .post("/automation/policies/", data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess(
               "Policy added. Now you can add Tasks and Checks!"
             );
@@ -131,19 +134,6 @@ export default {
             this.$q.loading.hide();
           });
       }
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
-    onOk() {
-      this.$emit("ok");
-      this.hide();
     },
   },
   mounted() {

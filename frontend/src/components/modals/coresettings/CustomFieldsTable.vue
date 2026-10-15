@@ -89,6 +89,7 @@ import CustomFieldsForm from "@/components/modals/coresettings/CustomFieldsForm.
 import Tooltip from "@/components/ui/Tooltip.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import mixins from "@/mixins/mixins";
+import { openDialog } from "@/composables/dialog";
 import { Pencil, Trash2, Check } from "lucide-vue-next";
 
 export default {
@@ -155,16 +156,13 @@ export default {
   },
   methods: {
     editCustomField(field) {
-      this.$q
-        .dialog({
-          component: CustomFieldsForm,
-          componentProps: {
-            field: field,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(CustomFieldsForm, {
+        componentProps: {
+          field: field,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     deleteCustomField(field) {
       this.$q

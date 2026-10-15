@@ -1,15 +1,14 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="width: 90vw; max-width: 90vw">
-      <q-bar>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getPolicyTree" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Policy Overview
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card class="q-dialog-plugin" style="width: 90vw; max-width: 90vw">
+    <q-bar>
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getPolicyTree" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Policy Overview
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="close"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
       <q-splitter v-model="splitterModel" style="height: 600px">
         <template v-slot:before>
           <div class="q-pa-md">
@@ -57,13 +56,13 @@
               />
             </q-tab-panel>
           </q-tab-panels>
-        </template>
-      </q-splitter>
-    </Card>
-  </q-dialog>
+      </template>
+    </q-splitter>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import mixins from "@/mixins/mixins";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import PolicyChecksTab from "@/components/automation/PolicyChecksTab.vue";
@@ -82,9 +81,13 @@ export default {
     Card,
     PolicyAutomatedTasksTab,
     PolicyChecksTab,
-  
+
     Tooltip,},
   mixins: [mixins],
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       splitterModel: 25,
@@ -237,15 +240,6 @@ export default {
       }
 
       this.clientSiteTree = result;
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
     },
   },
   mounted() {

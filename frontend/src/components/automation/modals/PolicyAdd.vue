@@ -1,71 +1,70 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="width: 60vw">
-      <q-bar>
-        Edit policies assigned to {{ type }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
+  <Card class="q-dialog-plugin" style="width: 60vw">
+    <q-bar>
+      Edit policies assigned to {{ type }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="close"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <q-form @submit="submit">
+      <CardHeader v-if="options.length > 0">
+        <tactical-dropdown
+          v-if="type === 'client' || type === 'site'"
+          class="q-mb-md"
+          v-model="selectedServerPolicy"
+          :options="options"
+          label="Server Policy"
+          outlined
+          clearable
+          mapOptions
+          filterable
+        />
+        <tactical-dropdown
+          v-if="type === 'client' || type === 'site'"
+          v-model="selectedWorkstationPolicy"
+          :options="options"
+          label="Workstation Policy"
+          outlined
+          clearable
+          mapOptions
+          filterable
+        />
+        <tactical-dropdown
+          v-if="type === 'agent'"
+          v-model="selectedAgentPolicy"
+          :options="options"
+          label="Policy"
+          outlined
+          clearable
+          mapOptions
+          filterable
+        />
+
+        <Tooltip :content="&quot;This {{ type }} will not inherit from higher policies&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <q-checkbox
+          label="Block policy inheritance"
+          v-model="blockInheritance" />
           </template>
         </Tooltip>
-      </q-bar>
-      <q-form @submit="submit">
-        <CardHeader v-if="options.length > 0">
-          <tactical-dropdown
-            v-if="type === 'client' || type === 'site'"
-            class="q-mb-md"
-            v-model="selectedServerPolicy"
-            :options="options"
-            label="Server Policy"
-            outlined
-            clearable
-            mapOptions
-            filterable
-          />
-          <tactical-dropdown
-            v-if="type === 'client' || type === 'site'"
-            v-model="selectedWorkstationPolicy"
-            :options="options"
-            label="Workstation Policy"
-            outlined
-            clearable
-            mapOptions
-            filterable
-          />
-          <tactical-dropdown
-            v-if="type === 'agent'"
-            v-model="selectedAgentPolicy"
-            :options="options"
-            label="Policy"
-            outlined
-            clearable
-            mapOptions
-            filterable
-          />
-
-          <Tooltip :content="&quot;This {{ type }} will not inherit from higher policies&quot;">
-            <template #trigger>
-            <q-checkbox
-            label="Block policy inheritance"
-            v-model="blockInheritance" />
-            </template>
-          </Tooltip>
-        </CardHeader>
-        <CardFooter v-else>
-          No Automation Policies have been setup. Go to Settings > Automation
-          Manager
-        </CardFooter>
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" v-if="options.length > 0" type="submit">Submit</UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+      </CardHeader>
+      <CardFooter v-else>
+        No Automation Policies have been setup. Go to Settings > Automation
+        Manager
+      </CardFooter>
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+        <UiButton variant="ghost" v-if="options.length > 0" type="submit">Submit</UiButton>
+      </CardFooter>
+    </q-form>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import mixins from "@/mixins/mixins";
 import TacticalDropdown from "@/components/ui/TacticalDropdown.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
@@ -97,6 +96,10 @@ export default {
     },
   },
   mixins: [mixins],
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       selectedWorkstationPolicy: null,
@@ -115,7 +118,7 @@ export default {
           this.object.server_policy === this.selectedServerPolicy &&
           this.object.blockInheritance === this.blockInheritance
         ) {
-          this.hide();
+          this.onDialogHide();
           return;
         }
       } else if (this.type === "agent") {
@@ -123,7 +126,7 @@ export default {
           this.object.policy === this.selectedAgentPolicy &&
           this.object.block_policy_inheritance === this.blockInheritance
         ) {
-          this.hide();
+          this.onDialogHide();
           return;
         }
       } else {
@@ -163,7 +166,7 @@ export default {
         .put(url, data)
         .then(() => {
           this.$q.loading.hide();
-          this.onOk();
+          this.onDialogOK();
           this.notifySuccess("Policies Updated Successfully!");
         })
         .catch(() => {
@@ -185,19 +188,6 @@ export default {
         .catch(() => {
           this.$q.loading.hide();
         });
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
-    onOk() {
-      this.$emit("ok");
-      this.hide();
     },
   },
   mounted() {

@@ -829,15 +829,12 @@ export default {
       useConfigStore().refreshDashboard(true);
     },
     showPolicyAdd(node) {
-      this.$q
-        .dialog({
-          component: PolicyAdd,
-          componentProps: {
-            type: node.children ? "client" : "site",
-            object: node.children ? node.client : node.site,
-          },
-        })
-        .onOk(() => useClientsStore().loadTree());
+      openDialog(PolicyAdd, {
+        componentProps: {
+          type: node.children ? "client" : "site",
+          object: node.children ? node.client : node.site,
+        },
+      }).onOk(() => useClientsStore().loadTree());
     },
     showAddSiteModal(node) {
       openDialog(SitesForm, {

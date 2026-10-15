@@ -1,15 +1,14 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card style="width: 60vw">
-      <q-bar>
-        {{ policy.name }} Relations
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card style="width: 60vw">
+    <q-bar>
+      {{ policy.name }} Relations
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="close"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
       <CardHeader class="row items-center" v-if="
           related.default_server_policy || related.default_workstation_policy
         ">
@@ -122,11 +121,12 @@
           </q-tab-panels>
         </q-scroll-area>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
-<script>import Card from "@/components/ui/Card.vue";
+<script>
+import { useDialogComponent } from "@/composables/dialog";
+import Card from "@/components/ui/Card.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
@@ -153,6 +153,10 @@ export default {
       required: true,
     },
   },
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       tab: "clients",
@@ -165,17 +169,6 @@ export default {
         opacity: 0.75,
       },
     };
-  },
-  methods: {
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
   },
   mounted() {
     this.$q.loading.show();

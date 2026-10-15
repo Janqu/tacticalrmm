@@ -51,6 +51,7 @@ import CustomFieldsTable from "@/components/modals/coresettings/CustomFieldsTabl
 import CustomFieldsForm from "@/components/modals/coresettings/CustomFieldsForm.vue";
 import Separator from "@/components/ui/Separator.vue";
 import UiButton from "@/components/ui/Button.vue";
+import { openDialog } from "@/composables/dialog";
 
 export default {
   name: "CustomFields",
@@ -101,16 +102,13 @@ export default {
         });
     },
     addCustomField() {
-      this.$q
-        .dialog({
-          component: CustomFieldsForm,
-          componentProps: {
-            model: this.tab,
-          },
-        })
-        .onOk(() => {
-          this.getCustomFields();
-        });
+      openDialog(CustomFieldsForm, {
+        componentProps: {
+          model: this.tab,
+        },
+      }).onOk(() => {
+        this.getCustomFields();
+      });
     },
   },
   mounted() {

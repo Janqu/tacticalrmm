@@ -246,8 +246,7 @@ const latestReleaseURL = computed(() => {
 });
 
 function showUserPreferences() {
-  $q.dialog({
-    component: UserPreferences,
+  openDialog(UserPreferences, {
   }).onOk(() => useConfigStore().getDashInfo());
 }
 

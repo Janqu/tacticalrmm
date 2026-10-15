@@ -315,8 +315,7 @@ export default {
       }).onOk(this.getTasks);
     },
     showStatus(task) {
-      this.$q.dialog({
-        component: PolicyStatus,
+      openDialog(PolicyStatus, {
         componentProps: {
           type: "task",
           item: task,

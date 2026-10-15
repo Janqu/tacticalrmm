@@ -689,8 +689,7 @@ export default {
     }
 
     function showPolicyAdd(agent) {
-      $q.dialog({
-        component: PolicyAdd,
+      openDialog(PolicyAdd, {
         componentProps: {
           type: "agent",
           object: agent,

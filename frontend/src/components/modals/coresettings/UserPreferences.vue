@@ -1,215 +1,214 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide" class="qdt-prefs-dialog">
-    <Card class="q-dialog-plugin qdt-prefs-card" style="min-width: 680px; max-width: 90vw">
-      <q-form @submit.prevent="editUserPrefs">
-        <q-bar class="bg-transparent text-foreground qdt-prefs-header">
-          <SlidersHorizontal class="h-4 w-4" />
-          <span class="text-base font-semibold tracking-tight">
-            Preferences
-          </span>
-          <q-space />
-          <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
-            <X class="h-4 w-4" />
-          </UiButton>
-        </q-bar>
-        <q-separator />
+  <Card class="q-dialog-plugin qdt-prefs-card" style="min-width: 680px; max-width: 90vw">
+    <q-form @submit.prevent="editUserPrefs">
+      <q-bar class="bg-transparent text-foreground qdt-prefs-header">
+        <SlidersHorizontal class="h-4 w-4" />
+        <span class="text-base font-semibold tracking-tight">
+          Preferences
+        </span>
+        <q-space />
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="Close">
+          <X class="h-4 w-4" />
+        </UiButton>
+      </q-bar>
+      <q-separator />
 
-        <CardHeader class="qdt-prefs-body">
-          <div class="text-subtitle1 text-weight-medium q-mb-md">User Interface</div>
+      <CardHeader class="qdt-prefs-body">
+        <div class="text-subtitle1 text-weight-medium q-mb-md">User Interface</div>
 
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Agent double-click action</label>
-            <q-select
-              map-options
-              emit-value
-              outlined
-              dense
-              options-dense
-              v-model="agentDblClickAction"
-              :options="agentDblClickOptions"
-              class="qdt-pref-input"
-              @update:model-value="url_action = null"
-            />
-          </div>
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Agent double-click action</label>
+          <q-select
+            map-options
+            emit-value
+            outlined
+            dense
+            options-dense
+            v-model="agentDblClickAction"
+            :options="agentDblClickOptions"
+            class="qdt-pref-input"
+            @update:model-value="url_action = null"
+          />
+        </div>
 
-          <div v-if="agentDblClickAction === 'urlaction'" class="qdt-pref-row">
-            <label class="qdt-pref-label">URL Action</label>
-            <q-select
-              map-options
-              emit-value
-              outlined
-              dense
-              options-dense
-              v-model="url_action"
-              :options="urlActions"
-              class="qdt-pref-input"
-            />
-          </div>
+        <div v-if="agentDblClickAction === 'urlaction'" class="qdt-pref-row">
+          <label class="qdt-pref-label">URL Action</label>
+          <q-select
+            map-options
+            emit-value
+            outlined
+            dense
+            options-dense
+            v-model="url_action"
+            :options="urlActions"
+            class="qdt-pref-input"
+          />
+        </div>
 
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Agent table default tab</label>
-            <q-select
-              map-options
-              emit-value
-              outlined
-              dense
-              options-dense
-              v-model="defaultAgentTblTab"
-              :options="defaultAgentTblTabOptions"
-              class="qdt-pref-input"
-            />
-          </div>
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Agent table default tab</label>
+          <q-select
+            map-options
+            emit-value
+            outlined
+            dense
+            options-dense
+            v-model="defaultAgentTblTab"
+            :options="defaultAgentTblTabOptions"
+            class="qdt-pref-input"
+          />
+        </div>
 
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Loading bar color</label>
-            <q-select
-              outlined
-              dense
-              options-dense
-              v-model="loading_bar_color"
-              :options="loadingBarColors"
-              class="qdt-pref-input"
-            />
-          </div>
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Loading bar color</label>
+          <q-select
+            outlined
+            dense
+            options-dense
+            v-model="loading_bar_color"
+            :options="loadingBarColors"
+            class="qdt-pref-input"
+          />
+        </div>
 
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Dashboard info color</label>
-            <q-input
-              outlined
-              dense
-              v-model="dash_info_color"
-              class="qdt-pref-input qdt-pref-input--color"
-            >
-              <template v-slot:after>
-                <Tooltip :content="&quot;Click to see color options&quot;">
-                  <template #trigger>
-                  <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
-                  </template>
-                </Tooltip>
-              </template>
-            </q-input>
-          </div>
-
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Dashboard positive color</label>
-            <q-input
-              outlined
-              dense
-              v-model="dash_positive_color"
-              class="qdt-pref-input qdt-pref-input--color"
-            >
-              <template v-slot:after>
-                <Tooltip :content="&quot;Click to see color options&quot;">
-                  <template #trigger>
-                  <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
-                  </template>
-                </Tooltip>
-              </template>
-            </q-input>
-          </div>
-
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Dashboard negative color</label>
-            <q-input
-              outlined
-              dense
-              v-model="dash_negative_color"
-              class="qdt-pref-input qdt-pref-input--color"
-            >
-              <template v-slot:after>
-                <Tooltip :content="&quot;Click to see color options&quot;">
-                  <template #trigger>
-                  <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
-                  </template>
-                </Tooltip>
-              </template>
-            </q-input>
-          </div>
-
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Dashboard warning color</label>
-            <q-input
-              outlined
-              dense
-              v-model="dash_warning_color"
-              class="qdt-pref-input qdt-pref-input--color"
-            >
-              <template v-slot:after>
-                <Tooltip :content="&quot;Click to see color options&quot;">
-                  <template #trigger>
-                  <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
-                  </template>
-                </Tooltip>
-              </template>
-            </q-input>
-          </div>
-
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Client sort</label>
-            <q-select
-              map-options
-              emit-value
-              outlined
-              dense
-              options-dense
-              v-model="clientTreeSort"
-              :options="clientTreeSortOptions"
-              class="qdt-pref-input"
-            />
-          </div>
-
-          <div class="qdt-pref-row">
-            <label class="qdt-pref-label">Date format</label>
-            <q-input
-              outlined
-              dense
-              v-model="date_format"
-              class="qdt-pref-input qdt-pref-input--color"
-            >
-              <template v-slot:after>
-                <Tooltip :content="&quot;Click to see formatting options&quot;">
-                  <template #trigger>
-                  <UiButton variant="ghost" size="icon" aria-label="info" @click="
-                  openURL(
-                  'https://quasar.dev/quasar-utils/date-utils#format-for-display',
-                  )
-                  "><Info class="h-4 w-4" /></UiButton>
-                  </template>
-                </Tooltip>
-              </template>
-            </q-input>
-          </div>
-
-          <div class="qdt-pref-row qdt-pref-row--checkbox">
-            <q-checkbox
-              v-model="clear_search_when_switching"
-              label="Clear search field when switching client/site"
-            />
-          </div>
-        </CardHeader>
-
-        <q-separator />
-        <CardFooter class="qdt-prefs-footer row items-center justify-end">
-          <UiButton
-            variant="ghost"
-            type="button"
-            class="q-mr-sm"
-            v-close-popup
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Dashboard info color</label>
+          <q-input
+            outlined
+            dense
+            v-model="dash_info_color"
+            class="qdt-pref-input qdt-pref-input--color"
           >
-            Cancel
-          </UiButton>
-          <UiButton variant="brand" type="submit">
-            <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
-            <span>Save</span>
-          </UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+            <template v-slot:after>
+              <Tooltip :content="&quot;Click to see color options&quot;">
+                <template #trigger>
+                <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
+                </template>
+              </Tooltip>
+            </template>
+          </q-input>
+        </div>
+
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Dashboard positive color</label>
+          <q-input
+            outlined
+            dense
+            v-model="dash_positive_color"
+            class="qdt-pref-input qdt-pref-input--color"
+          >
+            <template v-slot:after>
+              <Tooltip :content="&quot;Click to see color options&quot;">
+                <template #trigger>
+                <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
+                </template>
+              </Tooltip>
+            </template>
+          </q-input>
+        </div>
+
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Dashboard negative color</label>
+          <q-input
+            outlined
+            dense
+            v-model="dash_negative_color"
+            class="qdt-pref-input qdt-pref-input--color"
+          >
+            <template v-slot:after>
+              <Tooltip :content="&quot;Click to see color options&quot;">
+                <template #trigger>
+                <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
+                </template>
+              </Tooltip>
+            </template>
+          </q-input>
+        </div>
+
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Dashboard warning color</label>
+          <q-input
+            outlined
+            dense
+            v-model="dash_warning_color"
+            class="qdt-pref-input qdt-pref-input--color"
+          >
+            <template v-slot:after>
+              <Tooltip :content="&quot;Click to see color options&quot;">
+                <template #trigger>
+                <UiButton variant="ghost" size="icon" aria-label="info" @click="openURL(quasar_color_url)"><Info class="h-4 w-4" /></UiButton>
+                </template>
+              </Tooltip>
+            </template>
+          </q-input>
+        </div>
+
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Client sort</label>
+          <q-select
+            map-options
+            emit-value
+            outlined
+            dense
+            options-dense
+            v-model="clientTreeSort"
+            :options="clientTreeSortOptions"
+            class="qdt-pref-input"
+          />
+        </div>
+
+        <div class="qdt-pref-row">
+          <label class="qdt-pref-label">Date format</label>
+          <q-input
+            outlined
+            dense
+            v-model="date_format"
+            class="qdt-pref-input qdt-pref-input--color"
+          >
+            <template v-slot:after>
+              <Tooltip :content="&quot;Click to see formatting options&quot;">
+                <template #trigger>
+                <UiButton variant="ghost" size="icon" aria-label="info" @click="
+                openURL(
+                'https://quasar.dev/quasar-utils/date-utils#format-for-display',
+                )
+                "><Info class="h-4 w-4" /></UiButton>
+                </template>
+              </Tooltip>
+            </template>
+          </q-input>
+        </div>
+
+        <div class="qdt-pref-row qdt-pref-row--checkbox">
+          <q-checkbox
+            v-model="clear_search_when_switching"
+            label="Clear search field when switching client/site"
+          />
+        </div>
+      </CardHeader>
+
+      <q-separator />
+      <CardFooter class="qdt-prefs-footer row items-center justify-end">
+        <UiButton
+          variant="ghost"
+          type="button"
+          class="q-mr-sm"
+          @click="onDialogHide"
+        >
+          Cancel
+        </UiButton>
+        <UiButton variant="brand" type="submit">
+          <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
+          <span>Save</span>
+        </UiButton>
+      </CardFooter>
+    </q-form>
+  </Card>
 </template>
 
 <script>
 import { openURL } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { SlidersHorizontal, X, Loader2 } from "lucide-vue-next";
 import { loadingBarColors } from "@/mixins/data";
 import mixins from "@/mixins/mixins";
@@ -229,6 +228,10 @@ export default {
  Card, UiButton, SlidersHorizontal, X, Loader2 ,
     Tooltip,},
   mixins: [mixins],
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       loading: false,
@@ -360,24 +363,11 @@ export default {
         .then(() => {
           this.notifySuccess("Preferences were saved!");
           useClientsStore().loadTree();
-          this.onOk();
+          this.onDialogOK();
         })
         .finally(() => {
           this.loading = false;
         });
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
-    onOk() {
-      this.$emit("ok");
-      this.hide();
     },
   },
   mounted() {
