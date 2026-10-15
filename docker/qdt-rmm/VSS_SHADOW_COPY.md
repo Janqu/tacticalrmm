@@ -10,29 +10,43 @@ anlegen, bricht der Lauf ab, statt eine inkonsistente Sicherung zu erzeugen.
 1. Die API fragt den Agenten vor dem Lauf `{"func":"backup_capabilities"}` ab
    (`api/go/internal/httpapi/backup_vss.go`) und verlangt `backup_vss == true`.
 2. Der Agent meldet die Fähigkeit in `agent/rpc.go` aus `backupVSSAvailable()`.
-3. `backupVSSAvailable()` prüft ausschließlich, ob `diskshadow.exe` existiert
-   (`agent/backup_vss_windows.go`), zuerst unter `Sysnative` für 32-Bit-Agenten
-   auf 64-Bit-Windows, dann unter `System32`.
+3. `backupVSSAvailable()` ist wahr, sobald **einer** der beiden Requester
+   vorhanden ist.
 
-Scheitert einer dieser Schritte, antwortet die API mit 409 und dem Hinweis, den
-Agenten zu aktualisieren.
+| Requester | Vorhanden auf | Wie der Agent den Snapshot anlegt |
+| --- | --- | --- |
+| `diskshadow.exe` | Windows Server | flüchtiges Snapshot-Set ohne Writer (`set context volatile nowriters`), gehalten von einem Hilfsprozess |
+| `Win32_ShadowCopy` über `powershell.exe` | jedes Windows, auch 10/11 | `Create(Volume,'ClientAccessible')`, Writer nehmen am Freeze teil, Snapshot wird nach dem Lauf gelöscht |
 
-## Wichtig: diskshadow gibt es nur auf Windows Server
+Gelesen wird in beiden Fällen direkt über den Gerätepfad
+`\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN`. Es wird nichts gemountet,
+weil der Agent beim Einlesen keinen Reparse-Punkten folgt und Verknüpfungen in
+Quellpfaden ausdrücklich abweist.
 
-`diskshadow.exe` ist eine Windows-Server-Komponente. Auf Windows 10 und 11 ist
-sie nicht vorhanden und **nicht nachinstallierbar**. Dort führt auch ein
-aktueller Agent zu 409 — die Meldung „Bitte Agent aktualisieren“ trifft in
-diesem Fall nicht zu. Für solche Geräte bleiben drei Wege:
+Die 409-Antwort nennt, welche der drei Ursachen vorliegt: Agent antwortet nicht
+(nicht erreichbar oder zu alt), Agent meldet keinen Requester, oder der Modus
+bzw. das Agent-Messaging ist nicht konfiguriert.
 
-- Profil ohne VSS betreiben (`vss_mode: off`) und akzeptieren, dass offene
-  Dateien übersprungen oder inkonsistent gelesen werden.
-- Native Quellen verwenden: Datenbank-Dumps, Windows-Systemimage und ZFS
-  erzeugen ihre eigenen konsistenten Sicherungen, siehe
-  [Native Backups](NATIVE_BACKUP.md). Diese laufen bewusst mit `vss_mode: off`.
-- Im Agenten einen zweiten VSS-Pfad ohne `diskshadow` ergänzen. Das ist nicht
-  umgesetzt. `Win32_ShadowCopy.Create` funktioniert auf Client-Editionen, ist
-  aber ohne Writer-Koordination nur absturzkonsistent; app-konsistent wäre nur
-  die VSS-COM-Schnittstelle (`IVssBackupComponents`).
+## Windows 10/11: diskshadow fehlt dort immer
+
+`diskshadow.exe` ist eine Windows-Server-Komponente und auf Client-Editionen
+nicht vorhanden und nicht nachinstallierbar. Das ist kein Fehler und kein
+Grund für ein Agent-Update: der Agent benutzt dort den
+`Win32_ShadowCopy`-Pfad. Voraussetzungen auf dem Gerät:
+
+- Windows PowerShell 5.1 (`System32\WindowsPowerShell\v1.0\powershell.exe`);
+  `pwsh` 7 zählt nicht, der Agent ruft `powershell.exe`.
+- Dienste `VSS` und `swprv` nicht deaktiviert.
+- Agent-Dienst `tacticalrmm` läuft und ist ein Build mit diesem Pfad.
+
+Grenzen dieses Pfads: `Win32_ShadowCopy.Create` unterstützt nur den Kontext
+`ClientAccessible`. Die Schattenkopie ist damit persistent, der Agent löscht sie
+nach dem Lauf und räumt nach einem Absturz beim nächsten Lauf nur die selbst
+angelegten IDs auf (`backup/vss-shadows.json`). Writer nehmen am Freeze teil,
+es ist aber keine writer-koordinierte Sicherung mit `BackupComplete`: laufende
+Datenbanken gehören weiter in eine native Export-Quelle, siehe
+[Native Backups](NATIVE_BACKUP.md). Client-Editionen begrenzen außerdem die
+Anzahl der Schattenkopien je Laufwerk.
 
 ## Diagnose auf dem Gerät
 
@@ -44,13 +58,15 @@ und behebt die behebbaren. Als Administrator oder über den Script Manager
 | --- | --- |
 | `vss-readiness.ps1` | nur prüfen und berichten, keine Änderung |
 | `-Apply` | VSS und swprv von `Disabled` auf `Manual`, gestoppte Dienste starten |
-| `-TestSnapshot` | flüchtige Testschattenkopie über diskshadow anlegen |
+| `-TestSnapshot` | flüchtige Testschattenkopie über diskshadow anlegen (nur mit diskshadow) |
 | `-Json` | Ergebnis als eine Zeile JSON |
 | `-SelfTest` | nur die Bewertungslogik prüfen, läuft auch ohne Windows |
 
-Exitcodes: `0` fähig, `1` behebbar (Dienst deaktiviert, Agent fehlt oder
-gestoppt), `2` auf dieser Windows-Edition nicht erreichbar, `3` die Prüfung
-selbst ist fehlgeschlagen. Schattenspeicher-Grenzen werden nur berichtet und nie
+Exitcodes: `0` fähig über diskshadow, `1` behebbar (Dienst deaktiviert, Agent
+fehlt oder gestoppt, oder `shadow-via-powershell`: Pfad vorhanden, hängt am
+Agent-Build), `2` kein Requester vorhanden, `3` die Prüfung selbst ist
+fehlgeschlagen. Ob der installierte Agent den `Win32_ShadowCopy`-Pfad kennt,
+kann das Skript nicht sehen; das entscheidet die Fähigkeitsantwort im RMM. Schattenspeicher-Grenzen werden nur berichtet und nie
 verändert, weil `vssadmin resize shadowstorage` vorhandene Schattenkopien
 verwerfen kann.
 

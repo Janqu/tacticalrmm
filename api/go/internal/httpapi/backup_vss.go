@@ -38,17 +38,25 @@ func backupVSSProfile(tx *gorm.DB, values map[string]any) error {
 	return nil
 }
 
+// The refusal names which of the three causes applies: the message used to ask
+// for an agent update even when the agent was current and the Windows edition
+// simply has no requester.
 func (s *Server) backupRequireVSS(ctx context.Context, agent, mode string) error {
 	if mode == "" || mode == "off" {
 		return nil
 	}
-	if mode == "required" && s.NATS != nil {
-		reply, err := s.NATS.Request(ctx, agent, map[string]any{"func": "backup_capabilities"}, 5*time.Second)
-		if caps, ok := reply.(map[string]any); err == nil && ok && caps["backup_vss"] == true {
-			return nil
-		}
+	if mode != "required" || s.NATS == nil {
+		return fiber.NewError(409, "VSS ist nicht verfügbar: unbekannter Modus oder Agent-Messaging ist nicht konfiguriert. Kein Rückfall auf Live-Dateien.")
 	}
-	return fiber.NewError(409, "VSS benötigt einen erreichbaren Windows-Agenten mit Diskshadow und backup_vss-Unterstützung. Bitte Agent aktualisieren; kein Rückfall auf Live-Dateien.")
+	reply, err := s.NATS.Request(ctx, agent, map[string]any{"func": "backup_capabilities"}, 5*time.Second)
+	caps, ok := reply.(map[string]any)
+	if err != nil || !ok {
+		return fiber.NewError(409, "Der Agent hat die Fähigkeitsabfrage nicht beantwortet: nicht erreichbar oder zu alt für backup_capabilities. Agent prüfen oder aktualisieren; kein Rückfall auf Live-Dateien.")
+	}
+	if caps["backup_vss"] != true {
+		return fiber.NewError(409, "Der Agent meldet keinen VSS-Requester. Auf Windows Server fehlt diskshadow.exe, auf Windows 10/11 Windows PowerShell für Win32_ShadowCopy. Mit windows/vss-readiness.ps1 auf dem Gerät prüfen; kein Rückfall auf Live-Dateien.")
+	}
+	return nil
 }
 
 type backupVSSResult struct {

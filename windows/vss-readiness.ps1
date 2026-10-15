@@ -50,28 +50,22 @@ $ErrorActionPreference = 'Stop'
 function Get-VssVerdict {
     param(
         [bool]$DiskshadowPresent,
+        [bool]$PowerShellPresent,   # Windows PowerShell fuer Win32_ShadowCopy
         [int]$ProductType,          # 1 = Workstation, 2/3 = Server
         [string]$AgentServiceState, # '' = Dienst nicht vorhanden
         [string]$VssStartMode,
         [string]$VssState,
         [string]$SwprvStartMode
     )
-    if (-not $DiskshadowPresent) {
-        if ($ProductType -eq 1) {
-            return [pscustomobject]@{
-                Capable = $false
-                Exit    = 2
-                Cause   = 'diskshadow-missing-client'
-                Message = 'diskshadow.exe fehlt und ist auf Windows 10/11 nicht nachinstallierbar.'
-                Fix     = 'Agent-Update hilft nicht. Entweder das Profil auf einen Windows-Server-Rechner legen oder im Agenten einen VSS-Pfad ohne diskshadow ergaenzen (Win32_ShadowCopy oder VSS-COM-API).'
-            }
-        }
+    $requester = 'none'
+    if ($DiskshadowPresent) { $requester = 'diskshadow' } elseif ($PowerShellPresent) { $requester = 'powershell' }
+    if ($requester -eq 'none') {
         return [pscustomobject]@{
             Capable = $false
             Exit    = 2
-            Cause   = 'diskshadow-missing-server'
-            Message = 'diskshadow.exe fehlt auf einer Server-Edition.'
-            Fix     = 'Windows-Feature Windows-Server-Backup pruefen bzw. Systemdateien reparieren (DISM /Online /Cleanup-Image /RestoreHealth; sfc /scannow).'
+            Cause   = 'no-requester'
+            Message = 'Weder diskshadow.exe noch Windows PowerShell vorhanden; der Agent kann keine Schattenkopie anlegen.'
+            Fix     = 'Windows PowerShell 5.1 wiederherstellen oder das Profil auf ein anderes Geraet legen.'
         }
     }
     if ($VssStartMode -eq 'Disabled' -or $SwprvStartMode -eq 'Disabled') {
@@ -101,6 +95,19 @@ function Get-VssVerdict {
             Fix     = 'Dieses Skript mit -Apply ausfuehren oder den Dienst starten.'
         }
     }
+    if ($requester -eq 'powershell') {
+        $fix = 'Agent-Build mit Win32_ShadowCopy-Pfad verwenden; danach laeuft vss_mode=required ohne weitere Schritte. Meldet das RMM danach weiter 409, ist der Agent aelter als dieser Pfad.'
+        if ($ProductType -ne 1) {
+            $fix += ' Auf einer Server-Edition sollte diskshadow.exe vorhanden sein: Systemdateien pruefen (DISM /Online /Cleanup-Image /RestoreHealth; sfc /scannow).'
+        }
+        return [pscustomobject]@{
+            Capable = $false
+            Exit    = 1
+            Cause   = 'shadow-via-powershell'
+            Message = 'diskshadow.exe fehlt. Auf Windows 10/11 ist das normal, denn es ist eine Server-Komponente; VSS bleibt ueber Win32_ShadowCopy nutzbar.'
+            Fix     = $fix
+        }
+    }
     return [pscustomobject]@{
         Capable = $true
         Exit    = 0
@@ -112,13 +119,14 @@ function Get-VssVerdict {
 
 function Invoke-SelfTest {
     $cases = @(
-        @{ Name = 'Client ohne diskshadow'; Args = @{ DiskshadowPresent = $false; ProductType = 1; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'diskshadow-missing-client'; Exit = 2 },
-        @{ Name = 'Server ohne diskshadow'; Args = @{ DiskshadowPresent = $false; ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'diskshadow-missing-server'; Exit = 2 },
-        @{ Name = 'VSS deaktiviert';       Args = @{ DiskshadowPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Disabled'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'vss-service-disabled'; Exit = 1 },
-        @{ Name = 'swprv deaktiviert';     Args = @{ DiskshadowPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Disabled' }; Cause = 'vss-service-disabled'; Exit = 1 },
-        @{ Name = 'Agent fehlt';           Args = @{ DiskshadowPresent = $true;  ProductType = 3; AgentServiceState = '';        VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'agent-missing'; Exit = 1 },
-        @{ Name = 'Agent gestoppt';        Args = @{ DiskshadowPresent = $true;  ProductType = 3; AgentServiceState = 'Stopped'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'agent-stopped'; Exit = 1 },
-        @{ Name = 'Server bereit';         Args = @{ DiskshadowPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Running'; SwprvStartMode = 'Manual' }; Cause = 'ok'; Exit = 0 }
+        @{ Name = 'Client ohne diskshadow';  Args = @{ DiskshadowPresent = $false; PowerShellPresent = $true;  ProductType = 1; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'shadow-via-powershell'; Exit = 1 },
+        @{ Name = 'Server ohne diskshadow';  Args = @{ DiskshadowPresent = $false; PowerShellPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'shadow-via-powershell'; Exit = 1 },
+        @{ Name = 'Kein Requester';          Args = @{ DiskshadowPresent = $false; PowerShellPresent = $false; ProductType = 1; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'no-requester'; Exit = 2 },
+        @{ Name = 'VSS deaktiviert';         Args = @{ DiskshadowPresent = $true;  PowerShellPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Disabled'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'vss-service-disabled'; Exit = 1 },
+        @{ Name = 'swprv deaktiviert';       Args = @{ DiskshadowPresent = $true;  PowerShellPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Disabled' }; Cause = 'vss-service-disabled'; Exit = 1 },
+        @{ Name = 'Agent fehlt';             Args = @{ DiskshadowPresent = $true;  PowerShellPresent = $true;  ProductType = 3; AgentServiceState = '';        VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'agent-missing'; Exit = 1 },
+        @{ Name = 'Agent gestoppt';          Args = @{ DiskshadowPresent = $true;  PowerShellPresent = $true;  ProductType = 3; AgentServiceState = 'Stopped'; VssStartMode = 'Manual'; VssState = 'Stopped'; SwprvStartMode = 'Manual' }; Cause = 'agent-stopped'; Exit = 1 },
+        @{ Name = 'Server bereit';           Args = @{ DiskshadowPresent = $true;  PowerShellPresent = $true;  ProductType = 3; AgentServiceState = 'Running'; VssStartMode = 'Manual'; VssState = 'Running'; SwprvStartMode = 'Manual' }; Cause = 'ok'; Exit = 0 }
     )
     $failed = 0
     foreach ($case in $cases) {
@@ -162,6 +170,17 @@ function Resolve-Diskshadow {
     return ''
 }
 
+function Resolve-WindowsPowerShell {
+    # Der Agent ruft powershell.exe; pwsh 7 zaehlt hier nicht.
+    foreach ($candidate in @(
+        (Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'),
+        (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    )) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return ''
+}
+
 function Get-AgentVersion {
     $exe = Join-Path ${env:ProgramFiles} 'TacticalAgent\tacticalrmm.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return '' }
@@ -171,6 +190,7 @@ function Get-AgentVersion {
 try {
     $os = Get-CimInstance Win32_OperatingSystem
     $diskshadow = Resolve-Diskshadow
+    $windowsPowerShell = Resolve-WindowsPowerShell
     $vss = Get-ServiceFacts -Name 'VSS'
     $swprv = Get-ServiceFacts -Name 'swprv'
     $agent = Get-ServiceFacts -Name 'tacticalrmm'
@@ -194,7 +214,7 @@ try {
 
     $agentState = ''
     if ($agent.Present) { $agentState = $agent.State }
-    $verdict = Get-VssVerdict -DiskshadowPresent ([bool]$diskshadow) -ProductType ([int]$os.ProductType) `
+    $verdict = Get-VssVerdict -DiskshadowPresent ([bool]$diskshadow) -PowerShellPresent ([bool]$windowsPowerShell) -ProductType ([int]$os.ProductType) `
         -AgentServiceState $agentState -VssStartMode $vss.StartMode -VssState $vss.State -SwprvStartMode $swprv.StartMode
 
     $writersFailed = @()
@@ -233,6 +253,7 @@ try {
         build          = $os.Version
         product_type   = [int]$os.ProductType
         diskshadow     = $diskshadow
+        powershell     = $windowsPowerShell
         vss_service    = "$($vss.State)/$($vss.StartMode)"
         swprv_service  = "$($swprv.State)/$($swprv.StartMode)"
         agent_service  = $agentServiceLabel
