@@ -27,7 +27,9 @@ func readFile(t *testing.T, path string) string {
 func fakeTools(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_TIMESTAMP_URL", "QDT_TEST_FAIL", "CC"} {
+	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_TIMESTAMP_URL",
+		"QDT_CODESIGN_PKCS11_MODULE", "QDT_CODESIGN_PKCS11_CERT", "QDT_CODESIGN_PKCS11_KEY",
+		"QDT_CODESIGN_PKCS11_PROVIDER", "QDT_CODESIGN_PKCS11_ENGINE", "QDT_TEST_FAIL", "CC"} {
 		t.Setenv(key, "")
 	}
 	script := `#!/bin/sh
@@ -281,5 +283,123 @@ func TestCLISNMPProbeBuilds(t *testing.T) {
 	calls := readFile(t, filepath.Join(dir, "calls"))
 	if strings.Count(calls, "./cmd/snmp-probe") != 6 || strings.Count(calls, "-mod=readonly") != 12 {
 		t.Fatal("unexpected snmp probe build commands")
+	}
+}
+
+// tokenSigningFiles configures a hardware-token signing setup: PIN file plus
+// the PKCS#11 module and provider as real files, like a SafeNet eToken driven
+// through OpenSC and libp11.
+func tokenSigningFiles(t *testing.T, dir string) {
+	t.Helper()
+	for key, name := range map[string]string{
+		"QDT_CODESIGN_PASSWORD_FILE":   "pin",
+		"QDT_CODESIGN_PKCS11_MODULE":   "opensc-pkcs11.so",
+		"QDT_CODESIGN_PKCS11_PROVIDER": "pkcs11prov.dylib",
+	} {
+		path := filepath.Join(dir, name)
+		writeFile(t, path, "never-in-argv", 0o600)
+		t.Setenv(key, path)
+	}
+	t.Setenv("QDT_CODESIGN_PKCS11_CERT", "pkcs11:token=QDT;id=%00%01;type=cert")
+	t.Setenv("QDT_CODESIGN_TIMESTAMP_URL", "https://timestamp.example.test")
+}
+
+func TestTokenSigningConfiguration(t *testing.T) {
+	dir := fakeTools(t)
+	tokenSigningFiles(t, dir)
+	config, err := loadSigningConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The key URI is derived from the certificate on the same token.
+	if config.keyURI != "pkcs11:token=QDT;id=%00%01;type=private" {
+		t.Fatalf("key URI %q", config.keyURI)
+	}
+	args := strings.Join(config.keyArgs(), " ")
+	for _, want := range []string{"-pkcs11module " + config.module, "-pkcs11cert " + config.certURI, "-key " + config.keyURI, "-provider " + config.provider} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("key arguments %q miss %q", args, want)
+		}
+	}
+	if strings.Contains(args, "-pkcs12") {
+		t.Fatal("token mode must not pass a PFX")
+	}
+
+	// A token cannot be combined with a PFX.
+	t.Setenv("QDT_CODESIGN_PFX", filepath.Join(dir, "certificate.pfx"))
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("PFX and token accepted together")
+	}
+	t.Setenv("QDT_CODESIGN_PFX", "")
+
+	// Neither provider nor engine: osslsigncode could not reach the token.
+	t.Setenv("QDT_CODESIGN_PKCS11_PROVIDER", "")
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("token without provider or engine accepted")
+	}
+	t.Setenv("QDT_CODESIGN_PKCS11_ENGINE", "pkcs11")
+	if config, err := loadSigningConfig(); err != nil {
+		t.Fatal(err)
+	} else if args := strings.Join(config.keyArgs(), " "); !strings.Contains(args, "-engine pkcs11 -login") {
+		t.Fatalf("engine login missing: %q", args)
+	}
+	t.Setenv("QDT_CODESIGN_PKCS11_ENGINE", "")
+	t.Setenv("QDT_CODESIGN_PKCS11_PROVIDER", filepath.Join(dir, "pkcs11prov.dylib"))
+
+	// Incomplete or malformed token configuration must fail closed.
+	for key, value := range map[string]string{
+		"QDT_CODESIGN_PKCS11_CERT":   "",
+		"QDT_CODESIGN_PASSWORD_FILE": "",
+		"QDT_CODESIGN_PKCS11_MODULE": "",
+	} {
+		previous := os.Getenv(key)
+		t.Setenv(key, value)
+		if _, err := loadSigningConfig(); err == nil {
+			t.Fatalf("missing %s accepted", key)
+		}
+		t.Setenv(key, previous)
+	}
+	for _, uri := range []string{"/etc/cert.pem", "file:cert", "pkcs11:id=%00%01;type=cert\n"} {
+		t.Setenv("QDT_CODESIGN_PKCS11_CERT", uri)
+		if _, err := loadSigningConfig(); err == nil {
+			t.Fatalf("invalid certificate URI accepted: %q", uri)
+		}
+	}
+	t.Setenv("QDT_CODESIGN_PKCS11_CERT", "pkcs11:token=QDT;id=%00%01;type=cert")
+	t.Setenv("QDT_CODESIGN_PKCS11_MODULE", dir)
+	if _, err := loadSigningConfig(); err == nil {
+		t.Fatal("non-file PKCS#11 module accepted")
+	}
+}
+
+func TestTokenSigningBuild(t *testing.T) {
+	dir := fakeTools(t)
+	tokenSigningFiles(t, dir)
+	config, err := loadSigningConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "artifacts")
+	if err := os.Mkdir(output, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := buildAgent(dir, output, "windows", "amd64", buildConfig{signing: config}); err != nil {
+		t.Fatal(err)
+	}
+	published := filepath.Join(output, "qdt-rmm-agent-windows-amd64.exe")
+	if readFile(t, published) != "signed" {
+		t.Fatal("artifact was not signed")
+	}
+	calls := readFile(t, filepath.Join(dir, "calls"))
+	if strings.Contains(calls, "never-in-argv") {
+		t.Fatal("token PIN exposed in argv")
+	}
+	for _, want := range []string{"-pkcs11module\n", "-pkcs11cert\n", "-key\n", "-provider\n", "-readpass\n" + config.password + "\n"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("signing call misses %q", want)
+		}
+	}
+	if strings.Contains(calls, "-pkcs12\n") {
+		t.Fatal("token build passed a PFX")
 	}
 }
