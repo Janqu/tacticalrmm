@@ -1,89 +1,84 @@
 <template>
-  <q-dialog
-    :model-value="modelValue"
-    @update:model-value="(val) => emit('update:modelValue', val)"
-    persistent
-  >
-    <Card style="min-width: 420px; max-width: 480px">
-      <CardHeader class="pb-0">
-        <div class="text-subtitle1">
-          {{ row.name ? "Edit" : "Create" }}
-          <span v-if="row.type === 'REG_DWORD'">DWORD (32-bit) Value</span>
-          <span v-else-if="row.type === 'REG_QWORD'">QWORD (64-bit) Value</span>
-          <span v-else-if="row.type === 'REG_MULTI_SZ'">Multi-String</span>
-          <span v-else>String</span>
-        </div>
-      </CardHeader>
+  <Card style="min-width: 420px; max-width: 480px">
+    <CardHeader class="pb-0">
+      <div class="text-subtitle1">
+        {{ row.name ? "Edit" : "Create" }}
+        <span v-if="row.type === 'REG_DWORD'">DWORD (32-bit) Value</span>
+        <span v-else-if="row.type === 'REG_QWORD'">QWORD (64-bit) Value</span>
+        <span v-else-if="row.type === 'REG_MULTI_SZ'">Multi-String</span>
+        <span v-else>String</span>
+      </div>
+    </CardHeader>
 
-      <CardContent class="pb-0">
-        <div class="text-body2 mb-1">Value name:</div>
-        <q-input
-          v-model="localRow.name"
-          ref="nameInputRef"
-          dense
-          outlined
-          :readonly="!!row.name"
-          :disable="!!row.name"
-          :autofocus="!row.name"
-          :rules="[(val) => !!val || 'Name is required']"
-          lazy-rules
-          class="pb-2"
-        />
-      </CardContent>
-      <CardFooter>
-        <div class="text-body2 mb-2">Value data:</div>
-        <q-input
-          v-if="row.type === 'REG_MULTI_SZ'"
-          v-model="multiStringData"
-          type="textarea"
-          dense
-          outlined
-          :autofocus="!!row.name"
-        />
-        <div
-          v-else-if="row.type === 'REG_DWORD' || row.type === 'REG_QWORD'"
-          class="row items-start gap-6"
-        >
-          <div class="col-7">
-            <q-input
-              v-model="formattedValue"
-              dense
-              outlined
-              autofocus
-              :input-class="localBase === 'hex' ? 'text-uppercase' : ''"
-              :error="!!numericError"
-              :error-message="numericError"
-              @keypress="onKeyPress"
-            />
-          </div>
-          <div class="col-5 py-0">
-            <div class="text-body2 mb-1">Base</div>
-            <q-option-group
-              v-model="localBase"
-              :options="[
-                { label: 'Hexadecimal', value: 'hex' },
-                { label: 'Decimal', value: 'dec' },
-              ]"
-              type="radio"
-              dense
-              inline
-              class="gap-2"
-            />
-          </div>
+    <CardContent class="pb-0">
+      <div class="text-body2 mb-1">Value name:</div>
+      <q-input
+        v-model="localRow.name"
+        ref="nameInputRef"
+        dense
+        outlined
+        :readonly="!!row.name"
+        :disable="!!row.name"
+        :autofocus="!row.name"
+        :rules="[(val) => !!val || 'Name is required']"
+        lazy-rules
+        class="pb-2"
+      />
+    </CardContent>
+    <CardFooter>
+      <div class="text-body2 mb-2">Value data:</div>
+      <q-input
+        v-if="row.type === 'REG_MULTI_SZ'"
+        v-model="multiStringData"
+        type="textarea"
+        dense
+        outlined
+        :autofocus="!!row.name"
+      />
+      <div
+        v-else-if="row.type === 'REG_DWORD' || row.type === 'REG_QWORD'"
+        class="row items-start gap-6"
+      >
+        <div class="col-7">
+          <q-input
+            v-model="formattedValue"
+            dense
+            outlined
+            autofocus
+            :input-class="localBase === 'hex' ? 'text-uppercase' : ''"
+            :error="!!numericError"
+            :error-message="numericError"
+            @keypress="onKeyPress"
+          />
         </div>
-        <q-input v-else v-model="stringValue" dense outlined autofocus />
-      </CardFooter>
-      <CardFooter class="gap-2 justify-end">
-        <UiButton variant="default" @click="onSave" :loading="isSaving" :disable="isSaving">OK</UiButton>
-        <UiButton variant="ghost" v-close-popup  :disable="isSaving">Cancel</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+        <div class="col-5 py-0">
+          <div class="text-body2 mb-1">Base</div>
+          <q-option-group
+            v-model="localBase"
+            :options="[
+              { label: 'Hexadecimal', value: 'hex' },
+              { label: 'Decimal', value: 'dec' },
+            ]"
+            type="radio"
+            dense
+            inline
+            class="gap-2"
+          />
+        </div>
+      </div>
+      <q-input v-else v-model="stringValue" dense outlined autofocus />
+    </CardFooter>
+    <CardFooter class="gap-2 justify-end">
+      <UiButton variant="default" @click="onSave" :loading="isSaving" :disable="isSaving">OK</UiButton>
+      <UiButton variant="ghost" @click="onDialogCancel" :disable="isSaving">Cancel</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import { QInput } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { RegistryValue } from "@/types/agents";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
@@ -92,14 +87,10 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 const props = defineProps<{
-  modelValue: boolean;
   row: RegistryValue;
 }>();
 
-const emit = defineEmits<{
-  (e: "update:modelValue", value: boolean): void;
-  (e: "save", row: RegistryValue & { base?: "hex" | "dec" }): void;
-}>();
+const { onDialogOK, onDialogCancel } = useDialogComponent();
 
 const nameInputRef = ref();
 const numericError = ref<string>("");
@@ -231,12 +222,11 @@ async function onSave() {
     } else if (typeof stringValue.value === "string") {
       updatedData = stringValue.value;
     }
-    await emit("save", {
+    onDialogOK({
       ...localRow.value,
       data: updatedData,
       base: localBase.value,
     });
-    emit("update:modelValue", false);
   } finally {
     isSaving.value = false;
   }

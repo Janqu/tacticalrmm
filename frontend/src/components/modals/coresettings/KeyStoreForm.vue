@@ -1,50 +1,49 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="width: 60vw">
-      <q-bar>
-        {{ title }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+  <Card class="q-dialog-plugin" style="width: 60vw">
+    <q-bar>
+      {{ title }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <q-form @submit="submit">
+        <!-- name -->       <CardHeader>
+        <q-input
+          label="Name"
+          outlined
+          dense
+          v-model="localKey.name"
+          :rules="[(val) => !!val || '*Required']"
+        />
+      </CardHeader>
+
+        <!-- value -->       <CardFooter>
+        <q-input
+          label="Value"
+          outlined
+          dense
+          v-model="localKey.value"
+          :type="isPwd ? 'password' : 'text'"
+          :rules="[(val) => !!val || '*Required']"
+          ><template v-slot:append>
+            <component :is="isPwd ? 'visibility_off' : 'visibility'" class="cursor-pointer" @click="isPwd = !isPwd" />
           </template>
-        </Tooltip>
-      </q-bar>
-      <q-form @submit="submit">
-          <!-- name -->       <CardHeader>
-          <q-input
-            label="Name"
-            outlined
-            dense
-            v-model="localKey.name"
-            :rules="[(val) => !!val || '*Required']"
-          />
-        </CardHeader>
+        </q-input>
+      </CardFooter>
 
-          <!-- value -->       <CardFooter>
-          <q-input
-            label="Value"
-            outlined
-            dense
-            v-model="localKey.value"
-            :type="isPwd ? 'password' : 'text'"
-            :rules="[(val) => !!val || '*Required']"
-            ><template v-slot:append>
-              <component :is="isPwd ? 'visibility_off' : 'visibility'" class="cursor-pointer" @click="isPwd = !isPwd" />
-            </template>
-          </q-input>
-        </CardFooter>
-
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" type="submit">Submit</UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+        <UiButton variant="ghost" type="submit">Submit</UiButton>
+      </CardFooter>
+    </q-form>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import mixins from "@/mixins/mixins";
 
 import Tooltip from "@/components/ui/Tooltip.vue";
@@ -61,9 +60,13 @@ export default {
  CardHeader, CardFooter,
  Card, Tooltip },
   name: "KeyStoreForm",
-  emits: ["hide", "ok", "cancel"],
+  emits: ["ok", "hide"],
   mixins: [mixins],
   props: { globalKey: Object },
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       isPwd: true,
@@ -94,7 +97,7 @@ export default {
           .put(`/core/keystore/${data.id}/`, data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess("Key was edited!");
           })
           .catch(() => {
@@ -105,26 +108,13 @@ export default {
           .post("/core/keystore/", data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess("Key was added!");
           })
           .catch(() => {
             this.$q.loading.hide();
           });
       }
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
-    onOk() {
-      this.$emit("ok");
-      this.hide();
     },
   },
   mounted() {

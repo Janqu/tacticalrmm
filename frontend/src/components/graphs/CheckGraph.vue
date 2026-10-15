@@ -1,44 +1,43 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="min-width: 80vw; min-height: 65vh; overflow-x: hidden">
-      <q-bar>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getChartData" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>
-        {{ title }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <div class="row">
-        <span v-if="!showChart" class="q-pa-md">No Data</span>
-        <q-space />
-        <q-select
-          v-model="timeFilter"
-          emit-value
-          map-options
-          style="width: 200px"
-          :options="timeFilterOptions"
-          outlined
-          dense
-          class="q-pr-md q-pt-md"
-          @update:model-value="getChartData"
-        />
-      </div>
-      <div v-if="showChart" class="q-pt-md q-px-md">
-        <LineChart
-          :series="chartSeries"
-          :name="seriesName"
-          :height="chartHeight"
-          :y-min="yMin"
-          :y-max="yMax"
-        />
-      </div>
-    </Card>
-  </q-dialog>
+  <Card class="q-dialog-plugin" style="min-width: 80vw; min-height: 65vh; overflow-x: hidden">
+    <q-bar>
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getChartData" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>
+      {{ title }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <div class="row">
+      <span v-if="!showChart" class="q-pa-md">No Data</span>
+      <q-space />
+      <q-select
+        v-model="timeFilter"
+        emit-value
+        map-options
+        style="width: 200px"
+        :options="timeFilterOptions"
+        outlined
+        dense
+        class="q-pr-md q-pt-md"
+        @update:model-value="getChartData"
+      />
+    </div>
+    <div v-if="showChart" class="q-pt-md q-px-md">
+      <LineChart
+        :series="chartSeries"
+        :name="seriesName"
+        :height="chartHeight"
+        :y-min="yMin"
+        :y-max="yMax"
+      />
+    </div>
+  </Card>
 </template>
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import LineChart from "@/components/ui/LineChart.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import Card from "@/components/ui/Card.vue";
@@ -46,7 +45,7 @@ import UiButton from "@/components/ui/Button.vue";
 
 export default {
   name: "CheckGraph",
-  emits: ["hide", "ok", "cancel"],
+  emits: ["ok", "hide"],
   components: {
 
 
@@ -54,10 +53,14 @@ export default {
 
     Card,
     LineChart,
-  
+
     Tooltip,},
   props: {
     check: !Object,
+  },
+  setup() {
+    const { onDialogHide } = useDialogComponent();
+    return { onDialogHide };
   },
   data() {
     return {
@@ -127,15 +130,6 @@ export default {
         .catch(() => {
           this.$q.loading.hide();
         });
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
     },
   },
   mounted() {

@@ -1,65 +1,48 @@
 <template>
-  <q-dialog v-model="localModel" persistent>
-    <q-card :style="{ minWidth: '320px', maxWidth: '500px' }">
-      <q-card-section class="text-subtitle1 text-bold">
-        {{ title }}
-      </q-card-section>
-
-      <q-card-section class="row items-center q-gutter-sm flex-nowrap">
-        <q-icon v-if="icon" :name="icon" :color="iconColor" size="32px" />
-        <div>{{ message }}</div>
-      </q-card-section>
-
-      <q-separator />
-
-      <q-card-actions align="right">
-        <template v-if="type === 'confirm'">
-          <q-btn flat label="Yes" color="primary" @click="confirmAction" />
-          <q-btn flat label="No" color="primary" v-close-popup />
-        </template>
-        <template v-else>
-          <q-btn flat label="OK" color="primary" @click="closeDialog" />
-        </template>
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
+  <Card style="min-width: 320px; max-width: 500px">
+    <CardHeader class="text-base font-semibold tracking-tight">
+      {{ title }}
+    </CardHeader>
+    <CardContent class="row items-center gap-3 flex-nowrap">
+      <component
+        v-if="icon"
+        :is="icon"
+        :size="32"
+        :class="iconColor ? '' : 'text-muted-foreground'"
+        :style="iconColor ? { color: iconColor } : undefined"
+      />
+      <div>{{ message }}</div>
+    </CardContent>
+    <Separator />
+    <CardFooter class="justify-end">
+      <template v-if="type === 'confirm'">
+        <UiButton variant="ghost" @click="onDialogCancel">No</UiButton>
+        <UiButton variant="default" @click="onDialogOK">Yes</UiButton>
+      </template>
+      <template v-else>
+        <UiButton variant="default" @click="onDialogOK">OK</UiButton>
+      </template>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import type { Component } from "vue";
+import { useDialogComponent } from "@/composables/dialog";
+import Card from "@/components/ui/Card.vue";
+import CardContent from "@/components/ui/CardContent.vue";
+import CardFooter from "@/components/ui/CardFooter.vue";
+import CardHeader from "@/components/ui/CardHeader.vue";
+import Separator from "@/components/ui/Separator.vue";
+import UiButton from "@/components/ui/Button.vue";
 
-const props = defineProps<{
-  modelValue: boolean;
+defineProps<{
   title: string;
   message: string;
   type?: "warning" | "confirm";
-  icon?: string;
+  icon?: Component;
   iconColor?: string;
 }>();
 
-const emit = defineEmits(["update:modelValue", "confirm"]);
-const localModel = ref(props.modelValue);
-watch(
-  () => props.modelValue,
-  (val) => {
-    localModel.value = val;
-  },
-);
-watch(localModel, (val) => {
-  emit("update:modelValue", val);
-});
-
-function closeDialog() {
-  localModel.value = false;
-}
-function confirmAction() {
-  emit("confirm");
-  closeDialog();
-}
+const { onDialogOK, onDialogCancel } = useDialogComponent();
 </script>
-
-<style scoped>
-.flex-nowrap {
-  flex-wrap: nowrap;
-}
-</style>

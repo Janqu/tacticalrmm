@@ -536,17 +536,14 @@ export default {
         });
     },
     showAlertTemplateAdd(policy) {
-      this.$q
-        .dialog({
-          component: AlertTemplateAdd,
-          componentProps: {
-            type: "policy",
-            object: policy,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(AlertTemplateAdd, {
+        componentProps: {
+          type: "policy",
+          object: policy,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showPatchPolicyForm(policy) {
       openDialog(DialogWrapper, {

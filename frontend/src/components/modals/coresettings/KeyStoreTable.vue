@@ -60,6 +60,7 @@
 <script>
 import KeyStoreForm from "@/components/modals/coresettings/KeyStoreForm.vue";
 import mixins from "@/mixins/mixins";
+import { openDialog } from "@/composables/dialog";
 import Separator from "@/components/ui/Separator.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2 } from "lucide-vue-next"
@@ -117,25 +118,18 @@ export default {
         });
     },
     addKey() {
-      this.$q
-        .dialog({
-          component: KeyStoreForm,
-        })
-        .onOk(() => {
-          this.getKeyStore();
-        });
+      openDialog(KeyStoreForm).onOk(() => {
+        this.getKeyStore();
+      });
     },
     editKey(key) {
-      this.$q
-        .dialog({
-          component: KeyStoreForm,
-          componentProps: {
-            globalKey: key,
-          },
-        })
-        .onOk(() => {
-          this.getKeyStore();
-        });
+      openDialog(KeyStoreForm, {
+        componentProps: {
+          globalKey: key,
+        },
+      }).onOk(() => {
+        this.getKeyStore();
+      });
     },
     deleteKey(key) {
       this.$q
