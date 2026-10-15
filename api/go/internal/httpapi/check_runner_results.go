@@ -60,7 +60,7 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 			return err
 		}
 		prior := checkEvaluationState{Severity: checkResultText(check["alert_severity"])}
-		if prior.Severity == "" || slices.Contains([]string{"memory", "cpuload", "diskspace", "script"}, checkResultText(check["check_type"])) {
+		if prior.Severity == "" || slices.Contains([]string{"memory", "cpuload", "diskspace", "script", "hardware"}, checkResultText(check["check_type"])) {
 			prior.Severity = "warning"
 		}
 		if resultID != 0 {
@@ -69,6 +69,10 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 				return err
 			}
 			prior.FailCount = checkResultInt(result["fail_count"])
+			if extra, ok := result["extra_details"].(map[string]any); ok {
+				raw, _ := json.Marshal(extra["hardware"])
+				_ = json.Unmarshal(raw, &prior.Hardware)
+			}
 			if severity := checkResultText(result["alert_severity"]); severity != "" {
 				prior.Severity = severity
 			}
@@ -85,6 +89,12 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		}
 		for _, v := range checkResultArray(check["success_return_codes"]) {
 			config.SuccessReturnCodes = append(config.SuccessReturnCodes, int64(checkResultInt(v)))
+		}
+		if config.Type == "hardware" {
+			config.Hardware, err = hardwareConfigFrom(check["hardware_config"])
+			if err != nil {
+				return err
+			}
 		}
 		evaluation, err := evaluateCheckResult(config, prior, input)
 		if err != nil {
@@ -189,6 +199,11 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 			return false, false, err
 		}
 		if status == "passing" && len(open) > 0 {
+			if check["check_type"] == "hardware" {
+				if err := tx.Table("alerts_alert").Where("id IN ?", open).Update("message", fmt.Sprintf("%s · %s", agent["hostname"], updates["more_info"])).Error; err != nil {
+					return false, false, err
+				}
+			}
 			if err := tx.Table("alerts_alert").Where("id IN ?", open).Updates(map[string]any{"resolved": true, "resolved_on": now, "snoozed": false, "snooze_until": nil}).Error; err != nil {
 				return false, false, err
 			}
@@ -199,15 +214,21 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 				if err := s.enqueueMatrixAlert(tx, id, true); err != nil {
 					return false, false, err
 				}
+				if err := s.enqueueSMSAlert(tx, id, true); err != nil {
+					return false, false, err
+				}
+				if err := s.enqueueAlertAction(tx, id, true); err != nil {
+					return false, false, err
+				}
 			}
-			external := (matrix && !s.MatrixDeliveriesEnabled) || (flag("check_email_on_resolved") && !s.EmailDeliveriesEnabled) || flag("check_text_on_resolved") || resolvedActions
+			external := (matrix && !s.MatrixDeliveriesEnabled) || (flag("check_email_on_resolved") && !s.EmailDeliveriesEnabled) || (flag("check_text_on_resolved") && !s.SMSDeliveriesEnabled) || (resolvedActions && !s.AlertActionsEnabled)
 			limited, warn = limited || external, warn || external
 		} else if status == "failing" {
 			var matrixTransitions []int64
 			dashboard := check["dashboard_alert"] == true || flag("check_always_alert")
 			external := matrix || check["email_alert"] == true || check["text_alert"] == true || flag("check_always_email") || flag("check_always_text") || actions
 			severity := checkResultText(updates["alert_severity"])
-			if !slices.Contains([]string{"memory", "cpuload", "diskspace", "script"}, checkResultText(check["check_type"])) {
+			if !slices.Contains([]string{"memory", "cpuload", "diskspace", "script", "hardware"}, checkResultText(check["check_type"])) {
 				severity = checkResultText(check["alert_severity"])
 			}
 			if severity == "" {
@@ -236,6 +257,9 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 					return false, false, err
 				}
 				row := map[string]any{"agent_id": agentPK, "assigned_check_id": checkID, "alert_type": "check", "message": fmt.Sprintf("%s has a %s check: %s that failed.", agent["hostname"], check["check_type"], desc), "alert_time": now, "snoozed": false, "resolved": false, "severity": severity, "hidden": !visible}
+				if check["check_type"] == "hardware" {
+					row["message"] = fmt.Sprintf("%s · %s", agent["hostname"], updates["more_info"])
+				}
 				if err := tx.Table("alerts_alert").Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(row).Error; err != nil {
 					return false, false, err
 				}
@@ -249,6 +273,9 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 					return false, false, err
 				}
 				changes := map[string]any{"severity": severity}
+				if check["check_type"] == "hardware" {
+					changes["message"] = fmt.Sprintf("%s · %s", agent["hostname"], updates["more_info"])
+				}
 				if visible {
 					changes["hidden"] = false
 				}
@@ -265,8 +292,14 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 				if err := s.enqueueEmailAlert(tx, id, false); err != nil {
 					return false, false, err
 				}
+				if err := s.enqueueSMSAlert(tx, id, false); err != nil {
+					return false, false, err
+				}
+				if err := s.enqueueAlertAction(tx, id, false); err != nil {
+					return false, false, err
+				}
 			}
-			unavailable := (matrix && !s.MatrixDeliveriesEnabled) || ((check["email_alert"] == true || flag("check_always_email")) && !s.EmailDeliveriesEnabled) || check["text_alert"] == true || flag("check_always_text") || actions
+			unavailable := (matrix && !s.MatrixDeliveriesEnabled) || ((check["email_alert"] == true || flag("check_always_email")) && !s.EmailDeliveriesEnabled) || ((check["text_alert"] == true || flag("check_always_text")) && !s.SMSDeliveriesEnabled) || (actions && !s.AlertActionsEnabled)
 			limited = limited || unavailable
 			warn = warn || (unavailable && (priorFailures < threshold || priorFailures == 0))
 		}

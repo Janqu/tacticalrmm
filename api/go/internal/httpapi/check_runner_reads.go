@@ -29,7 +29,7 @@ func effectiveRunnableChecks(db *gorm.DB, id int64, agentID string) ([]int64, er
 		query = query.Or("ch.policy_id IN ?", policyIDs)
 	}
 	var all []inheritedCheck
-	if err := query.Select("ch.id,ch.agent_id,ch.policy_id,ch.check_type,ch.disk,ch.ip,ch.svc_name,ch.script_id,ch.log_name,ch.event_id,to_jsonb(sc.supported_platforms) AS platforms").Order("ch.id").Find(&all).Error; err != nil {
+	if err := query.Select("COALESCE(to_jsonb(ch)->'hardware_config'->>'kind','') AS hardware_kind,ch.id,ch.agent_id,ch.policy_id,ch.check_type,ch.disk,ch.ip,ch.svc_name,ch.script_id,ch.log_name,ch.event_id,to_jsonb(sc.supported_platforms) AS platforms").Order("ch.id").Find(&all).Error; err != nil {
 		return nil, err
 	}
 	direct := []inheritedCheck{}

@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 )
 
 type checkEvaluationConfig struct {
+	Hardware                                                hardwareCheckConfig
 	Type, Disk, FailWhen                                    string
 	ErrorThreshold, WarningThreshold, NumberOfEvents        int
 	InfoReturnCodes, WarningReturnCodes, SuccessReturnCodes []int64
 }
 
 type checkEvaluationState struct {
+	Hardware  hardwareResultDetails
 	History   []int
 	Severity  string
 	FailCount int
@@ -50,6 +53,8 @@ func evaluateCheckResult(check checkEvaluationConfig, prior checkEvaluationState
 	sample := func(value float64) { result.HistoryValue = &value }
 	status, severity := "passing", prior.Severity
 	switch check.Type {
+	case "hardware":
+		return evaluateHardwareCheck(check.Hardware, prior, payload["hardware"], time.Now().UTC())
 	case "cpuload", "memory":
 		var percent int
 		if err := read("percent", &percent); err != nil {

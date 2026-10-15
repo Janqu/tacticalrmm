@@ -11,6 +11,10 @@
         flat
       >
         <q-list dense style="min-width: 200px">
+          <q-item clickable v-close-popup @click="showCheckModal('hardware')">
+            <q-item-section side><HardDrive class="h-3 w-3" /></q-item-section>
+            <q-item-section>Hardware-Zustand</q-item-section>
+          </q-item>
           <q-item clickable v-close-popup @click="showCheckModal('diskspace')">
             <q-item-section side>
               <HardDrive class="h-3 w-3" />
@@ -122,6 +126,10 @@
             <!-- context menu -->
             <q-menu context-menu>
               <q-list dense style="min-width: 200px">
+          <q-item clickable v-close-popup @click="showCheckModal('hardware')">
+            <q-item-section side><HardDrive class="h-3 w-3" /></q-item-section>
+            <q-item-section>Hardware-Zustand</q-item-section>
+          </q-item>
                 <q-item
                   clickable
                   v-close-popup
@@ -223,6 +231,7 @@ import PolicyStatus from "@/components/automation/modals/PolicyStatus.vue";
 import DiskSpaceCheck from "@/components/checks/DiskSpaceCheck.vue";
 import PingCheck from "@/components/checks/PingCheck.vue";
 import CpuLoadCheck from "@/components/checks/CpuLoadCheck.vue";
+import HardwareCheck from "@/components/checks/HardwareCheck.vue";
 import MemCheck from "@/components/checks/MemCheck.vue";
 import WinSvcCheck from "@/components/checks/WinSvcCheck.vue";
 import ScriptCheck from "@/components/checks/ScriptCheck.vue";
@@ -460,6 +469,7 @@ export default {
       if (type === "diskspace") component = DiskSpaceCheck;
       else if (type === "memory") component = MemCheck;
       else if (type === "cpuload") component = CpuLoadCheck;
+      else if (type === "hardware") component = HardwareCheck;
       else if (type === "ping") component = PingCheck;
       else if (type === "winsvc") component = WinSvcCheck;
       else if (type === "eventlog") component = EventLogCheck;

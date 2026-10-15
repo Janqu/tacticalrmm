@@ -159,6 +159,12 @@ func checkDescription(row map[string]any, scriptName *string) (string, error) {
 		}
 	}
 	switch row["check_type"] {
+	case "hardware":
+		cfg, err := hardwareConfigFrom(row["hardware_config"])
+		if err != nil {
+			return "", err
+		}
+		return "Hardware: " + hardwareKinds[cfg.Kind], nil
 	case "diskspace":
 		return "Disk Space Check: Drive " + nullable(row["disk"]) + " - " + threshold, nil
 	case "cpuload":

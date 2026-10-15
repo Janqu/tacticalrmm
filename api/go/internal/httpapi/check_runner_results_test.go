@@ -47,6 +47,7 @@ func TestCheckResultsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
+		`ALTER TABLE checks_check ADD COLUMN hardware_config jsonb NOT NULL DEFAULT '{}'::jsonb`,
 		`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Status test',false,'{}')`,
 		`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Local',1,false,'{}')`,
 	} {
@@ -223,5 +224,6 @@ func TestCheckResultsPostgres(t *testing.T) {
 	choose(91)
 	exec("UPDATE alerts_alerttemplate SET exclude_workstations=true WHERE id=91")
 	choose(0)
+	hardwareCallbackIntegration(t,tx,agents[0].PK,ids[0],agents[0].Token)
 
 }

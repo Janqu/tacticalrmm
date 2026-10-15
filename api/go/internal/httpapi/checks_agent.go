@@ -17,17 +17,18 @@ func (s *Server) registerAgentCheckReads(app *fiber.App) {
 }
 
 type inheritedCheck struct {
-	ID        int64
-	Agent     *int64 `gorm:"column:agent_id"`
-	Policy    *int64 `gorm:"column:policy_id"`
-	Type      string `gorm:"column:check_type"`
-	Disk      *string
-	IP        *string
-	Service   *string `gorm:"column:svc_name"`
-	Script    *int64  `gorm:"column:script_id"`
-	LogName   *string
-	EventID   *int64
-	Platforms json.RawMessage
+	ID           int64
+	Agent        *int64 `gorm:"column:agent_id"`
+	Policy       *int64 `gorm:"column:policy_id"`
+	Type         string `gorm:"column:check_type"`
+	HardwareKind string
+	Disk         *string
+	IP           *string
+	Service      *string `gorm:"column:svc_name"`
+	Script       *int64  `gorm:"column:script_id"`
+	LogName      *string
+	EventID      *int64
+	Platforms    json.RawMessage
 }
 
 // selectInheritedChecks mirrors Policy.get_policy_checks: enforced policies,
@@ -52,6 +53,8 @@ func selectInheritedChecks(direct []inheritedCheck, byPolicy map[int64][]inherit
 	for _, ch := range candidates {
 		var parts []any
 		switch ch.Type {
+		case "hardware":
+			parts = []any{ch.HardwareKind}
 		case "diskspace":
 			if platform != "windows" {
 				continue
@@ -113,7 +116,7 @@ func selectInheritedChecks(direct []inheritedCheck, byPolicy map[int64][]inherit
 		}
 	}
 	out := []int64{}
-	for _, kind := range []string{"diskspace", "ping", "cpuload", "memory", "winsvc", "script", "eventlog"} {
+	for _, kind := range []string{"diskspace", "ping", "cpuload", "memory", "winsvc", "script", "eventlog", "hardware"} {
 		out = append(out, groups[kind]...)
 	}
 	return out, overridden, nil
@@ -147,7 +150,7 @@ func (s *Server) readAgentChecks(c fiber.Ctx) error {
 			query = query.Or("ch.policy_id IN ?", policyIDs)
 		}
 		all := []inheritedCheck{}
-		if err := query.Select("ch.id,ch.agent_id,ch.policy_id,ch.check_type,ch.disk,ch.ip,ch.svc_name,ch.script_id,ch.log_name,ch.event_id,to_jsonb(sc.supported_platforms) AS platforms").Order("ch.id").Find(&all).Error; err != nil {
+		if err := query.Select("COALESCE(to_jsonb(ch)->'hardware_config'->>'kind','') AS hardware_kind,ch.id,ch.agent_id,ch.policy_id,ch.check_type,ch.disk,ch.ip,ch.svc_name,ch.script_id,ch.log_name,ch.event_id,to_jsonb(sc.supported_platforms) AS platforms").Order("ch.id").Find(&all).Error; err != nil {
 			return err
 		}
 		direct := []inheritedCheck{}

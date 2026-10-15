@@ -35,6 +35,10 @@
           class="q-mr-md"
         >
           <q-list dense style="min-width: 200px">
+          <q-item clickable v-close-popup @click="showCheckModal('hardware')">
+            <q-item-section side><HardDrive class="h-3 w-3" /></q-item-section>
+            <q-item-section>Hardware-Zustand</q-item-section>
+          </q-item>
             <q-item
               v-if="agentPlatform === 'windows'"
               clickable
@@ -153,6 +157,10 @@
           <!-- context menu -->
           <q-menu context-menu>
             <q-list dense style="min-width: 200px">
+          <q-item clickable v-close-popup @click="showCheckModal('hardware')">
+            <q-item-section side><HardDrive class="h-3 w-3" /></q-item-section>
+            <q-item-section>Hardware-Zustand</q-item-section>
+          </q-item>
               <q-item
                 clickable
                 v-close-popup
@@ -293,7 +301,12 @@
           </q-td>
           <q-td v-else></q-td>
           <!-- status icon -->
-          <q-td v-if="Object.keys(props.row.check_result).length === 0"></q-td>
+          <q-td v-if="props.row.check_type === 'hardware'">
+            <q-badge :color="hardwareCheckStatus(props.row).tone" :text-color="hardwareCheckStatus(props.row).tone === 'warning' ? 'black' : 'white'" :label="hardwareCheckStatus(props.row).label">
+              <q-tooltip>{{ hardwareCheckStatus(props.row).summary }}</q-tooltip>
+            </q-badge>
+          </q-td>
+          <q-td v-else-if="Object.keys(props.row.check_result).length === 0"></q-td>
           <q-td v-else-if="props.row.check_result.status === 'passing'">
             <Tooltip :content="&quot;Passing&quot;">
               <template #trigger>
@@ -362,7 +375,7 @@
             >
             <span
               v-else-if="
-                ['diskspace', 'cpuload', 'memory'].includes(
+                ['diskspace', 'cpuload', 'memory', 'hardware'].includes(
                   props.row.check_type,
                 ) ||
                 (props.row.check_type === 'winsvc' && props.row.check_result.id)
@@ -392,6 +405,7 @@
 // composition imports
 import { ref, computed, watch, inject, onMounted } from "vue";
 import { useQuasar } from "quasar";
+import { hardwareCheckStatus } from "@/utils/hardwareChecks";
 import {
   updateCheck,
   removeCheck,
@@ -407,6 +421,7 @@ import { notifySuccess, notifyWarning } from "@/utils/notify";
 import DiskSpaceCheck from "@/components/checks/DiskSpaceCheck.vue";
 import MemCheck from "@/components/checks/MemCheck.vue";
 import CpuLoadCheck from "@/components/checks/CpuLoadCheck.vue";
+import HardwareCheck from "@/components/checks/HardwareCheck.vue";
 import PingCheck from "@/components/checks/PingCheck.vue";
 import WinSvcCheck from "@/components/checks/WinSvcCheck.vue";
 import EventLogCheck from "@/components/checks/EventLogCheck.vue";
@@ -857,6 +872,7 @@ export default {
       if (type === "diskspace") component = DiskSpaceCheck;
       else if (type === "memory") component = MemCheck;
       else if (type === "cpuload") component = CpuLoadCheck;
+      else if (type === "hardware") component = HardwareCheck;
       else if (type === "ping") component = PingCheck;
       else if (type === "winsvc") component = WinSvcCheck;
       else if (type === "eventlog") component = EventLogCheck;
@@ -885,6 +901,7 @@ export default {
 
     return {
       // reactive data
+      hardwareCheckStatus,
       checks,
       loading,
       pagination,
