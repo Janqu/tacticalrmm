@@ -11,23 +11,18 @@
         <div class="flex-1 min-w-0" />
         <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
       </div>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="remote-bg-tbl-sticky"
-        style="max-height: 65vh"
         :rows="filteredActions"
         :columns="columns"
         :visible-columns="visibleColumns"
-        :pagination="{ rowsPerPage: 0, sortBy: 'status', descending: false }"
+        sort-by="status"
         row-key="id"
-        virtual-scroll
-        :rows-per-page-options="[0]"
-        no-data-label="No Pending Actions"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        empty-message="No Pending Actions"
         :loading="loading"
+        row-class="cursor-pointer"
       >
         <template v-slot:top>
           <div class="flex-1 min-w-0" />
@@ -44,65 +39,59 @@
           />
         </template>
 
-        <template v-slot:body="props">
-          <q-tr class="cursor-pointer">
-            <q-menu context-menu auto-close>
-              <q-list dense>
-                <q-item
-                  :disable="
-                    props.row.status === 'completed' ||
-                    props.row.action_type === 'agentinstall'
-                  "
-                  clickable
-                  @click="cancelPendingAction(props.row)"
-                >
-                  <q-item-section side>
-                    <Trash2 class="h-3 w-3" />
-                  </q-item-section>
-                  <q-item-section>Cancel Action</q-item-section>
-                </q-item>
-                <Separator />
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <q-td v-if="props.row.action_type === 'schedreboot'">
-              <Power class="h-4 w-4" />
-            </q-td>
-            <q-td v-else-if="props.row.action_type === 'agentupdate'">
-              <RefreshCw class="h-4 w-4" />
-            </q-td>
-            <q-td v-else-if="props.row.action_type === 'chocoinstall'">
-              <Download class="h-4 w-4" />
-            </q-td>
-            <q-td v-if="props.row.status !== 'completed'">
-              <span v-if="props.row.action_type === 'agentupdate'">{{
-                getNextAgentUpdateTime()
-              }}</span>
-              <span v-else>{{
-                props.row.action_type === "schedreboot"
-                  ? formatDate(props.row.due)
-                  : props.row.due
-              }}</span>
-            </q-td>
-            <q-td v-else>Completed</q-td>
-            <q-td>{{ props.row.description }}</q-td>
-            <q-td v-if="!agent">{{ props.row.hostname }}</q-td>
-            <q-td v-if="!agent">{{ props.row.client }}</q-td>
-            <q-td v-if="!agent">{{ props.row.site }}</q-td>
-            <q-td
-              v-if="
-                props.row.action_type === 'chocoinstall' &&
-                props.row.status === 'completed'
-              "
-            >
-              <UiButton variant="default" size="sm" @click="showOutput(props.row.details.output)"><Eye class="h-4 w-4" />View output</UiButton>
-            </q-td>
-            <q-td v-else></q-td>
-          </q-tr>
+        <template #row-menu="{ row }">
+          <q-menu context-menu auto-close>
+            <q-list dense>
+              <q-item
+                :disable="
+                  row.status === 'completed' ||
+                  row.action_type === 'agentinstall'
+                "
+                clickable
+                @click="cancelPendingAction(row)"
+              >
+                <q-item-section side>
+                  <Trash2 class="h-3 w-3" />
+                </q-item-section>
+                <q-item-section>Cancel Action</q-item-section>
+              </q-item>
+              <Separator />
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+
+        <template #cell-type="{ row }">
+          <Power v-if="row.action_type === 'schedreboot'" class="h-4 w-4" />
+          <RefreshCw v-else-if="row.action_type === 'agentupdate'" class="h-4 w-4" />
+          <Download v-else-if="row.action_type === 'chocoinstall'" class="h-4 w-4" />
+        </template>
+
+        <template #cell-due="{ row }">
+          <template v-if="row.status !== 'completed'">
+            <span v-if="row.action_type === 'agentupdate'">{{
+              getNextAgentUpdateTime()
+            }}</span>
+            <span v-else>{{
+              row.action_type === "schedreboot"
+                ? formatDate(row.due)
+                : row.due
+            }}</span>
+          </template>
+          <template v-else>Completed</template>
+        </template>
+
+        <template #cell-details="{ row }">
+          <UiButton
+            v-if="row.action_type === 'chocoinstall' && row.status === 'completed'"
+            variant="default"
+            size="sm"
+            @click="showOutput(row.details.output)"
+          ><Eye class="h-4 w-4" />View output</UiButton>
+        </template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -122,7 +111,8 @@ import PreDialog from "@/components/ui/PreDialog.vue";
 import { useConfigStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 import Card from "@/components/ui/Card.vue";
-import { Trash2, Power, RefreshCw, Download } from "lucide-vue-next"
+import DataTable from "@/components/ui/DataTable.vue";
+import { Trash2, Power, RefreshCw, Download, Eye } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 // static data
@@ -164,7 +154,8 @@ const columns = [
 
 export default {
   components: {
-
+    DataTable,
+    Eye,
 
 
 

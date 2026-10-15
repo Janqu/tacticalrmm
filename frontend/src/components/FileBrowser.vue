@@ -19,26 +19,21 @@
 
                                
       <template #after>
-        <q-table
-          ref="tableRef"
+        <DataTable
           v-model:selected="selectedTableNodes"
           :rows="tableRows"
           :columns="tableColumns"
           :loading="loading"
           dense
-          no-data-label="Folder is Empty"
-          binary-state-sort
-          virtual-scroll
+          empty-message="Folder is Empty"
           selection="multiple"
           row-key="id"
-          :pagination="{ sortBy: 'type', descending: true }"
-          :rows-per-page-options="[0]"
-          :table-class="{
-            'table-bgcolor': !$q.dark.isActive,
-            'table-bgcolor-dark': $q.dark.isActive,
-          }"
-          :style="{ 'max-height': height }"
-          class="tbl-sticky"
+          sort-by="type"
+          descending
+          :page-size="0"
+          :page-size-options="[0, 50, 100]"
+          row-class="cursor-pointer"
+          @row-dblclick="doubleClickTableRow"
         >
           <template #top>
             <slot
@@ -47,32 +42,19 @@
             ></slot>
           </template>
 
-          <template #body="slotProps">
-            <q-tr
-              class="cursor-pointer"
-              @dblclick.prevent="doubleClickTableRow(slotProps.row)"
-            >
-                                   
-              <slot
-                name="table-menu"
-                v-bind="{ item: slotProps.row as FileSystemNodeTable, selectedTreeNode: folderTree?.getNodeByKey(selectedTreeNode) as QTreeFileNode }"
-              ></slot>
-
-                           
-              <q-td>
-                <q-checkbox v-model="slotProps.selected" dense />
-              </q-td>
-
-              <q-td>
-                <component :is="
-                    slotProps.row.type === 'folder' ? 'folder' : 'description'
-                  " class="h-4 w-4 mr-2" />{{ slotProps.row.name }}
-              </q-td>
-              <q-td>{{ slotProps.row.type }}</q-td>
-              <q-td>{{ slotProps.row.size }}</q-td>
-            </q-tr>
+          <template #row-menu="{ row }">
+            <slot
+              name="table-menu"
+              v-bind="{ item: row as FileSystemNodeTable, selectedTreeNode: folderTree?.getNodeByKey(selectedTreeNode) as QTreeFileNode }"
+            ></slot>
           </template>
-        </q-table>
+
+          <template #cell-name="{ row }">
+            <component :is="
+                row.type === 'folder' ? 'folder' : 'description'
+              " class="h-4 w-4 mr-2" />{{ row.name }}
+          </template>
+        </DataTable>
       </template>
     </q-splitter>
   </div>
@@ -84,13 +66,14 @@ import { ref, toRef, onMounted } from "vue";
 import { isDefined } from "@vueuse/core";
 
 // type imports
-import type { QTableColumn, QTreeLazyLoadParams, QTree, QTable } from "quasar";
+import type { QTableColumn, QTreeLazyLoadParams, QTree } from "quasar";
 
 import type {
   LazyLoadCallbackParams,
   FileSystemNodeTable,
   QTreeFileNode,
 } from "../types/filebrowser";
+import DataTable from "@/components/ui/DataTable.vue";
 
 // emits
 const emit = defineEmits<{
@@ -121,7 +104,6 @@ defineExpose({
 
 const fileSeparator = props.separator === "unix" ? "/" : "\\";
 const folderTree = ref<InstanceType<typeof QTree> | null>(null);
-const tableRef = ref<InstanceType<typeof QTable> | null>(null);
 
 const selectedTreeNode = ref(fileSeparator);
 const selectedTableNodes = ref([] as FileSystemNodeTable[]);

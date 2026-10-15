@@ -14,123 +14,124 @@ For details, see: https://license.tacticalrmm.com/ee
         ></UiButton>
     </div>
     <q-separator />
-    <q-table
+    <DataTable
       dense
       :rows="providers"
       :columns="columns"
       :visible-columns="visibleColumns"
-      :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: true }"
+      sort-by="name"
+      descending
       row-key="id"
-      binary-state-sort
       hide-pagination
-      virtual-scroll
-      :rows-per-page-options="[0]"
-      no-data-label="No OIDC Providers added yet"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      empty-message="No OIDC Providers added yet"
       :loading="loading"
+      row-class="cursor-pointer"
+      @row-dblclick="editSSOProvider"
     >
-      <template v-slot:top>
+      <template #top>
         <UiButton variant="default" @click="openSSOSettings">SSO Settings</UiButton>
       </template>
-      <!-- body slots -->
-      <template v-slot:body="props">
-        <q-tr
-          :props="props"
-          class="cursor-pointer"
-          @dblclick="editSSOProvider(props.row)"
-        >
-          <!-- context menu -->
-          <q-menu context-menu>
-            <q-list dense style="min-width: 200px">
-              <q-item
-                clickable
-                v-close-popup
-                @click="editSSOProvider(props.row)"
+
+      <!-- context menu -->
+      <template #row-menu="{ row }">
+        <q-menu context-menu>
+          <q-list dense style="min-width: 200px">
+            <q-item
+              clickable
+              v-close-popup
+              @click="editSSOProvider(row)"
+            >
+              <q-item-section side>
+                <Pencil />
+              </q-item-section>
+              <q-item-section>Edit</q-item-section>
+            </q-item>
+            <q-item
+              clickable
+              v-close-popup
+              @click="deleteSSOProvider(row)"
+            >
+              <q-item-section side>
+                <Trash2 />
+              </q-item-section>
+              <q-item-section>Delete</q-item-section>
+            </q-item>
+
+            <q-separator></q-separator>
+
+            <!-- callback url -->
+            <q-item
+              clickable
+              v-close-popup
+              @click="getCallbackURL(row.callback_url)"
+            >
+              <q-item-section side>
+                <FileText />
+              </q-item-section>
+              <q-item-section>Copy Callback URL</q-item-section>
+            </q-item>
+
+            <!-- javascript origin url (used by google oauth) -->
+            <q-item
+              clickable
+              v-close-popup
+              @click="getCallbackURL(row.javascript_origin_url)"
+            >
+              <q-item-section side>
+                <FileText />
+              </q-item-section>
+              <q-item-section
+                >Copy Authorized JavaScript origin</q-item-section
               >
-                <q-item-section side>
-                  <Pencil />
-                </q-item-section>
-                <q-item-section>Edit</q-item-section>
-              </q-item>
-              <q-item
-                clickable
-                v-close-popup
-                @click="deleteSSOProvider(props.row)"
-              >
-                <q-item-section side>
-                  <Trash2 />
-                </q-item-section>
-                <q-item-section>Delete</q-item-section>
-              </q-item>
+            </q-item>
 
-              <q-separator></q-separator>
+            <q-separator></q-separator>
 
-              <!-- callback url -->
-              <q-item
-                clickable
-                v-close-popup
-                @click="getCallbackURL(props.row.callback_url)"
-              >
-                <q-item-section side>
-                  <FileText />
-                </q-item-section>
-                <q-item-section>Copy Callback URL</q-item-section>
-              </q-item>
-
-              <!-- javascript origin url (used by google oauth) -->
-              <q-item
-                clickable
-                v-close-popup
-                @click="getCallbackURL(props.row.javascript_origin_url)"
-              >
-                <q-item-section side>
-                  <FileText />
-                </q-item-section>
-                <q-item-section
-                  >Copy Authorized JavaScript origin</q-item-section
-                >
-              </q-item>
-
-              <q-separator></q-separator>
-
-              <q-item clickable v-close-popup>
-                <q-item-section>Close</q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-          <!-- name -->
-          <Tooltip :content="(props.row.name)">
-            <template #trigger>
-            <q-td>
-              {{ truncateText(props.row.name, 25) }}
-            </q-td>
-            </template>
-          </Tooltip>
-          <!-- server_url -->
-          <Tooltip :content="(props.row.server_url)">
-            <template #trigger>
-            <q-td>
-              {{ truncateText(props.row.server_url, 20) }}
-            </q-td>
-            </template>
-          </Tooltip>
-          <!-- pattern -->
-          <Tooltip :content="(props.row.client_id)">
-            <template #trigger>
-            <q-td>
-              {{ truncateText(props.row.client_id, 20) }}
-            </q-td>
-            </template>
-          </Tooltip>
-          <q-td>
-            <Tooltip :content="&quot;Copy Callback URL to Clipboard&quot;">
-              <template #trigger>
-              <Copy class="h-4 w-4" @click="getCallbackURL(props.row.callback_url)" />
-              </template>
-            </Tooltip>
-          </q-td>
-        </q-tr>
+            <q-item clickable v-close-popup>
+              <q-item-section>Close</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
       </template>
-    </q-table>
+
+      <!-- name -->
+      <template #cell-name="{ row }">
+        <Tooltip :content="row.name">
+          <template #trigger>
+            <span>{{ truncateText(row.name, 25) }}</span>
+          </template>
+        </Tooltip>
+      </template>
+
+      <!-- server_url -->
+      <template #cell-server_url="{ row }">
+        <Tooltip :content="row.server_url">
+          <template #trigger>
+            <span>{{ truncateText(row.server_url, 20) }}</span>
+          </template>
+        </Tooltip>
+      </template>
+
+      <!-- client_id -->
+      <template #cell-client_id="{ row }">
+        <Tooltip :content="row.client_id">
+          <template #trigger>
+            <span>{{ truncateText(row.client_id, 20) }}</span>
+          </template>
+        </Tooltip>
+      </template>
+
+      <!-- callback url action -->
+      <template #cell-callback_url="{ row }">
+        <Tooltip :content="&quot;Copy Callback URL to Clipboard&quot;">
+          <template #trigger>
+            <Copy class="h-4 w-4" @click="getCallbackURL(row.callback_url)" />
+          </template>
+        </Tooltip>
+      </template>
+    </DataTable>
   </div>
 </template>
 
@@ -154,6 +155,7 @@ import SSOProvidersForm from "@/ee/sso/components/SSOProvidersForm.vue";
 import { type SSOProvider, SSOSettingsType } from "@/ee/sso/types/sso";
 import SSOSettings from "@/ee/sso/components/SSOSettings.vue";
 import { useConfigStore } from "@/stores";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, FileText, Copy } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 

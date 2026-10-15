@@ -35,6 +35,9 @@ const props = defineProps({
   // "single" or "multiple"; anything else means no selection column.
   selection: { type: String, default: "" },
   selected: { type: Array, default: () => [] },
+  // Per-row predicate, for tables where some rows must not be selectable at
+  // all, such as an already installed update.
+  selectableRow: { type: Function, default: null },
   visibleColumns: { type: Array, default: null },
   // Initial sort, the equivalent of the old :pagination="{ sortBy, descending }".
   sortBy: { type: String, default: "" },
@@ -103,7 +106,10 @@ const table = useVueTable({
     return columnDefs.value;
   },
   getRowId: (row, index) => String(row?.[props.rowKey] ?? index),
-  enableRowSelection: () => props.selection === "single" || props.selection === "multiple",
+  enableRowSelection: (row) => {
+    if (props.selection !== "single" && props.selection !== "multiple") return false;
+    return props.selectableRow ? props.selectableRow(row.original) === true : true;
+  },
   enableMultiRowSelection: () => props.selection === "multiple",
   // Sorting stays two-state, like the binary-state-sort the old tables used.
   enableSortingRemoval: false,
@@ -197,6 +203,7 @@ function cellText(columnDef, row) {
                 v-if="selection === 'multiple'"
                 aria-label="Alle Zeilen dieser Seite wählen"
                 :model-value="table.getIsAllPageRowsSelected()"
+                :disabled="!table.getRowModel().rows.some((row) => row.getCanSelect())"
                 @update:model-value="(checked) => table.toggleAllPageRowsSelected(checked)"
               />
             </th>

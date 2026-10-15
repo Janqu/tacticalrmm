@@ -4,156 +4,135 @@
     Only supported for Windows agents at this time
   </div>
   <div v-else>
-    <q-table
+    <DataTable
       dense
-      :table-class="{
-        'table-bgcolor': !$q.dark.isActive,
-        'table-bgcolor-dark': $q.dark.isActive,
-      }"
-      class="tabs-tbl-sticky"
-      :style="{ 'max-height': tabHeight }"
       :rows="updates"
       :columns="columns"
-      v-model:pagination="pagination"
-      v-model:selected="selected"
-      :filter="filter"
+      :filter="filter ?? ''"
       row-key="id"
       selection="multiple"
-      binary-state-sort
-      virtual-scroll
+        :selectable-row="(row) => !row.installed"
+      v-model:selected="selected"
       :loading="loading"
-      :rows-per-page-options="[0]"
-      no-data-label="No Windows Updates"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      sort-by="installed"
+      empty-message="No Windows Updates"
     >
-      <template v-slot:top>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getUpdates" class="mr-2"><RefreshCw class="h-4 w-4" /></UiButton>
-        <UiButton variant="ghost" @click="updateScan" class="mr-2">Run Update Scan</UiButton>
-        <UiButton variant="ghost" @click="installUpdates" class="mr-2">Install Approved Updates</UiButton>
-        <Separator orientation="vertical" inset  class="mx-2" v-if="selectableCount > 0" />
-        <q-btn
-          v-if="selectableCount > 0"
-          :label="`Approve Selected (${selectableCount})`"
-          dense
-          flat
-          push
-          no-caps
-          color="primary"
-          @click="bulkEditWinUpdates('approve')"
-          class="mr-2"
-        />
-        <q-btn-dropdown
-          v-if="selectableCount > 0"
-          dense
-          flat
-          no-caps
-          label="More"
-          class="mr-2"
-        >
-          <q-list dense>
-            <q-item clickable v-close-popup @click="bulkEditWinUpdates('ignore')">
-              <q-item-section>Ignore</q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="bulkEditWinUpdates('inherit')">
-              <q-item-section>Inherit</q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="bulkEditWinUpdates('nothing')">
-              <q-item-section>Do Nothing</q-item-section>
-            </q-item>
-          </q-list>
-        </q-btn-dropdown>
-        <div class="flex-1 min-w-0" />
-
-        <q-input
-          v-model="filter"
-          outlined
-          label="Search"
-          dense
-          clearable
-          class="pr-2"
-        >
-          <template v-slot:prepend>
-            <Search class="text-primary" />
-          </template>
-        </q-input>
-        <export-table-btn :data="updates" :columns="columns" />
-      </template>
-
-      <template v-slot:loading>
-        <q-inner-loading showing color="primary" />
-      </template>
-
-      <template v-slot:body="props">
-        <q-tr :props="props">
-          <q-td auto-width>
-            <q-checkbox
-              v-model="props.selected"
-              :disable="props.row.installed"
-              dense
-            />
-          </q-td>
-          <q-menu context-menu>
-            <q-list dense style="min-width: 100px">
-              <q-item
-                v-if="!props.row.installed"
-                clickable
-                v-close-popup
-                @click="editWinUpdate(props.row.id, 'inherit')"
-              >
-                <q-item-section>Inherit</q-item-section>
-              </q-item>
-              <q-item
-                v-if="!props.row.installed"
-                clickable
-                v-close-popup
-                @click="editWinUpdate(props.row.id, 'approve')"
-              >
-                <q-item-section>Approve</q-item-section>
-              </q-item>
-              <q-item
-                v-if="!props.row.installed"
-                clickable
-                v-close-popup
-                @click="editWinUpdate(props.row.id, 'ignore')"
-              >
+      <template #top>
+        <div class="flex items-center gap-2 pb-2 flex-wrap">
+          <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getUpdates"><RefreshCw class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" @click="updateScan">Run Update Scan</UiButton>
+          <UiButton variant="ghost" @click="installUpdates">Install Approved Updates</UiButton>
+          <Separator orientation="vertical" inset class="mx-2" v-if="selectableCount > 0" />
+          <q-btn
+            v-if="selectableCount > 0"
+            :label="`Approve Selected (${selectableCount})`"
+            dense
+            flat
+            push
+            no-caps
+            color="primary"
+            @click="bulkEditWinUpdates('approve')"
+            class="mr-2"
+          />
+          <q-btn-dropdown
+            v-if="selectableCount > 0"
+            dense
+            flat
+            no-caps
+            label="More"
+            class="mr-2"
+          >
+            <q-list dense>
+              <q-item clickable v-close-popup @click="bulkEditWinUpdates('ignore')">
                 <q-item-section>Ignore</q-item-section>
               </q-item>
-              <q-item
-                v-if="!props.row.installed"
-                clickable
-                v-close-popup
-                @click="editWinUpdate(props.row.id, 'nothing')"
-              >
+              <q-item clickable v-close-popup @click="bulkEditWinUpdates('inherit')">
+                <q-item-section>Inherit</q-item-section>
+              </q-item>
+              <q-item clickable v-close-popup @click="bulkEditWinUpdates('nothing')">
                 <q-item-section>Do Nothing</q-item-section>
               </q-item>
             </q-list>
-          </q-menu>
-                         
-          <q-td>
-            <Circle v-if="props.row.action === 'nothing'" />
-            <Check class="text-primary" v-else-if="props.row.action === 'approve'" />
-            <Check v-else-if="props.row.action === 'ignore'" />
-            <Circle v-else-if="props.row.action === 'inherit'" />
-          </q-td>
-          <q-td>
-            <Check v-if="props.row.installed" />
-            <ListChecks class="text-primary" v-else-if="props.row.action == 'approve'" />
-            <Ban v-else-if="props.row.action == 'ignore'" />
-            <AlertTriangle v-else
-               />
-          </q-td>
-          <q-td>{{ !props.row.severity ? "Other" : props.row.severity }}</q-td>
-          <q-td>{{ truncateText(props.row.title, 50) }}</q-td>
-          <q-td @click="showUpdateDetails(props.row)">
-            <span
-              style="cursor: pointer; text-decoration: underline"
-              class="text-primary"
-              >{{ truncateText(props.row.description, 50) }}</span
-            >
-          </q-td>
-          <q-td>{{ formatDate(props.row.date_installed) }}</q-td>
-        </q-tr>
+          </q-btn-dropdown>
+
+          <div class="flex-1 min-w-0" />
+
+          <Search class="h-4 w-4 text-primary" />
+          <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Search" />
+          <export-table-btn :data="updates" :columns="columns" />
+        </div>
       </template>
-    </q-table>
+
+      <template #row-menu="{ row }">
+        <q-menu context-menu>
+          <q-list dense style="min-width: 100px">
+            <q-item
+              v-if="!row.installed"
+              clickable
+              v-close-popup
+              @click="editWinUpdate(row.id, 'inherit')"
+            >
+              <q-item-section>Inherit</q-item-section>
+            </q-item>
+            <q-item
+              v-if="!row.installed"
+              clickable
+              v-close-popup
+              @click="editWinUpdate(row.id, 'approve')"
+            >
+              <q-item-section>Approve</q-item-section>
+            </q-item>
+            <q-item
+              v-if="!row.installed"
+              clickable
+              v-close-popup
+              @click="editWinUpdate(row.id, 'ignore')"
+            >
+              <q-item-section>Ignore</q-item-section>
+            </q-item>
+            <q-item
+              v-if="!row.installed"
+              clickable
+              v-close-popup
+              @click="editWinUpdate(row.id, 'nothing')"
+            >
+              <q-item-section>Do Nothing</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
+      </template>
+
+      <template #cell-action="{ row }">
+        <Circle v-if="row.action === 'nothing'" />
+        <Check class="text-primary" v-else-if="row.action === 'approve'" />
+        <Check v-else-if="row.action === 'ignore'" />
+        <Circle v-else-if="row.action === 'inherit'" />
+      </template>
+
+      <template #cell-installed="{ row }">
+        <Check v-if="row.installed" />
+        <ListChecks class="text-primary" v-else-if="row.action == 'approve'" />
+        <Ban v-else-if="row.action == 'ignore'" />
+        <AlertTriangle v-else />
+      </template>
+
+      <template #cell-severity="{ row }">{{ !row.severity ? "Other" : row.severity }}</template>
+
+      <template #cell-title="{ row }">{{ truncateText(row.title, 50) }}</template>
+
+      <template #cell-description="{ row }">
+        <span
+          style="cursor: pointer; text-decoration: underline"
+          class="text-primary"
+          @click="showUpdateDetails(row)"
+          >{{ truncateText(row.description, 50) }}</span
+        >
+      </template>
+
+      <template #cell-date_installed="{ row }">{{ formatDate(row.date_installed) }}</template>
+    </DataTable>
   </div>
 </template>
 
@@ -176,6 +155,8 @@ import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import WinUpdateDialog from "@/components/ui/WinUpdateDialog.vue";
 import { useClientsStore, useAgentsStore, useDashboardStore, useConfigStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search, Circle, Check, ListChecks, Ban, AlertTriangle } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -228,6 +209,8 @@ export default {
 
 
 
+ DataTable,
+ Input,
 
 
 
@@ -237,9 +220,7 @@ export default {
 
 
 
-
  AlertTriangle,
-
 
 
 
@@ -263,7 +244,6 @@ export default {
   setup() {
     // setup vuex
     const selectedAgent = computed(() => useClientsStore().selectedRow);
-    const tabHeight = computed(() => useDashboardStore().tabHeight);
     const agentPlatform = computed(() => useAgentsStore().agentPlatform);
     const formatDate = computed(() => useConfigStore().formatDate);
     const dash_positive_color = computed(() => useDashboardStore().dashPositiveColor);
@@ -279,11 +259,6 @@ export default {
     // setup win update tab component
     const updates = ref([]);
     const filter = ref("");
-    const pagination = ref({
-      rowsPerPage: 0,
-      sortBy: "installed",
-      descending: false,
-    });
     const loading = ref(false);
     const selected = ref([]);
     const selectableCount = computed(
@@ -379,12 +354,10 @@ export default {
       // reactive data
       updates,
       filter,
-      pagination,
       loading,
       selected,
       selectableCount,
       selectedAgent,
-      tabHeight,
       agentPlatform,
       dash_positive_color,
       dash_warning_color,
