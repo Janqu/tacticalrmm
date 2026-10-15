@@ -1,16 +1,6 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    maximized
-    @hide="
-      closeQR();
-      closeDetails();
-      closeSetup();
-      onDialogHide();
-    "
-  >
-    <Card class="mdm-surface q-dialog-plugin flex flex-col">
-      <header class="flex flex-wrap items-center gap-3 border-b px-5 py-3">
+  <Card class="mdm-surface q-dialog-plugin flex flex-col">
+    <header class="flex flex-wrap items-center gap-3 border-b px-5 py-3">
         <Smartphone class="h-5 w-5 text-brand" />
         <h1 class="text-lg font-semibold">Mobile Geräte</h1>
         <span class="text-sm text-muted-foreground"
@@ -321,8 +311,7 @@
           aria-label="Lädt"
         />
       </main>
-    </Card>
-  </q-dialog>
+  </Card>
 
   <q-dialog v-model="detailOpen" @hide="closeDetails">
     <Card class="mdm-surface w-full" style="width: 1000px; max-width: 95vw">
@@ -593,7 +582,8 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import QRCode from "qrcode";
 import { Plus, RefreshCw, Smartphone, X } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
@@ -617,8 +607,8 @@ import {
 } from "@/api/mdm";
 import { notifySuccess } from "@/utils/notify";
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogCancel } = useDialogComponent();
 const $q = useQuasar();
 const options = ref(null);
 const loading = ref(false);

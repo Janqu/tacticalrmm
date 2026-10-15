@@ -1,7 +1,6 @@
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card>
-      <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
+  <Card>
+    <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <History class="h-4 w-4" />
         <span class="text-base font-semibold tracking-tight">
           QDT Reports · Archiv
@@ -230,13 +229,13 @@
           </p>
         </section>
       </CardContent>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import {
   History,
   X,
@@ -265,8 +264,8 @@ import ClientHealthReport from "./ClientHealthReport.vue";
 import { useConfigStore } from "@/stores";
 
 defineProps<{ canManage?: boolean }>();
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogCancel } = useDialogComponent();
 const $q = useQuasar();
 const date = (value: string | number | Date) => useConfigStore().formatDate(value);
 

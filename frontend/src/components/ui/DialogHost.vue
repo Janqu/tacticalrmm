@@ -35,7 +35,11 @@ function blockWhenPersistent(event: Event) {
             dialog.maximized ? 'h-[94vh] w-[96vw]' : 'max-w-[95vw]',
           )
         "
-        :style="!dialog.maximized && dialog.width ? { width: dialog.width } : undefined"
+        :style="
+          dialog.maximized
+            ? undefined
+            : { width: dialog.width || undefined, height: dialog.height || undefined }
+        "
         @escape-key-down="blockWhenPersistent"
         @pointer-down-outside="blockWhenPersistent"
         @interact-outside="blockWhenPersistent"

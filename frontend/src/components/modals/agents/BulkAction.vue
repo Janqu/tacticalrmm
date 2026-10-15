@@ -1,17 +1,16 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="min-width: 50vw">
-      <q-bar class="bg-transparent text-foreground">
-        <Layers class="h-4 w-4" />
-        <span class="text-base font-semibold tracking-tight">{{
-          modalTitle
-        }}</span>
-        <q-space />
-        <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
-          <X class="h-4 w-4" />
-        </UiButton>
-      </q-bar>
-      <q-separator />
+  <Card class="q-dialog-plugin" style="min-width: 50vw">
+    <q-bar class="bg-transparent text-foreground">
+      <Layers class="h-4 w-4" />
+      <span class="text-base font-semibold tracking-tight">{{
+        modalTitle
+      }}</span>
+      <q-space />
+      <UiButton variant="ghost" size="icon" aria-label="Close" @click="onDialogHide">
+        <X class="h-4 w-4" />
+      </UiButton>
+    </q-bar>
+    <q-separator />
       <q-form @submit.prevent="submit">
         <CardHeader>
           <p>Choose Target</p>
@@ -260,7 +259,7 @@
         </CardFooter>
 
         <CardFooter class="q-px-md q-py-md justify-end">
-          <UiButton variant="ghost" type="button" v-close-popup>
+          <UiButton variant="ghost" type="button" @click="onDialogHide">
             Cancel
           </UiButton>
           <UiButton variant="brand" type="submit" :disabled="loading">
@@ -269,8 +268,7 @@
           </UiButton>
         </CardFooter>
       </q-form>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
@@ -283,7 +281,8 @@ import {
   onMounted,
   defineComponent,
 } from "vue";
-import { useDialogPluginComponent, openURL } from "quasar";
+import { openURL } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useScriptDropdown } from "@/composables/scripts";
 import { useAgentDropdown } from "@/composables/agents";
 import { useClientDropdown, useSiteDropdown } from "@/composables/clients";
@@ -360,7 +359,7 @@ export default defineComponent({
 CardHeader, CardContent, CardFooter,
 Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     mode: !String,
   },
@@ -393,7 +392,7 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
     });
 
     // quasar dialog setup
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
 
     // dropdown setup
     const {
@@ -573,7 +572,6 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
       openScriptURL,
 
       // quasar dialog plugin
-      dialogRef,
       onDialogHide,
     };
   },

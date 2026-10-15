@@ -1,21 +1,20 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" id="script-manager-card" :style="{
-        width: `${$q.screen.width - 100}px`,
-        'max-width': `${$q.screen.width - 100}px`,
-        height: `${$q.screen.height - 100}px`,
-        'max-height': `${$q.screen.height - 100}px`,
-      }">
-      <q-bar>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getScripts" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Script Manager
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <div class="row q-pt-xs q-pl-xs">
+  <Card class="q-dialog-plugin" id="script-manager-card" :style="{
+      width: `${$q.screen.width - 100}px`,
+      'max-width': `${$q.screen.width - 100}px`,
+      height: `${$q.screen.height - 100}px`,
+      'max-height': `${$q.screen.height - 100}px`,
+    }">
+    <q-bar>
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getScripts" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Script Manager
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <div class="row q-pt-xs q-pl-xs">
         <q-btn-dropdown icon="add" label="New" no-caps dense flat>
           <q-list dense>
             <q-item clickable v-close-popup @click="newScriptModal">
@@ -459,15 +458,15 @@
           </q-tr>
         </template>
       </tactical-table>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, computed, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, exportFile } from "quasar";
+import { useQuasar, exportFile } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useStorage } from "@vueuse/core";
 import {
   fetchScripts,
@@ -691,7 +690,7 @@ export default {
     TacticalTable,
   
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
     // setup vuex store
     const showCommunityScripts = computed(
@@ -699,7 +698,7 @@ export default {
     );
 
     // setup quasar plugins
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
     const $q = useQuasar();
 
     // script manager logic
@@ -990,7 +989,6 @@ export default {
       capitalize,
 
       // quasar dialog plugin
-      dialogRef,
       onDialogHide,
     };
   },

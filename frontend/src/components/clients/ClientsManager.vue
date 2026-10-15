@@ -1,16 +1,15 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 70vw">
-      <q-bar>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getClients" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Clients Manager
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <DataTable
+  <Card class="q-dialog-plugin">
+    <q-bar>
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getClients" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>Clients Manager
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <DataTable
         dense
         :rows="clients"
         :columns="columns"
@@ -78,15 +77,15 @@
           >
         </template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { fetchClients, removeClient } from "@/api/clients";
 import { notifySuccess } from "@/utils/notify";
 
@@ -125,11 +124,11 @@ export default {
     Pencil,
     Card, Tooltip },
   name: "ClientsManager",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
     // setup quasar dialog
     const $q = useQuasar();
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
 
     // clients manager logic
     const clients = ref([]);
@@ -225,7 +224,6 @@ export default {
       showSitesTable,
 
       // quasar dialog
-      dialogRef,
       onDialogHide,
     };
   },

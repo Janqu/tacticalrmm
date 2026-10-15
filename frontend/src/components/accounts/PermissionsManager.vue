@@ -1,13 +1,12 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="min-width: 60vw; height: 75vh">
-      <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm">
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getRoles" class="mr-2"><RefreshCw class="h-4 w-4" /></UiButton>
-        <div class="flex-1 min-w-0" />Manage Roles
-        <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-      </div>
-      <DataTable
+  <Card style="min-width: 60vw; height: 75vh">
+    <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm">
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getRoles" class="mr-2"><RefreshCw class="h-4 w-4" /></UiButton>
+      <div class="flex-1 min-w-0" />Manage Roles
+      <div class="flex-1 min-w-0" />
+      <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+    </div>
+    <DataTable
         dense
         :rows="roles"
         :columns="columns"
@@ -57,14 +56,14 @@
           {{ row.user_count }}
         </template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, onMounted } from "vue";
-import { useQuasar, useDialogPluginComponent } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { fetchRoles, removeRole } from "@/api/accounts";
 import { notifySuccess } from "@/utils/notify";
 
@@ -106,11 +105,11 @@ export default {
     Separator,
   },
   name: "PermissionsManager",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
     // setup quasar
     const $q = useQuasar();
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
 
     // permission manager logic
     const roles = ref([]);
@@ -173,7 +172,6 @@ export default {
       showEditRoleModal,
 
       // quasar dialog
-      dialogRef,
       onDialogHide,
     };
   },

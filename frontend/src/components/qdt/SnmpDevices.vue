@@ -1,9 +1,8 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" maximized>
-    <Card class="q-dialog-plugin">
-      <q-bar>
-        <span>QDT · SNMP-Geräte</span>
-        <q-space />
+  <Card class="q-dialog-plugin">
+    <q-bar>
+      <span>QDT · SNMP-Geräte</span>
+      <q-space />
         <q-input
           dense
           filled
@@ -275,13 +274,13 @@
           </Card>
         </div>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useClientDropdown } from "@/composables/clients";
 import {
   fetchSnmpDevices,
@@ -309,8 +308,8 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import { PauseCircle } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide } = useDialogComponent();
 
 const $q = useQuasar();
 const formatDate = computed(() => useConfigStore().formatDate);

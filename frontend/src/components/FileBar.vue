@@ -383,11 +383,9 @@ export default {
       });
     },
     showClientsManager() {
-      this.$q
-        .dialog({
-          component: ClientsManager,
-        })
-        .onDismiss(() => useConfigStore().refreshDashboard(true));
+      openDialog(ClientsManager, { width: "70vw" }).onDismiss(() =>
+        useConfigStore().refreshDashboard(true),
+      );
     },
     showAddClientModal() {
       this.$q
@@ -404,9 +402,7 @@ export default {
         .onOk(() => useClientsStore().loadTree());
     },
     showPermissionsManager() {
-      this.$q.dialog({
-        component: PermissionsManager,
-      });
+      openDialog(PermissionsManager);
     },
     showAuditManager() {
       this.$q.dialog({
@@ -426,9 +422,7 @@ export default {
       });
     },
     showScriptManager() {
-      this.$q.dialog({
-        component: ScriptManager,
-      });
+      openDialog(ScriptManager);
     },
     showQdtReports() {
       this.$q.dialog({
@@ -436,20 +430,16 @@ export default {
       });
     },
     showReportArchive() {
-      this.$q.dialog({
-        component: ReportArchive,
-      });
+      openDialog(ReportArchive, { maximized: true });
     },
     showSnmpDevices() {
-      this.$q.dialog({
-        component: SnmpDevices,
-      });
+      openDialog(SnmpDevices, { maximized: true });
     },
     showMobileDevices() {
-      this.$q.dialog({ component: MobileDevices });
+      openDialog(MobileDevices, { maximized: true });
     },
     showBackupOverview() {
-      this.$q.dialog({ component: BackupOverview });
+      openDialog(BackupOverview);
     },
     showBackupStorage() {
       openDialog(BackupStorage, { width: "760px" });
@@ -458,8 +448,7 @@ export default {
       this.$q.dialog({ component: MatrixChannels });
     },
     showBulkAction(mode) {
-      this.$q.dialog({
-        component: BulkAction,
+      openDialog(BulkAction, {
         componentProps: {
           mode: mode,
         },
@@ -488,9 +477,7 @@ export default {
       });
     },
     showDeployments() {
-      this.$q.dialog({
-        component: DeploymentTable,
-      });
+      openDialog(DeploymentTable);
     },
     showReportsManager() {
       this.$q.dialog({

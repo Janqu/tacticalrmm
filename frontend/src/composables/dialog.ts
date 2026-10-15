@@ -11,6 +11,7 @@ export interface DialogOptions {
   persistent?: boolean;
   maximized?: boolean;
   width?: string;
+  height?: string;
 }
 
 export interface DialogHandle {
@@ -26,6 +27,7 @@ export interface OpenDialog {
   persistent: boolean;
   maximized: boolean;
   width?: string;
+  height?: string;
   okHandlers: ((payload?: unknown) => void)[];
   dismissHandlers: (() => void)[];
   // Set once the component reported OK, so closing afterwards is not also
@@ -53,6 +55,7 @@ export function openDialog(
     persistent: options.persistent ?? false,
     maximized: options.maximized ?? false,
     width: options.width,
+    height: options.height,
     okHandlers: [],
     dismissHandlers: [],
     settled: false,

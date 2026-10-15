@@ -1,17 +1,16 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="min-width: 70vw; height: 70vh">
-      <q-bar>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getDeployments" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>
-        Manage Deployments
-        <q-space />
-        <Tooltip>
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <DataTable
+  <Card style="min-width: 70vw; height: 70vh">
+    <q-bar>
+      <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getDeployments" class="q-mr-sm"><RefreshCw class="h-4 w-4" /></UiButton>
+      Manage Deployments
+      <q-space />
+      <Tooltip>
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <DataTable
         dense
         :rows="deployments"
         :columns="columns"
@@ -54,15 +53,15 @@
           <UiButton variant="ghost" size="sm" @click="copyLink(row)"><Copy class="h-4 w-4" />Copy</UiButton>
         </template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, computed, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, copyToClipboard } from "quasar";
+import { useQuasar, copyToClipboard } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { fetchDeployments, removeDeployment } from "@/api/clients";
 import { notifySuccess } from "@/utils/notify";
 import { getBaseUrl } from "@/boot/axios";
@@ -131,10 +130,10 @@ export default {
  Trash2,
  Card, Tooltip },
   name: "DeploymentTable",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
     // quasar dialog setup
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
     const $q = useQuasar();
 
     // setup vuex
@@ -199,7 +198,6 @@ export default {
       formatDate,
 
       // quasar dialog
-      dialogRef,
       onDialogHide,
     };
   },

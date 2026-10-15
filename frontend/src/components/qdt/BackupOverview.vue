@@ -1,7 +1,6 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <div class="q-dialog-plugin backup-dashboard border bg-background text-foreground">
-      <header class="dashboard-header">
+  <div class="q-dialog-plugin backup-dashboard border bg-background text-foreground">
+    <header class="dashboard-header">
         <div>
           <div class="eyebrow text-muted-foreground">QDT · BACKUP MONITORING</div>
           <h2>Alle Sicherungen. Ein Blick.</h2>
@@ -91,14 +90,13 @@
           <footer class="text-xs text-muted-foreground">Automatische Aktualisierung alle 30 Sekunden. Überfällig: seit mindestens 15 Minuten kein geplanter Lauf gestartet. Grün bestätigt den Sicherungslauf; eine vollständige Leseprüfung lässt sich unter „Dateien / Restore“ starten. Ein hinterlegtes Recovery-Paket ersetzt keine separat aufbewahrte Schlüsselkopie.</footer>
         </template>
       </div>
-      <BackupRestoreDialog v-if="restoreRun" :key="restoreRun.id" :run="restoreRun" @close="restoreRun = null" />
-    </div>
-  </q-dialog>
+    <BackupRestoreDialog v-if="restoreRun" :key="restoreRun.id" :run="restoreRun" @close="restoreRun = null" />
+  </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { RefreshCw, X } from "lucide-vue-next";
 import { fetchBackupOverview, fetchBackupRuns } from "@/api/qdtBackup";
 import { backupDayLabel, backupDayState, backupRunHealth, backupStates } from "@/utils/backupOverview";
@@ -106,8 +104,8 @@ import UiButton from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import BackupRestoreDialog from "@/components/agents/BackupRestoreDialog.vue";
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogCancel } = useDialogComponent();
 const data = ref(null), loading = ref(false), error = ref("");
 const search = ref(""), filter = ref("");
 const selection = ref(null), selectedDay = ref(""), detailRuns = ref([]), detailLoading = ref(false), detailError = ref("");
