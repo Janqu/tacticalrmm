@@ -6,7 +6,7 @@ import { useAuthStore } from "@/stores/auth";
 export function getWSUrl(path: string, token: string | null) {
   const url = new URL(`${getBaseUrl()}/ws/${path}/`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("access_token", token ?? "");
+  if (token != null) url.searchParams.set("access_token", token);
   return url.href;
 }
 

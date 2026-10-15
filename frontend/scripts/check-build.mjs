@@ -8,5 +8,5 @@ for (const value of [".bg-background", ".inline-flex", ".text-foreground", "Inte
   assert.ok(css.includes(value), `Built CSS is missing ${value}`);
 }
 assert.match(readFileSync(new URL("index.html", dist), "utf8"), /<title>QDT RMM<\/title>/);
-assert.match(readFileSync(new URL("env-config.js", dist), "utf8"), /window\.location\.origin/);
+assert.match(readFileSync(new URL("env-config.js", dist), "utf8"), /https:\/\/api\.q-dt\.de/);
 console.log("QDT build: branding, runtime API config, Tailwind utilities and fonts verified");

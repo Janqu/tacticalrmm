@@ -14,7 +14,7 @@ test("QDT branding preserves the upstream license", () => {
   assert.match(read("LICENSE.md"), /Copyright © 2022 AmidaWare LLC/);
 });
 
-test("same-origin API and WebSocket URLs work on HTTP and HTTPS", () => {
+test("production API uses configured API host while WebSocket stays same-origin", () => {
   const base = read("src/boot/axios.js").match(/export const getBaseUrl = \(\) => \{[\s\S]*?\n\};/)[0].replace("export ", "");
   const websocket = read("src/websocket/websocket.ts").match(/export function getWSUrl[\s\S]*?\n\}/)[0]
     .replace("export ", "").replace("path: string, token: string | null", "path, token");
@@ -22,10 +22,11 @@ test("same-origin API and WebSocket URLs work on HTTP and HTTPS", () => {
     const context = { URL, process: { env: { NODE_ENV: "production" } }, window: { location: { origin } } };
     vm.createContext(context);
     vm.runInContext(read("public/env-config.js") + base + websocket + ";this.base = getBaseUrl(); this.ws = getWSUrl('dashinfo', 'a+b&c');", context);
-    assert.equal(context.base, `${origin}/api`);
+    assert.equal(context.base, "https://api.q-dt.de");
     const actual = new URL(context.ws);
-    assert.equal(actual.protocol, origin.startsWith("https:") ? "wss:" : "ws:");
-    assert.equal(actual.pathname, "/api/ws/dashinfo/");
+    assert.equal(actual.protocol, "wss:");
+    assert.equal(actual.host, "api.q-dt.de");
+    assert.equal(actual.pathname, "/ws/dashinfo/");
     assert.equal(actual.searchParams.get("access_token"), "a+b&c");
   }
 });
@@ -36,4 +37,19 @@ test("absolute runtime API URLs remain supported", () => {
   vm.createContext(context);
   vm.runInContext(source + ";this.url = getBaseUrl();", context);
   assert.equal(context.url, "https://api.example.test");
+});
+
+test("Matrix channel management remains reachable from settings", () => {
+  const fileBar = read("src/components/FileBar.vue");
+  assert.match(fileBar, /Matrix-Kanäle/);
+  assert.match(fileBar, /showMatrixChannels/);
+  assert.match(fileBar, /components\/qdt\/MatrixChannels\.vue/);
+});
+
+test("Windows agent installation exposes the token-first workflow", () => {
+  assert.match(read("src/components/modals/agents/InstallAgent.vue"), /Installations-Token erstellen/);
+  const download = read("src/components/modals/agents/AgentDownload.vue");
+  assert.match(download, /Installations-Token/);
+  assert.match(download, /Token kopieren/);
+  assert.match(download, /Signierten Agent herunterladen/);
 });

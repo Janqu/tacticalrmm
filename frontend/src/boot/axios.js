@@ -42,6 +42,7 @@ export default function ({ app, router }) {
       return response;
     },
     async function (error) {
+      if (axios.isCancel(error)) return Promise.reject(error);
       if (error.code && error.code === "ERR_NETWORK") {
         Notify.create({
           color: "negative",
@@ -98,7 +99,7 @@ export default function ({ app, router }) {
         }
       }
 
-      if ((text || error.response) && error.response.status !== 423) {
+      if ((text || error.response) && error.response?.status !== 423) {
         Notify.create({
           color: "negative",
           message: text ? text : "",

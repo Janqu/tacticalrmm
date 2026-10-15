@@ -1,0 +1,155 @@
+--- a/src/views/LoginView.vue
++++ b/src/views/LoginView.vue
+@@ -11,12 +11,13 @@
+       <span class="qdt-login-eyebrow">Q-DT COMPUTER</span>
+       <h1>Ruhiger Betrieb.<br />Klare Kontrolle.</h1>
+       <p>Monitoring, Wartung und Fernzugriff für Systeme, die laufen müssen.</p>
+-      <div class="qdt-login-capabilities"><span>Monitoring</span><span>Automation</span><span>Remote Access</span></div>
+     </section>
+ 
+     <section class="qdt-login-panel" aria-labelledby="login-title">
+-      <div class="qdt-login-panel-icon"><ShieldCheck /></div>
+-      <span class="qdt-login-eyebrow">QDT RMM</span>
++      <div class="qdt-login-panel-heading">
++        <div class="qdt-login-panel-icon" aria-hidden="true"><ShieldCheck /></div>
++        <span class="qdt-login-eyebrow">{{ prompt ? "Identität bestätigen" : "QDT RMM · Anmeldung" }}</span>
++      </div>
+       <h2 id="login-title">{{ prompt ? "Ein letzter Schritt." : "Willkommen zurück." }}</h2>
+       <p class="qdt-login-description">{{ prompt ? "Bestätige die Anmeldung mit deiner Authenticator-App." : "Melde dich an, um deine Systeme zu verwalten." }}</p>
+ 
+@@ -24,7 +25,7 @@
+         <label for="username">Benutzername</label>
+         <div class="qdt-login-field">
+           <User aria-hidden="true" />
+-          <input id="username" v-model="credentials.username" name="username" autocomplete="username" required :disabled="busy" placeholder="Dein Benutzername" />
++          <input id="username" v-model="credentials.username" name="username" autocomplete="username" autocapitalize="none" :spellcheck="false" required :disabled="busy" placeholder="Dein Benutzername" />
+         </div>
+         <label for="password">Passwort</label>
+         <div class="qdt-login-field">
+@@ -48,7 +49,7 @@
+         <p id="token-hint" class="qdt-token-hint">Gib den aktuellen 6-stelligen Code ein.</p>
+         <p v-if="loginError" class="qdt-login-error" role="alert">{{ loginError }}</p>
+         <UiButton type="submit" variant="brand" class="qdt-login-submit" :disabled="busy"><Loader2 v-if="busy" class="animate-spin" />{{ busy ? "Wird bestätigt …" : "Anmeldung bestätigen" }}<ArrowRight v-if="!busy" /></UiButton>
+-        <UiButton variant="ghost" :disabled="busy" @click="cancelTwofactor">Zurück zur Anmeldung</UiButton>
++        <UiButton variant="ghost" class="qdt-login-back" :disabled="busy" @click="cancelTwofactor">Zurück zur Anmeldung</UiButton>
+       </form>
+ 
+       <template v-if="!prompt && (microsoftEnabled || ssoError)">
+@@ -153,54 +154,52 @@
+ </script>
+ 
+ <style scoped>
+-.qdt-login { position: relative; isolation: isolate; min-height: 100dvh; display: grid; grid-template-columns: minmax(360px, 430px) minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: 48px 8vw; padding: 34px 6vw 24px; overflow: hidden; background: #0d100e; color: #fff; }
++.qdt-login { position: relative; isolation: isolate; min-height: 100dvh; display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: 40px 8vw; padding: 32px 6vw 20px; overflow: hidden; background: #0d100e; color: #fff; -webkit-font-smoothing: antialiased; }
+ .qdt-login-backdrop, .qdt-login-shade { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; }
+ .qdt-login-backdrop { object-fit: cover; object-position: 55% center; filter: saturate(.9) contrast(1.08) brightness(.78); transform: scale(1.01); }
+ .qdt-login-shade { z-index: -1; background: radial-gradient(circle at 68% 38%, rgba(255,255,255,.04), rgba(14,17,14,.18) 30%, rgba(6,8,7,.74) 78%), linear-gradient(90deg, rgba(6,9,8,.93) 0%, rgba(6,9,8,.72) 35%, rgba(6,9,8,.2) 66%, rgba(6,9,8,.46) 100%), linear-gradient(0deg, rgba(6,8,7,.82), transparent 58%); }
+ .qdt-login-brand { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; width: fit-content; padding: 7px 13px 7px 7px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(8,12,10,.52); box-shadow: 0 18px 60px rgba(0,0,0,.28); backdrop-filter: blur(18px); font-size: 12px; font-weight: 600; color: #f3ede3; }
+ .qdt-login-logo-plate { display: grid; place-items: center; width: 92px; height: 32px; border-radius: 999px; background: rgba(255,255,255,.92); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset; }
+ .qdt-login-brand img { width: 72px; height: auto; }
+-.qdt-login-intro { grid-column: 2; align-self: end; justify-self: end; max-width: 590px; padding-bottom: 56px; text-align: right; text-shadow: 0 2px 24px rgba(0,0,0,.48); }
++.qdt-login-intro { grid-column: 2; grid-row: 2; align-self: end; justify-self: end; max-width: 540px; padding-bottom: 48px; text-align: right; text-shadow: 0 2px 24px rgba(0,0,0,.48); }
+ .qdt-login-eyebrow { display: block; font-size: 10px; letter-spacing: .18em; font-weight: 600; }
+ .qdt-login-intro .qdt-login-eyebrow { color: #ead0aa; }
+-.qdt-login-intro h1 { margin: 20px 0; font-size: clamp(42px, 5vw, 76px); line-height: 1.02; letter-spacing: -.035em; font-weight: 600; text-wrap: balance; }
+-.qdt-login-intro p { margin: 0 0 0 auto; max-width: 29rem; font-size: 15px; line-height: 1.8; color: #eee8dc; }
+-.qdt-login-capabilities { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 34px; font-size: 10px; letter-spacing: .08em; color: #eee8dc; }
+-.qdt-login-capabilities span { padding: 8px 11px; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; background: rgba(7,11,9,.28); backdrop-filter: blur(10px); }
+-.qdt-login-panel { position: relative; z-index: 1; grid-column: 1; align-self: center; padding: 30px; border: 1px solid rgba(255,255,255,.18); border-radius: 16px; background: linear-gradient(180deg, rgba(17,22,19,.82), rgba(10,14,12,.72)); color: #f7f1e8; box-shadow: 0 28px 90px rgba(0,0,0,.52), 0 1px 0 rgba(255,255,255,.14) inset; backdrop-filter: blur(22px); }
+-.qdt-login-panel-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid rgba(234,208,170,.32); border-radius: 10px; background: rgba(122,40,52,.2); color: #f0c2c9; margin-bottom: 22px; }
++.qdt-login-intro h1 { margin: 16px 0 20px; font-size: clamp(38px, 4vw, 60px); line-height: 1.08; letter-spacing: -.04em; font-weight: 500; text-wrap: balance; }
++.qdt-login-intro p { margin: 0 0 0 auto; max-width: 26rem; font-size: 15px; line-height: 1.75; color: #eee8dc; text-wrap: pretty; }
++.qdt-login-panel { position: relative; z-index: 1; grid-column: 1; grid-row: 2; align-self: center; padding: 36px; border: 1px solid rgba(255,255,255,.2); border-radius: 20px; background: linear-gradient(160deg, rgba(25,29,26,.94), rgba(12,17,14,.88)); color: #f7f1e8; box-shadow: 0 24px 64px rgba(0,0,0,.32), 0 1px 0 rgba(255,255,255,.08) inset; backdrop-filter: blur(22px); }
++.qdt-login-panel-icon { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border: 1px solid rgba(234,208,170,.24); border-radius: 10px; background: rgba(122,40,52,.2); color: #f0c2c9; }
+ .qdt-login-panel-icon svg { width: 21px; height: 21px; }
+ .qdt-login-panel .qdt-login-eyebrow { color: #d9b88c; }
+-.qdt-login-panel h2 { margin: 10px 0; font-size: 25px; line-height: 1.25; letter-spacing: -.035em; font-weight: 600; }
+-.qdt-login-description { color: #d5cabe; font-size: 12px; line-height: 1.7; margin: 0 0 28px; }
++.qdt-login-panel h2 { margin: 0 0 12px; font-size: 30px; line-height: 1.2; letter-spacing: -.035em; font-weight: 600; text-wrap: balance; }
++.qdt-login-description { color: #c9c5bd; font-size: 14px; line-height: 1.7; margin: 0 0 28px; text-wrap: pretty; }
+ .qdt-login-form { display: flex; flex-direction: column; }
+-.qdt-login-form label { display: block; font-size: 11px; font-weight: 600; margin-bottom: 8px; color: #eee4d8; }
+-.qdt-login-field { display: flex; align-items: center; gap: 10px; height: 46px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); border-radius: 8px; padding: 0 12px; margin-bottom: 18px; box-shadow: 0 1px 0 rgba(255,255,255,.08) inset; }
++.qdt-login-form label { display: block; font-size: 12px; font-weight: 500; margin-bottom: 9px; color: #eee4d8; }
++.qdt-login-field { display: flex; align-items: center; gap: 12px; height: 52px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.055); border-radius: 10px; padding: 0 12px; margin-bottom: 22px; transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease; }
+ .qdt-login-field:focus-within { border-color: rgba(239,157,182,.72); box-shadow: 0 0 0 3px rgba(143,48,64,.24); background: rgba(255,255,255,.11); }
+ .qdt-login-field > svg { width: 16px; height: 16px; color: #b9ad9d; flex-shrink: 0; }
+-.qdt-login-field input { width: 100%; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: #fffaf2; font: inherit; font-size: 13px; }
++.qdt-login-field input { width: 100%; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: #fffaf2; font: inherit; font-size: 16px; color-scheme: dark; }
+ .qdt-login-field input::placeholder { color: rgba(238,232,220,.58); }
+-.qdt-password-toggle { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; padding: 0; background: transparent; color: #d2c5b5; border: 0; border-radius: 6px; cursor: pointer; }
++.qdt-password-toggle { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; margin-right: -8px; padding: 0; background: transparent; color: #d2c5b5; border: 0; border-radius: 8px; cursor: pointer; transition: background-color 150ms ease; }
+ .qdt-password-toggle svg { width: 16px; height: 16px; }
+ .qdt-password-toggle:hover { background: rgba(255,255,255,.08); }
+ .qdt-password-toggle:focus-visible { outline: 2px solid #ef9db6; outline-offset: 2px; }
+-.qdt-login-submit { width: 100%; height: 44px; margin-top: 4px; background: #9b3344; color: #fff; font-size: 12px; box-shadow: 0 14px 26px rgba(122,40,52,.28); }
+-.qdt-login-submit:hover { background: #872b3a; }
++.qdt-login-submit { width: 100%; height: 50px; margin-top: 4px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: #9b3344; color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 8px 20px rgba(122,40,52,.18); transition: background-color 150ms ease, box-shadow 150ms ease; }
++.qdt-login-submit:hover { background: #ae3d50; box-shadow: 0 10px 24px rgba(122,40,52,.25); }
+ .qdt-login-submit > svg:last-child { margin-left: auto; }
+ .qdt-login-submit:not(:has(.animate-spin)) { justify-content: space-between; }
+ .qdt-login-divider { display: flex; align-items: center; gap: 14px; margin: 22px 0; color: #b9ad9d; font-size: 11px; }
+ .qdt-login-divider::before, .qdt-login-divider::after { content: ""; height: 1px; background: rgba(255,255,255,.14); flex: 1; }
+-.qdt-login-sso { width: 100%; height: 44px; border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: #f7f1e8; font-size: 12px; }
++.qdt-login-sso { width: 100%; min-height: 48px; border-radius: 10px; border-color: rgba(255,255,255,.2); background: rgba(255,255,255,.055); color: #f7f1e8; font-size: 13px; }
+ .qdt-login-sso:hover { background: rgba(255,255,255,.12); }
+-.qdt-login-security { display: flex; align-items: center; justify-content: center; gap: 7px; padding-top: 24px; margin-top: 24px; border-top: 1px solid rgba(255,255,255,.12); font-size: 10px; color: #c6b9aa; }
++.qdt-login-security { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 22px; margin-top: 26px; border-top: 1px solid rgba(255,255,255,.12); font-size: 11px; line-height: 1.6; color: #bab6ae; }
+ .qdt-login-security svg { width: 12px; height: 12px; }
+-.qdt-login-error { margin: 0 0 12px; font-size: 12px; line-height: 1.6; color: #ffc1c9; }
++.qdt-login-error { margin: 0 0 16px; padding: 12px 14px; border: 1px solid rgba(255,193,201,.2); border-radius: 10px; background: rgba(155,51,68,.13); font-size: 13px; line-height: 1.6; color: #ffc1c9; text-wrap: pretty; }
+ .qdt-login-field .qdt-token-input { text-align: center; font-size: 24px; letter-spacing: .35em; font-variant-numeric: tabular-nums; }
+-.qdt-token-hint { color: #d5cabe; font-size: 11px; margin-top: -8px; }
++.qdt-token-hint { color: #d5cabe; font-size: 12px; line-height: 1.6; margin: -10px 0 22px; }
+ .qdt-login-footer nav { display: flex; gap: 18px; }
+-.qdt-login-footer a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
++.qdt-login-footer a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: none; text-underline-offset: 4px; }
+ .qdt-login-footer a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+-.qdt-login-footer { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 16px; font-size: 10px; color: #e0d7c8; text-shadow: 0 1px 16px rgba(0,0,0,.55); }
++.qdt-login-footer { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; color: #e0d7c8; text-shadow: 0 1px 16px rgba(0,0,0,.55); }
+ @media (min-width: 1600px) { .qdt-login { padding-inline: max(6vw, calc((100vw - 1500px) / 2)); } }
+ @media (max-width: 900px) {
+   .qdt-login { display: flex; flex-direction: column; min-height: 100svh; gap: 18px; padding: 18px 18px max(16px, env(safe-area-inset-bottom)); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+@@ -209,29 +208,37 @@
+   .qdt-login-brand { justify-self: center; padding: 6px 12px 6px 6px; }
+   .qdt-login-intro { display: none; }
+   .qdt-login-panel { width: 100%; max-width: 420px; align-self: center; margin: auto 0; padding: 24px; }
+-  .qdt-login-panel-icon { width: 38px; height: 38px; margin-bottom: 18px; }
+-  .qdt-login-panel h2 { font-size: 23px; }
++  .qdt-login-panel-icon { width: 38px; height: 38px; }
++  .qdt-login-panel h2 { font-size: 27px; }
+   .qdt-login-description { margin-bottom: 22px; }
+   .qdt-login-footer { justify-content: center; flex-wrap: wrap; row-gap: 8px; text-align: center; }
+   .qdt-login-footer nav { justify-content: center; width: 100%; }
+ }
+ @media (max-width: 420px) {
+   .qdt-login { padding-inline: 14px; gap: 14px; }
+-  .qdt-login-panel { padding: 20px; border-radius: 12px; }
++  .qdt-login-panel { padding: 24px; border-radius: 18px; }
+   .qdt-login-brand { gap: 10px; font-size: 10px; }
+   .qdt-login-logo-plate { width: 82px; }
+   .qdt-login-brand img { width: 64px; }
+-  .qdt-login-field { height: 44px; margin-bottom: 14px; }
++  .qdt-login-field { height: 52px; margin-bottom: 18px; }
+   .qdt-login-security { margin-top: 18px; padding-top: 18px; }
+   .qdt-login-field .qdt-token-input { font-size: 21px; letter-spacing: .28em; }
+ }
+ @media (max-height: 720px) and (max-width: 900px) {
+   .qdt-login { justify-content: flex-start; }
+   .qdt-login-panel { align-self: center; margin: 0; }
+-  .qdt-login-panel-icon,
+   .qdt-login-security {
+     display: none;
+   }
+   .qdt-login-description { margin-bottom: 16px; }
+ }
++.qdt-login-panel-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
++.qdt-login-back { min-height: 44px; margin-top: 10px; color: #eee4d8; }
++.qdt-login-back:hover { background: rgba(255,255,255,.08); color: #fff; }
++.qdt-login button:focus-visible { outline: 2px solid #ef9db6; outline-offset: 4px; box-shadow: none; }
++.qdt-login button:disabled, .qdt-login input:disabled { cursor: wait; }
++.qdt-login-footer a:hover { text-decoration: underline; }
++@media (prefers-reduced-motion: reduce) {
++  .qdt-login *, .qdt-login *::before, .qdt-login *::after { transition: none; animation: none; }
++}
+ </style>
