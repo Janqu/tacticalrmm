@@ -91,80 +91,73 @@
       <Separator />
 
       <CardContent>
-        <q-table
-          :table-class="{
-            'table-bgcolor': !$q.dark.isActive,
-            'table-bgcolor-dark': $q.dark.isActive,
-          }"
-          class="audit-mgr-tbl-sticky"
+        <DataTable
           :rows="alerts"
           :columns="columns"
-          :rows-per-page-options="[25, 50, 100, 500, 1000]"
-          v-model:pagination="pagination"
-          :no-data-label="noDataText"
+          :page-size="50"
+          :page-size-options="[25, 50, 100, 500, 1000]"
+          :empty-message="noDataText"
           :visible-columns="visibleColumns"
           v-model:selected="selectedAlerts"
           selection="multiple"
-          binary-state-sort
+          sort-by="alert_time"
+          descending
           row-key="id"
           dense
-          virtual-scroll
         >
-          <template v-slot:top>
-            <div class="col-1 q-table__title">Alerts</div>
+          <template #top>
+            <div class="flex items-center gap-2">
+              <div class="text-sm font-medium">Alerts</div>
 
-            <q-btn-dropdown
-              flat
-              label="Bulk Actions"
-              :disable="selectedAlerts.length === 0 || includeResolved"
-            >
-              <q-list dense>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="snoozeAlertBulk(selectedAlerts)"
-                >
-                  <q-item-section avatar>
-                    <AlarmClockOff />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>Snooze alerts</q-item-label>
-                  </q-item-section>
-                </q-item>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="resolveAlertBulk(selectedAlerts)"
-                >
-                  <q-item-section avatar>
-                    <Flag />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>Resolve alerts</q-item-label>
-                  </q-item-section>
-                </q-item>
-              </q-list>
-            </q-btn-dropdown>
+              <q-btn-dropdown
+                flat
+                label="Bulk Actions"
+                :disable="selectedAlerts.length === 0 || includeResolved"
+              >
+                <q-list dense>
+                  <q-item
+                    clickable
+                    v-close-popup
+                    @click="snoozeAlertBulk(selectedAlerts)"
+                  >
+                    <q-item-section avatar>
+                      <AlarmClockOff />
+                    </q-item-section>
+                    <q-item-section>
+                      <q-item-label>Snooze alerts</q-item-label>
+                    </q-item-section>
+                  </q-item>
+                  <q-item
+                    clickable
+                    v-close-popup
+                    @click="resolveAlertBulk(selectedAlerts)"
+                  >
+                    <q-item-section avatar>
+                      <Flag />
+                    </q-item-section>
+                    <q-item-section>
+                      <q-item-label>Resolve alerts</q-item-label>
+                    </q-item-section>
+                  </q-item>
+                </q-list>
+              </q-btn-dropdown>
+            </div>
           </template>
 
-          <template v-slot:body-cell-actions="props">
-            <q-td :props="props">
-              <ArchiveX class="h-4 w-4 cursor-pointer" v-if="props.row.action_run" @click="showScriptOutput(props.row, true)" />
-              <Archive class="h-4 w-4 cursor-pointer" v-if="props.row.resolved_action_run" @click="showScriptOutput(props.row, false)" />
-              <Clock class="h-4 w-4 cursor-pointer" v-if="!props.row.resolved && !props.row.snoozed" @click="snoozeAlert(props.row)" />
-              <AlarmClockOff class="h-4 w-4 cursor-pointer" v-else-if="!props.row.resolved && props.row.snoozed" @click="unsnoozeAlert(props.row)" />
-              <Flag class="h-4 w-4 cursor-pointer" v-if="!props.row.resolved" @click="resolveAlert(props.row)" />
-            </q-td>
+          <template #cell-actions="{ row }">
+            <ArchiveX class="h-4 w-4 cursor-pointer" v-if="row.action_run" @click="showScriptOutput(row, true)" />
+            <Archive class="h-4 w-4 cursor-pointer" v-if="row.resolved_action_run" @click="showScriptOutput(row, false)" />
+            <Clock class="h-4 w-4 cursor-pointer" v-if="!row.resolved && !row.snoozed" @click="snoozeAlert(row)" />
+            <AlarmClockOff class="h-4 w-4 cursor-pointer" v-else-if="!row.resolved && row.snoozed" @click="unsnoozeAlert(row)" />
+            <Flag class="h-4 w-4 cursor-pointer" v-if="!row.resolved" @click="resolveAlert(row)" />
           </template>
 
-          <template v-slot:body-cell-severity="props">
-            <q-td :props="props">
-              <q-badge :color="alertColor(props.row.severity)">{{
-                capitalize(props.row.severity)
-              }}</q-badge>
-            </q-td>
+          <template #cell-severity="{ row }">
+            <q-badge :color="alertColor(row.severity)">{{
+              capitalize(row.severity)
+            }}</q-badge>
           </template>
-        </q-table>
+        </DataTable>
       </CardContent>
     </Card>
   </q-dialog>
@@ -180,11 +173,13 @@ import { useConfigStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 
 export default {
   name: "AlertsOverview",
   emits: ["hide"],
   components: {
+    DataTable,
 
 
 
@@ -332,11 +327,6 @@ Separator,UiButton, RefreshCw, X },
         },
         { name: "actions", label: "Actions", align: "left" },
       ],
-      pagination: {
-        rowsPerPage: 50,
-        sortBy: "alert_time",
-        descending: true,
-      },
     };
   },
   computed: {

@@ -42,6 +42,9 @@ const props = defineProps({
   dense: { type: Boolean, default: false },
   bordered: { type: Boolean, default: true },
   emptyMessage: { type: String, default: "Keine Daten" },
+  // The Quasar tables capped their height (60-75vh) and kept the header in
+  // place while scrolling; both were lost with their table-class.
+  maxHeight: { type: String, default: "70vh" },
   // String or (row) => string: carries the per-row styling the old tables put
   // on <q-tr>, from a cursor hint to severity colouring.
   rowClass: { type: [String, Function], default: "" },
@@ -182,9 +185,12 @@ function cellText(columnDef, row) {
   <div :class="cn('space-y-2', props.class)">
     <slot name="top" />
 
-    <div :class="cn('overflow-auto rounded-md', bordered && 'border')">
+    <div
+      :class="cn('overflow-auto rounded-md', bordered && 'border')"
+      :style="maxHeight ? { maxHeight } : undefined"
+    >
       <table class="w-full text-sm">
-        <thead class="bg-muted/60 text-xs text-muted-foreground">
+        <thead class="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>
             <th v-if="selection === 'single' || selection === 'multiple'" class="w-10 px-3 py-2">
               <Checkbox
