@@ -3,24 +3,19 @@
     <div class="col-12">
       <UiButton variant="ghost" size="icon" aria-label="refresh" v-if="!!selectedPolicy" class="q-mr-sm" @click="getTasks"><RefreshCw class="h-4 w-4" /></UiButton>
       <UiButton variant="ghost" v-if="!!selectedPolicy" @click="showAddTask"><Plus class="h-4 w-4" />Add Task</UiButton>
-      <q-table
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="tabs-tbl-sticky"
+      <DataTable
+        dense
         :rows="tasks"
         :columns="columns"
-        :rows-per-page-options="[0]"
-        v-model:pagination="pagination"
-        dense
         row-key="id"
-        binary-state-sort
         hide-pagination
-        virtual-scroll
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        sort-by="name"
+        @row-dblclick="showEditTask"
       >
-        <!-- No data Slot -->
-        <template v-slot:no-data>
+        <!-- empty state -->
+        <template #empty>
           <div class="full-width row flex-center q-gutter-sm">
             <span v-if="!selectedPolicy"
               >Click on a policy to see the tasks</span
@@ -29,152 +24,129 @@
           </div>
         </template>
         <!-- header slots -->
-        <template v-slot:header-cell-enabled="props">
-          <q-th auto-width :props="props">
-            <small>Enabled</small>
-          </q-th>
+        <template #header-enabled>
+          <small>Enabled</small>
         </template>
 
-        <template v-slot:header-cell-smsalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;SMS Alert&quot;">
-              <template #trigger>
-              <Smartphone class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-smsalert>
+          <Tooltip :content="&quot;SMS Alert&quot;">
+            <template #trigger>
+            <Smartphone class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
 
-        <template v-slot:header-cell-emailalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;Email Alert&quot;">
-              <template #trigger>
-              <Mail class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-emailalert>
+          <Tooltip :content="&quot;Email Alert&quot;">
+            <template #trigger>
+            <Mail class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
-        <template v-slot:header-cell-dashboardalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;Dashboard Alert&quot;">
-              <template #trigger>
-              <Bell class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-dashboardalert>
+          <Tooltip :content="&quot;Dashboard Alert&quot;">
+            <template #trigger>
+            <Bell class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
 
-        <template v-slot:header-cell-collector="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;Collector Task&quot;">
-              <template #trigger>
-              <Database class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-collector>
+          <Tooltip :content="&quot;Collector Task&quot;">
+            <template #trigger>
+            <Database class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
 
-        <!-- body slots -->
-        <template v-slot:body="props">
-          <q-tr class="cursor-pointer" @dblclick="showEditTask(props.row)">
-            <!-- context menu -->
-            <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item clickable v-close-popup @click="runTask(props.row)">
-                  <q-item-section side>
-                    <Play />
-                  </q-item-section>
-                  <q-item-section>Run task now</q-item-section>
-                </q-item>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showEditTask(props.row)"
-                >
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-                <q-item clickable v-close-popup @click="deleteTask(props.row)">
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-                <q-separator />
-                <q-item clickable v-close-popup @click="showStatus(props.row)">
-                  <q-item-section side>
-                    <RefreshCw />
-                  </q-item-section>
-                  <q-item-section>Policy Status</q-item-section>
-                </q-item>
-                <q-separator />
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <!-- tds -->
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  editTask(props.row, { enabled: !props.row.enabled })
-                "
-                v-model="props.row.enabled"
-              />
-            </q-td>
+        <!-- cell slots -->
+        <template #cell-enabled="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="editTask(row, { enabled: !row.enabled })"
+            v-model="row.enabled"
+          />
+        </template>
 
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  editTask(props.row, { text_alert: !props.row.text_alert })
-                "
-                v-model="props.row.text_alert"
-              />
-            </q-td>
-            <!-- email alert -->
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  editTask(props.row, { email_alert: !props.row.email_alert })
-                "
-                v-model="props.row.email_alert"
-              />
-            </q-td>
-            <!-- dashboard alert -->
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  editTask(props.row, {
-                    dashboard_alert: !props.row.dashboard_alert,
-                  })
-                "
-                v-model="props.row.dashboard_alert"
-              />
-            </q-td>
-            <!-- is collector task -->
-            <q-td>
-              <Check v-if="!!props.row.custom_field" style="font-size: 1.3rem" />
-            </q-td>
-            <q-td>{{ props.row.name }}</q-td>
-            <q-td>{{ props.row.schedule }}</q-td>
-            <q-td>
-              <span
-                style="cursor: pointer; text-decoration: underline"
-                @click="showStatus(props.row)"
-                class="status-cell text-primary"
-                >See Status</span
+        <template #cell-smsalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="editTask(row, { text_alert: !row.text_alert })"
+            v-model="row.text_alert"
+          />
+        </template>
+
+        <template #cell-emailalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="editTask(row, { email_alert: !row.email_alert })"
+            v-model="row.email_alert"
+          />
+        </template>
+
+        <template #cell-dashboardalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="
+              editTask(row, { dashboard_alert: !row.dashboard_alert })
+            "
+            v-model="row.dashboard_alert"
+          />
+        </template>
+
+        <template #cell-collector="{ row }">
+          <Check v-if="!!row.custom_field" style="font-size: 1.3rem" />
+        </template>
+
+        <template #cell-status="{ row }">
+          <span
+            style="cursor: pointer; text-decoration: underline"
+            @click="showStatus(row)"
+            class="status-cell text-primary"
+            >See Status</span
+          >
+        </template>
+
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
+              <q-item clickable v-close-popup @click="runTask(row)">
+                <q-item-section side>
+                  <Play />
+                </q-item-section>
+                <q-item-section>Run task now</q-item-section>
+              </q-item>
+              <q-item
+                clickable
+                v-close-popup
+                @click="showEditTask(row)"
               >
-            </q-td>
-            <q-td>{{ props.row.check_name }}</q-td>
-          </q-tr>
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+              <q-item clickable v-close-popup @click="deleteTask(row)">
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+              <q-separator />
+              <q-item clickable v-close-popup @click="showStatus(row)">
+                <q-item-section side>
+                  <RefreshCw />
+                </q-item-section>
+                <q-item-section>Policy Status</q-item-section>
+              </q-item>
+              <q-separator />
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+      </DataTable>
     </div>
   </div>
 </template>
@@ -184,12 +156,13 @@ import mixins from "@/mixins/mixins";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import AutomatedTaskForm from "@/components/tasks/AutomatedTaskForm.vue";
 import PolicyStatus from "@/components/automation/modals/PolicyStatus.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Smartphone, Mail, Bell, Database, Play, Pencil, Trash2, RefreshCw, Check } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 export default {
   components: {
-
+    DataTable,
 
 
 
@@ -293,11 +266,6 @@ export default {
           sortable: true,
         },
       ],
-      pagination: {
-        rowsPerPage: 0,
-        sortBy: "name",
-        descending: false,
-      },
     };
   },
   watch: {

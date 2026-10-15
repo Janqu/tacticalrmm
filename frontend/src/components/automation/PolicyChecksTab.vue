@@ -60,24 +60,20 @@
         </q-list>
       </q-btn-dropdown>
 
-      <q-table
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="tabs-tbl-sticky"
+      <DataTable
+        dense
         :rows="checks"
         :columns="columns"
-        v-model:pagination="pagination"
-        :rows-per-page-options="[0]"
         row-key="id"
-        binary-state-sort
-        dense
         hide-pagination
-        virtual-scroll
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        sort-by="status"
+        descending
+        @row-dblclick="(row) => showCheckModal(row.check_type, row)"
       >
-        <!-- No data Slot -->
-        <template v-slot:no-data>
+        <!-- empty state -->
+        <template #empty>
           <div class="full-width row flex-center q-gutter-sm">
             <span v-if="!selectedPolicy"
               >Click on a policy to see the checks</span
@@ -86,138 +82,115 @@
           </div>
         </template>
         <!-- header slots -->
-        <template v-slot:header-cell-smsalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;SMS Alert&quot;">
-              <template #trigger>
-              <Smartphone class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-smsalert>
+          <Tooltip :content="&quot;SMS Alert&quot;">
+            <template #trigger>
+            <Smartphone class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
-        <template v-slot:header-cell-emailalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;Email Alert&quot;">
-              <template #trigger>
-              <Mail class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-emailalert>
+          <Tooltip :content="&quot;Email Alert&quot;">
+            <template #trigger>
+            <Mail class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
-        <template v-slot:header-cell-dashboardalert="props">
-          <q-th auto-width :props="props">
-            <Tooltip :content="&quot;Dashboard Alert&quot;">
-              <template #trigger>
-              <Bell class="h-[1.5em] w-[1.5em]" />
-              </template>
-            </Tooltip>
-          </q-th>
+        <template #header-dashboardalert>
+          <Tooltip :content="&quot;Dashboard Alert&quot;">
+            <template #trigger>
+            <Bell class="h-[1.5em] w-[1.5em]" />
+            </template>
+          </Tooltip>
         </template>
-        <template v-slot:header-cell-statusicon="props">
-          <q-th auto-width :props="props"></q-th>
+
+        <!-- cell slots -->
+        <template #cell-smsalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="checkAlert(row.id, 'Text', row.text_alert)"
+            v-model="row.text_alert"
+          />
         </template>
-        <!-- body slots -->
-        <template v-slot:body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="showCheckModal(props.row.check_type, props.row)"
+        <template #cell-emailalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="checkAlert(row.id, 'Email', row.email_alert)"
+            v-model="row.email_alert"
+          />
+        </template>
+        <template #cell-dashboardalert="{ row }">
+          <q-checkbox
+            dense
+            @update:model-value="
+              checkAlert(row.id, 'Dashboard', row.dashboard_alert)
+            "
+            v-model="row.dashboard_alert"
+          />
+        </template>
+        <template #cell-status="{ row }">
+          <span
+            style="cursor: pointer; text-decoration: underline"
+            @click="showPolicyStatus(row)"
+            class="status-cell text-primary"
+            >See Status</span
           >
-            <!-- context menu -->
-            <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
+        </template>
+        <template #cell-assigned_task="{ row }">
+          <template v-if="row.assignedtasks.length > 1"
+            >{{ row.assignedtasks.length }} Tasks</template
+          >
+          <template v-else-if="row.assignedtasks.length === 1">{{
+            row.assignedtasks[0].name
+          }}</template>
+        </template>
+
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
           <q-item clickable v-close-popup @click="showCheckModal('hardware')">
             <q-item-section side><HardDrive class="h-3 w-3" /></q-item-section>
             <q-item-section>Hardware-Zustand</q-item-section>
           </q-item>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showCheckModal(props.row.check_type, props.row)"
-                >
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-                <q-item clickable v-close-popup @click="deleteCheck(props.row)">
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-
-                <q-separator></q-separator>
-
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showPolicyStatus(props.row)"
-                >
-                  <q-item-section side>
-                    <RefreshCw />
-                  </q-item-section>
-                  <q-item-section>Policy Status</q-item-section>
-                </q-item>
-
-                <q-separator></q-separator>
-
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <!-- tds -->
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  checkAlert(props.row.id, 'Text', props.row.text_alert)
-                "
-                v-model="props.row.text_alert"
-              />
-            </q-td>
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  checkAlert(props.row.id, 'Email', props.row.email_alert)
-                "
-                v-model="props.row.email_alert"
-              />
-            </q-td>
-            <q-td>
-              <q-checkbox
-                dense
-                @update:model-value="
-                  checkAlert(
-                    props.row.id,
-                    'Dashboard',
-                    props.row.dashboard_alert
-                  )
-                "
-                v-model="props.row.dashboard_alert"
-              />
-            </q-td>
-            <q-td>{{ props.row.readable_desc }}</q-td>
-            <q-td>
-              <span
-                style="cursor: pointer; text-decoration: underline"
-                @click="showPolicyStatus(props.row)"
-                class="status-cell text-primary"
-                >See Status</span
+              <q-item
+                clickable
+                v-close-popup
+                @click="showCheckModal(row.check_type, row)"
               >
-            </q-td>
-            <q-td v-if="props.row.assignedtasks.length > 1"
-              >{{ props.row.assignedtasks.length }} Tasks</q-td
-            >
-            <q-td v-else-if="props.row.assignedtasks.length === 1">{{
-              props.row.assignedtasks[0].name
-            }}</q-td>
-            <q-td v-else></q-td>
-          </q-tr>
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+              <q-item clickable v-close-popup @click="deleteCheck(row)">
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+
+              <q-separator></q-separator>
+
+              <q-item
+                clickable
+                v-close-popup
+                @click="showPolicyStatus(row)"
+              >
+                <q-item-section side>
+                  <RefreshCw />
+                </q-item-section>
+                <q-item-section>Policy Status</q-item-section>
+              </q-item>
+
+              <q-separator></q-separator>
+
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+      </DataTable>
     </div>
   </div>
 </template>
@@ -236,12 +209,13 @@ import MemCheck from "@/components/checks/MemCheck.vue";
 import WinSvcCheck from "@/components/checks/WinSvcCheck.vue";
 import ScriptCheck from "@/components/checks/ScriptCheck.vue";
 import EventLogCheck from "@/components/checks/EventLogCheck.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { HardDrive, Network, Cpu, MemoryStick, Settings, Terminal, ClipboardList, Smartphone, Mail, Bell, Pencil, Trash2, RefreshCw } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 export default {
   components: {
-
+    DataTable,
 
 
 
@@ -374,11 +348,6 @@ export default {
           sortable: true,
         },
       ],
-      pagination: {
-        rowsPerPage: 0,
-        sortBy: "status",
-        descending: true,
-      },
     };
   },
   watch: {

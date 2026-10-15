@@ -15,159 +15,146 @@
           <div class="q-gutter-sm">
             <UiButton variant="ghost" ref="new" @click="showAddTemplateModal"><Plus class="h-4 w-4" />New</UiButton>
           </div>
-          <q-table
+          <DataTable
             dense
             :rows="templates"
             :columns="columns"
-            v-model:pagination="pagination"
             row-key="id"
-            binary-state-sort
             hide-pagination
-            virtual-scroll
-            :rows-per-page-options="[0]"
-            no-data-label="No Alert Templates"
+            :page-size="0"
+            :page-size-options="[0, 50, 100]"
+            sort-by="name"
+            descending
+            empty-message="No Alert Templates"
+            :row-class="(row) => rowSelectedClass(row.id, selectedTemplate)"
+            @row-click="selectedTemplate = $event"
+            @row-contextmenu="(row) => (selectedTemplate = row)"
+            @row-dblclick="showEditTemplateModal"
           >
-              <!-- header slots -->           <template v-slot:header-cell-is_active="props">
-              <q-th :props="props" auto-width>
-                <Tooltip :content="&quot;Enable Template&quot;">
-                  <template #trigger>
-                  <Power class="h-[1.5em] w-[1.5em]" />
-                  </template>
-                </Tooltip>
-              </q-th>
+            <!-- header slots -->
+            <template #header-is_active>
+              <Tooltip :content="&quot;Enable Template&quot;">
+                <template #trigger>
+                <Power class="h-[1.5em] w-[1.5em]" />
+                </template>
+              </Tooltip>
             </template>
-            <template v-slot:header-cell-agent_settings="props">
-              <q-th :props="props" auto-width>
-                <Tooltip :content="&quot;Has agent alert settings&quot;">
-                  <template #trigger>
-                  <Server class="h-[1.5em] w-[1.5em]" />
-                  </template>
-                </Tooltip>
-              </q-th>
+            <template #header-agent_settings>
+              <Tooltip :content="&quot;Has agent alert settings&quot;">
+                <template #trigger>
+                <Server class="h-[1.5em] w-[1.5em]" />
+                </template>
+              </Tooltip>
             </template>
-            <template v-slot:header-cell-check_settings="props">
-              <q-th :props="props" auto-width>
-                <Tooltip :content="&quot;Has check alert settings&quot;">
-                  <template #trigger>
-                  <CheckCheck class="h-[1.5em] w-[1.5em]" />
-                  </template>
-                </Tooltip>
-              </q-th>
+            <template #header-check_settings>
+              <Tooltip :content="&quot;Has check alert settings&quot;">
+                <template #trigger>
+                <CheckCheck class="h-[1.5em] w-[1.5em]" />
+                </template>
+              </Tooltip>
             </template>
-            <template v-slot:header-cell-task_settings="props">
-              <q-th :props="props" auto-width>
-                <Tooltip :content="&quot;Has task alert settings&quot;">
-                  <template #trigger>
-                  <ListChecks class="h-[1.5em] w-[1.5em]" />
-                  </template>
-                </Tooltip>
-              </q-th>
+            <template #header-task_settings>
+              <Tooltip :content="&quot;Has task alert settings&quot;">
+                <template #trigger>
+                <ListChecks class="h-[1.5em] w-[1.5em]" />
+                </template>
+              </Tooltip>
             </template>
-              <!-- body slots -->           <template v-slot:body="props">
-              <q-tr
-                :props="props"
-                class="cursor-pointer"
-                :class="rowSelectedClass(props.row.id, selectedTemplate)"
-                @click="selectedTemplate = props.row"
-                @contextmenu="selectedTemplate = props.row"
-                @dblclick="showEditTemplateModal(props.row)"
+
+            <!-- cell slots -->
+            <template #cell-is_active="{ row }">
+              <q-checkbox
+                dense
+                @update:model-value="toggleEnabled(row)"
+                v-model="row.is_active"
+              />
+            </template>
+            <template #cell-agent_settings="{ row }">
+              <Check class="h-4 w-4 text-primary" v-if="row.agent_settings" />
+            </template>
+            <template #cell-check_settings="{ row }">
+              <Check class="h-4 w-4 text-primary" v-if="row.check_settings" />
+            </template>
+            <template #cell-task_settings="{ row }">
+              <Check class="h-4 w-4 text-primary" v-if="row.task_settings" />
+            </template>
+            <template #cell-name="{ row }">
+              {{ row.name }}
+              <q-chip
+                v-if="row.default_template"
+                color="primary"
+                text-color="white"
+                size="sm"
+                >Default</q-chip
               >
-                  <!-- context menu -->               <q-menu context-menu>
-                  <q-list dense style="min-width: 200px">
-                    <q-item
-                      clickable
-                      v-close-popup
-                      @click="showEditTemplateModal(props.row)"
-                    >
-                      <q-item-section side>
-                        <Pencil />
-                      </q-item-section>
-                      <q-item-section>Edit</q-item-section>
-                    </q-item>
-                    <q-item
-                      clickable
-                      v-close-popup
-                      @click="deleteTemplate(props.row)"
-                    >
-                      <q-item-section side>
-                        <Trash2 />
-                      </q-item-section>
-                      <q-item-section>Delete</q-item-section>
-                    </q-item>
-
-                    <q-separator></q-separator>
-
-                    <q-item
-                      clickable
-                      v-close-popup
-                      @click="showAlertExclusions(props.row)"
-                    >
-                      <q-item-section side>
-                        <Sliders />
-                      </q-item-section>
-                      <q-item-section>Alert Exclusions</q-item-section>
-                    </q-item>
-
-                    <q-separator></q-separator>
-
-                    <q-item clickable v-close-popup>
-                      <q-item-section>Close</q-item-section>
-                    </q-item>
-                  </q-list>
-                </q-menu>
-                  <!-- enabled checkbox -->               <q-td>
-                  <q-checkbox
-                    dense
-                    @update:model-value="toggleEnabled(props.row)"
-                    v-model="props.row.is_active"
-                  />
-                </q-td>
-                  <!-- agent settings -->               <q-td>
-                  <Check class="h-4 w-4 text-primary" v-if="props.row.agent_settings" />
-                </q-td>
-                  <!-- text settings -->               <q-td>
-                  <Check class="h-4 w-4 text-primary" v-if="props.row.check_settings" />
-                </q-td>
-                  <!-- dashboard settings -->               <q-td>
-                  <Check class="h-4 w-4 text-primary" v-if="props.row.task_settings" />
-                </q-td>
-                  <!-- name -->               <q-td
-                  >{{ props.row.name }}
-                  <q-chip
-                    v-if="props.row.default_template"
-                    color="primary"
-                    text-color="white"
-                    size="sm"
-                    >Default</q-chip
-                  >
-                </q-td>
-                  <!-- applied to -->               <q-td>
-                  <span
-                    style="cursor: pointer; text-decoration: underline"
-                    class="text-primary"
-                    @click="showTemplateApplied(props.row)"
-                    >Show where template is applied ({{
-                      props.row.applied_count
-                    }})</span
-                  ></q-td
-                >
-                  <!-- alert exclusions -->               <q-td>
-                  <span
-                    style="cursor: pointer; text-decoration: underline"
-                    class="text-primary"
-                    @click="showAlertExclusions(props.row)"
-                    >Alert Exclusions ({{
-                      props.row.excluded_agents.length +
-                      props.row.excluded_clients.length +
-                      props.row.excluded_sites.length
-                    }})</span
-                  ></q-td
-                >
-                  <!-- failure action -->               <q-td>{{ props.row.action_name }}</q-td>
-                  <!-- resolve action -->               <q-td>{{ props.row.resolved_action_name }}</q-td>
-              </q-tr>
             </template>
-          </q-table>
+            <template #cell-applied_to="{ row }">
+              <span
+                style="cursor: pointer; text-decoration: underline"
+                class="text-primary"
+                @click="showTemplateApplied(row)"
+                >Show where template is applied ({{ row.applied_count }})</span
+              >
+            </template>
+            <template #cell-alert_exclusions="{ row }">
+              <span
+                style="cursor: pointer; text-decoration: underline"
+                class="text-primary"
+                @click="showAlertExclusions(row)"
+                >Alert Exclusions ({{
+                  row.excluded_agents.length +
+                  row.excluded_clients.length +
+                  row.excluded_sites.length
+                }})</span
+              >
+            </template>
+
+            <template #row-menu="{ row }">
+              <q-menu context-menu>
+                <q-list dense style="min-width: 200px">
+                  <q-item
+                    clickable
+                    v-close-popup
+                    @click="showEditTemplateModal(row)"
+                  >
+                    <q-item-section side>
+                      <Pencil />
+                    </q-item-section>
+                    <q-item-section>Edit</q-item-section>
+                  </q-item>
+                  <q-item
+                    clickable
+                    v-close-popup
+                    @click="deleteTemplate(row)"
+                  >
+                    <q-item-section side>
+                      <Trash2 />
+                    </q-item-section>
+                    <q-item-section>Delete</q-item-section>
+                  </q-item>
+
+                  <q-separator></q-separator>
+
+                  <q-item
+                    clickable
+                    v-close-popup
+                    @click="showAlertExclusions(row)"
+                  >
+                    <q-item-section side>
+                      <Sliders />
+                    </q-item-section>
+                    <q-item-section>Alert Exclusions</q-item-section>
+                  </q-item>
+
+                  <q-separator></q-separator>
+
+                  <q-item clickable v-close-popup>
+                    <q-item-section>Close</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-menu>
+            </template>
+          </DataTable>
         </div>
       </Card>
     </div>
@@ -182,12 +169,13 @@ import AlertExclusions from "@/components/modals/alerts/AlertExclusions.vue";
 import AlertTemplateRelated from "@/components/modals/alerts/AlertTemplateRelated.vue";
 import { useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Power, Server, CheckCheck, ListChecks, Pencil, Trash2, Sliders, Check } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 export default {
   components: {
-
+    DataTable,
 
 
 
@@ -297,11 +285,6 @@ export default {
           align: "left",
         },
       ],
-      pagination: {
-        rowsPerPage: 0,
-        sortBy: "name",
-        descending: true,
-      },
     };
   },
   methods: {

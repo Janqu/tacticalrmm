@@ -42,7 +42,10 @@ export function openDialogs() {
   return dialogs;
 }
 
-export function openDialog(component: Component, options: DialogOptions = {}): DialogHandle {
+export function openDialog(
+  component: Component,
+  options: DialogOptions = {},
+): DialogHandle {
   const entry: OpenDialog = {
     id: nextId++,
     component: markRaw(component),

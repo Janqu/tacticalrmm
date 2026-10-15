@@ -16,232 +16,201 @@ For details, see: https://license.tacticalrmm.com/ee
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 32}px` }"
-        class="tbl-sticky"
         :rows="reportTemplates"
         :columns="columns"
         :loading="isLoading"
-        :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: false }"
-        :filter="search"
+        :filter="search ?? ''"
         row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        sort-by="name"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        @row-dblclick="openEditReportTemplateForm"
       >
         <template #top>
-          <q-btn-dropdown
-            class="q-ml-sm"
-            icon="add"
-            label="Template"
-            no-caps
-            dense
-            flat
-          >
-            <q-list dense>
+          <div class="flex items-center gap-2 pb-2">
+            <q-btn-dropdown
+              class="q-ml-sm"
+              icon="add"
+              label="Template"
+              no-caps
+              dense
+              flat
+            >
+              <q-list dense>
+                <q-item
+                  v-close-popup
+                  clickable
+                  @click="openNewReportTemplateForm('markdown')"
+                >
+                  <q-item-section>
+                    <q-item-label>Markdown Template</q-item-label>
+                  </q-item-section>
+                </q-item>
+
+                <q-item
+                  v-close-popup
+                  clickable
+                  @click="openNewReportTemplateForm('html')"
+                >
+                  <q-item-section>
+                    <q-item-label>HTML Template</q-item-label>
+                  </q-item-section>
+                </q-item>
+
+                <q-item
+                  v-close-popup
+                  clickable
+                  @click="openNewReportTemplateForm('plaintext')"
+                >
+                  <q-item-section>
+                    <q-item-label>Plain Text Template</q-item-label>
+                  </q-item-section>
+                </q-item>
+
+                <q-separator />
+
+                <q-item clickable v-close-popup @click="importReportTemplate">
+                  <q-item-section>
+                    <q-item-label>Import Report Template</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </q-list>
+            </q-btn-dropdown>
+            <UiButton variant="ghost" class="q-ml-sm" @click="openHTMLTemplates">Base Templates</UiButton>
+            <UiButton variant="ghost" class="q-ml-sm" @click="openReportAssets">Report Assets</UiButton>
+            <UiButton variant="ghost" class="q-ml-sm" @click="openDataQueries">Data Queries</UiButton>
+            <UiButton variant="ghost" @click="openReportSchedules" class="q-ml-sm">Report Schedules</UiButton>
+            <UiButton variant="ghost" @click="openReportHistory" class="q-ml-sm">Report Run History</UiButton>
+            <UiButton variant="ghost" class="q-ml-sm" @click="openSharedTemplates">Shared Templates</UiButton>
+            <div class="flex-1"></div>
+            <Search class="h-4 w-4 text-primary" />
+            <Input v-model="search" class="w-64" placeholder="Search" aria-label="Search" />
+          </div>
+        </template>
+
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
               <q-item
                 v-close-popup
                 clickable
-                @click="openNewReportTemplateForm('markdown')"
+                @click="openEditReportTemplateForm(row)"
               >
-                <q-item-section>
-                  <q-item-label>Markdown Template</q-item-label>
-                </q-item-section>
+                <q-item-section>Edit</q-item-section>
               </q-item>
 
               <q-item
                 v-close-popup
                 clickable
-                @click="openNewReportTemplateForm('html')"
+                @click="cloneTemplate(row)"
               >
-                <q-item-section>
-                  <q-item-label>HTML Template</q-item-label>
-                </q-item-section>
-              </q-item>
-
-              <q-item
-                v-close-popup
-                clickable
-                @click="openNewReportTemplateForm('plaintext')"
-              >
-                <q-item-section>
-                  <q-item-label>Plain Text Template</q-item-label>
-                </q-item-section>
+                <q-item-section>Clone</q-item-section>
               </q-item>
 
               <q-separator />
 
-              <q-item clickable v-close-popup @click="importReportTemplate">
-                <q-item-section>
-                  <q-item-label>Import Report Template</q-item-label>
-                </q-item-section>
+              <q-item
+                v-close-popup
+                clickable
+                @click="
+                  openReport(row.id, 'pdf', row.depends_on, {})
+                "
+              >
+                <q-item-section>Open PDF Report</q-item-section>
+              </q-item>
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="
+                  openReport(
+                    row.id,
+                    row.type !== 'plaintext' ? 'html' : 'plaintext',
+                    row.depends_on,
+                    {},
+                  )
+                "
+              >
+                <q-item-section
+                  >Open
+                  {{ row.type !== "plaintext" ? "HTML" : "Text" }}
+                  Report</q-item-section
+                >
+              </q-item>
+
+              <q-separator />
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="downloadReport(row, 'pdf', {})"
+              >
+                <q-item-section>Download PDF Report</q-item-section>
+              </q-item>
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="
+                  downloadReport(
+                    row,
+                    row.type !== 'plaintext' ? 'html' : 'plaintext',
+                    {},
+                  )
+                "
+              >
+                <q-item-section
+                  >Download
+                  {{ row.type !== "plaintext" ? "HTML" : "Text" }}
+                  Report</q-item-section
+                >
+              </q-item>
+
+              <q-separator />
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="scheduleReport(row)"
+              >
+                <q-item-section>Schedule Report</q-item-section>
+              </q-item>
+
+              <q-item v-close-popup clickable @click="emailReport(row)">
+                <q-item-section>Email Report</q-item-section>
+              </q-item>
+
+              <q-separator />
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="exportReport(row.id)"
+              >
+                <q-item-section>Export</q-item-section>
+              </q-item>
+
+              <q-separator />
+
+              <q-item
+                v-close-popup
+                clickable
+                @click="deleteTemplate(row)"
+              >
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+
+              <q-separator />
+
+              <q-item v-close-popup clickable>
+                <q-item-section>Close</q-item-section>
               </q-item>
             </q-list>
-          </q-btn-dropdown>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openHTMLTemplates">Base Templates</UiButton>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openReportAssets">Report Assets</UiButton>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openDataQueries">Data Queries</UiButton>
-          <UiButton variant="ghost" @click="openReportSchedules" class="q-ml-sm">Report Schedules</UiButton>
-          <UiButton variant="ghost" @click="openReportHistory" class="q-ml-sm">Report Run History</UiButton>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openSharedTemplates">Shared Templates</UiButton>
-          <q-space />
-          <q-input
-            v-model="search"
-            style="width: 300px"
-            label="Search"
-            dense
-            outlined
-            clearable
-            class="q-pr-md q-pb-xs"
-          >
-            <template #prepend>
-              <Search class="text-primary" />
-            </template>
-          </q-input>
+          </q-menu>
         </template>
-
-        <template #body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="openEditReportTemplateForm(props.row)"
-          >
-              <!-- Context Menu -->           <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="openEditReportTemplateForm(props.row)"
-                >
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="cloneTemplate(props.row)"
-                >
-                  <q-item-section>Clone</q-item-section>
-                </q-item>
-
-                <q-separator />
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="
-                    openReport(props.row.id, 'pdf', props.row.depends_on, {})
-                  "
-                >
-                  <q-item-section>Open PDF Report</q-item-section>
-                </q-item>
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="
-                    openReport(
-                      props.row.id,
-                      props.row.type !== 'plaintext' ? 'html' : 'plaintext',
-                      props.row.depends_on,
-                      {},
-                    )
-                  "
-                >
-                  <q-item-section
-                    >Open
-                    {{ props.row.type !== "plaintext" ? "HTML" : "Text" }}
-                    Report</q-item-section
-                  >
-                </q-item>
-
-                <q-separator />
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="downloadReport(props.row, 'pdf', {})"
-                >
-                  <q-item-section>Download PDF Report</q-item-section>
-                </q-item>
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="
-                    downloadReport(
-                      props.row,
-                      props.row.type !== 'plaintext' ? 'html' : 'plaintext',
-                      {},
-                    )
-                  "
-                >
-                  <q-item-section
-                    >Download
-                    {{ props.row.type !== "plaintext" ? "HTML" : "Text" }}
-                    Report</q-item-section
-                  >
-                </q-item>
-
-                <q-separator />
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="scheduleReport(props.row)"
-                >
-                  <q-item-section>Schedule Report</q-item-section>
-                </q-item>
-
-                <q-item v-close-popup clickable @click="emailReport(props.row)">
-                  <q-item-section>Email Report</q-item-section>
-                </q-item>
-
-                <q-separator />
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="exportReport(props.row.id)"
-                >
-                  <q-item-section>Export</q-item-section>
-                </q-item>
-
-                <q-separator />
-
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="deleteTemplate(props.row)"
-                >
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-
-                <q-separator />
-
-                <q-item v-close-popup clickable>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-
-              <!-- rows -->           <td>{{ props.row.name }}</td>
-            <td>{{ capitalize(props.row.type) }}</td>
-            <td>
-              {{
-                props.row.depends_on.length > 0
-                  ? props.row.depends_on.join(", ")
-                  : ""
-              }}
-            </td>
-          </q-tr>
-        </template>
-      </q-table>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -268,6 +237,8 @@ import ReportScheduleForm from "./ReportScheduleForm.vue";
 // type imports
 import type { ReportTemplate } from "../types/reporting";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -285,6 +256,7 @@ const columns: QTableColumn[] = [
     field: "type",
     align: "left",
     sortable: true,
+    format: (val: string) => capitalize(val),
   },
   {
     name: "depends_on",
@@ -292,6 +264,7 @@ const columns: QTableColumn[] = [
     field: "depends_on",
     align: "left",
     sortable: true,
+    format: (val: string[]) => (val.length > 0 ? val.join(", ") : ""),
   },
 ];
 
