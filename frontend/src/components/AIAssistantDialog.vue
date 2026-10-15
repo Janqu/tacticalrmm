@@ -228,6 +228,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyCreate } from "@/utils/notify";
 import { ref, computed, nextTick, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar, useDialogPluginComponent, copyToClipboard, date } from "quasar";
@@ -313,7 +314,7 @@ function isRateLimited(): boolean {
     (ts) => now - ts < 60000,
   );
   if (lastSentTimestamps.value.length >= 20) {
-    $q.notify({
+    notifyCreate({
       type: "warning",
       message: "Rate limit reached: max 20 messages per minute.",
       timeout: 4000,
@@ -322,7 +323,7 @@ function isRateLimited(): boolean {
   }
   const lastSent = lastSentTimestamps.value.at(-1);
   if (lastSent && now - lastSent < MIN_SEND_INTERVAL_MS) {
-    $q.notify({
+    notifyCreate({
       type: "warning",
       message: "Please wait a moment before sending another message.",
       timeout: 2000,

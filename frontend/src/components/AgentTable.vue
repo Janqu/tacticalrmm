@@ -291,6 +291,7 @@
 </template>
 
 <script>
+import { notifyCreate } from "@/utils/notify";
 import { useDashboardStore } from "@/stores/dashboard";
 import mixins from "@/mixins/mixins";
 import Tooltip from "@/components/ui/Tooltip.vue";
@@ -582,7 +583,7 @@ export default {
         ? this.dash_positive_color
         : this.dash_info_color;
       this.$axios.put(`/agents/${agent.agent_id}/`, data).then(() => {
-        this.$q.notify({
+        notifyCreate({
           color: alertColor,
           textColor: "black",
           icon: "fas fa-check-circle",
