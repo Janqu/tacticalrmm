@@ -55,6 +55,9 @@ func (s *Server) agentDetail(c fiber.Ctx) error {
 		return err
 	}
 	wmi := decodeWMI(wmiJSON)
+	if proxmox := agentProxmox(meta.Plat, wmi); proxmox != nil {
+		row["proxmox"] = proxmox
+	}
 	row["cpu_model"], row["local_ips"], row["make_model"] = cpuModel(meta.Plat, wmi), localIPs(meta.Plat, wmi), makeModel(meta.Plat, wmi)
 	row["physical_disks"], row["graphics"] = physicalDisks(meta.Plat, wmi), graphics(meta.Plat, wmi)
 	var custom struct{ Raw json.RawMessage }
@@ -112,6 +115,9 @@ func (s *Server) agentDetail(c fiber.Ctx) error {
 	delete(row, "alert_template_id")
 	renameAlertFields(row, "site", "policy")
 	delete(row, "id")
+	// readRow returns every column; the USB snapshot is a device list the USB
+	// tab fetches on its own and would only bloat this response.
+	delete(row, "usb_snapshot")
 	return c.JSON(row)
 }
 

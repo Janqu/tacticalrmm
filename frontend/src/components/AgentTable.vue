@@ -14,7 +14,7 @@
       :filter-method="filterTable"
       :columns="columns"
       :visible-columns="visibleColumns"
-      row-key="id"
+      row-key="agent_id"
       binary-state-sort
       virtual-scroll
       :rows-per-page-options="[0]"
@@ -103,6 +103,7 @@
       <!-- body slots -->
       <template #body="props">
         <q-tr
+          :key="props.row.agent_id"
           :props="props"
           :class="rowSelectedClass(props.row.agent_id)"
           @contextmenu="agentRowSelected(props.row.agent_id, props.row.plat)"
@@ -199,7 +200,8 @@
           </q-td>
 
           <q-td key="plat" :props="props">
-            <Monitor class="h-4 w-4 text-primary" v-if="props.row.plat === 'windows'" />
+            <Layers v-if="props.row.proxmox" class="h-4 w-4 text-orange-600" aria-label="Proxmox VE" />
+            <Monitor class="h-4 w-4 text-primary" v-else-if="props.row.plat === 'windows'" />
             <Terminal class="h-4 w-4 text-primary" v-else-if="props.row.plat === 'linux'" />
             <Apple class="h-4 w-4 text-primary" v-else-if="props.row.plat === 'darwin'" />
             <Box class="h-4 w-4 text-primary" v-else-if="props.row.plat === 'freebsd'" />
@@ -223,7 +225,12 @@
             props.row.client_name
           }}</q-td>
           <q-td key="site_name" :props="props">{{ props.row.site_name }}</q-td>
-          <q-td key="hostname" :props="props">{{ props.row.hostname }}</q-td>
+          <q-td key="hostname" :props="props">
+            {{ props.row.hostname }}
+            <button v-if="props.row.proxmox" type="button" class="ml-2 rounded border border-orange-500/40 px-2 py-0.5 text-xs text-orange-700 dark:text-orange-400 focus-visible:outline focus-visible:outline-2" :aria-expanded="props.expand" :aria-label="`Proxmox-Gäste von ${props.row.hostname} anzeigen`" @click.stop="props.expand = !props.expand" @dblclick.stop>
+              Proxmox · {{ props.row.proxmox.vms }} VM · {{ props.row.proxmox.containers }} LXC {{ props.expand ? '▴' : '▾' }}
+            </button>
+          </q-td>
           <q-td key="description" :props="props">{{
             props.row.description
           }}</q-td>
@@ -273,6 +280,11 @@
             bootTime(props.row.boot_time)
           }}</q-td>
         </q-tr>
+        <q-tr v-if="props.row.proxmox && props.expand" :key="`${props.row.agent_id}-proxmox`" class="q-virtual-scroll--with-prev">
+          <q-td :colspan="props.cols.length" class="p-3">
+            <ProxmoxOverview :info="props.row.proxmox" :host-status="props.row.status" />
+          </q-td>
+        </q-tr>
       </template>
     </q-table>
   </div>
@@ -286,16 +298,18 @@ import { mapState as piniaMapState } from "pinia";
 import { date } from "quasar";
 import EditAgent from "@/components/modals/agents/EditAgent.vue";
 import PendingActions from "@/components/logs/PendingActions.vue";
+import ProxmoxOverview from "@/components/agents/ProxmoxOverview.vue";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
 import { runURLAction } from "@/api/core";
 import { runTakeControl, runRemoteBackground } from "@/api/agents";
 import { capitalize } from "vue";
 import { useClientsStore, useAgentsStore, useConfigStore } from "@/stores";
-import { Smartphone, Mail, Bell, CheckCheck, ShieldCheck, Clock, Signal, PowerOff, Monitor, Terminal, Apple, Box, Server, Construction } from "lucide-vue-next";
+import { Layers, Smartphone, Mail, Bell, CheckCheck, ShieldCheck, Clock, Signal, PowerOff, Monitor, Terminal, Apple, Box, Server, Construction } from "lucide-vue-next";
 
 export default {
   name: "AgentTable",
   components: {
+    Layers, ProxmoxOverview,
 
 
 
@@ -503,6 +517,10 @@ export default {
           }
         }
 
+        if (row.proxmox) {
+          const guests = row.proxmox.guests.map((guest) => `${guest.type === "qemu" ? "VM" : "LXC"} ${guest.vmid} ${guest.name}`).join(" ");
+          if (`Proxmox ${row.proxmox.node} ${guests}`.toLowerCase().includes(search)) return true;
+        }
         // Normal text filter
         return allColumns.some((col) => {
           let valObj = cellValue(col, row);

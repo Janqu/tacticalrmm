@@ -32,6 +32,7 @@
           <span>Online</span>
         </div>
         <div class="text-h6 text-weight-medium">{{ summary.hostname }}</div>
+        <span v-if="summary.proxmox" class="ml-2 rounded border border-orange-500/40 px-2 py-1 text-xs text-orange-700 dark:text-orange-400">Proxmox VE</span>
         <q-badge
           v-if="summary.maintenance_mode"
           color="positive"
@@ -41,6 +42,14 @@
         </q-badge>
         <div class="text-caption text-grey ml-2">
           {{ summary.operating_system }} &middot; Agent v{{ summary.version }}
+          <q-badge
+            v-if="desktopBackendHint"
+            :color="desktopIssueIsWarning ? 'warning' : 'grey-6'"
+            class="ml-2"
+          >
+            {{ desktopBackendHint }}
+            <q-tooltip v-if="desktopIssue">{{ desktopIssue }}</q-tooltip>
+          </q-badge>
         </div>
       </div>
       <div class="qdt-summary-actions">
@@ -246,6 +255,7 @@
         </Card>
       </div>
     </div>
+    <ProxmoxOverview v-if="summary.proxmox" :info="summary.proxmox" :host-status="summary.status" class="mt-4" />
     <q-inner-loading :showing="loading" color="primary" />
   </div>
 </template>
@@ -259,6 +269,7 @@ import {
   runTakeControl,
   openAgentWindow,
 } from "@/api/agents";
+import ProxmoxOverview from "@/components/agents/ProxmoxOverview.vue";
 import { notifySuccess } from "@/utils/notify";
 import { fetchCustomFields } from "@/api/core";
 
@@ -275,6 +286,7 @@ import UiButton from "@/components/ui/Button.vue";;
 export default {
   name: "SummaryTab",
   components: {
+    ProxmoxOverview,
 
 
 
@@ -546,6 +558,27 @@ export default {
       return ret;
     });
 
+    const desktopBackendLabels = {
+      wayland_attach: "Wayland-Sitzung (echter Bildschirm)",
+      x11_private: "Privater X11-Desktop",
+      windows_session: "Windows-Sitzung",
+      none: "Nicht verfügbar",
+    };
+
+    const desktopBackendHint = computed(() => {
+      const backend = summary.value?.remote_control?.desktop_backend;
+      return desktopBackendLabels[backend] || "";
+    });
+
+    const desktopIssue = computed(
+      () => summary.value?.remote_control?.desktop_issue || "",
+    );
+
+    const desktopIssueIsWarning = computed(() => {
+      const backend = summary.value?.remote_control?.desktop_backend;
+      return backend === "x11_private" || backend === "none";
+    });
+
     async function getSummary() {
       loading.value = true;
       summary.value = await fetchAgent(selectedAgent.value);
@@ -599,6 +632,9 @@ export default {
       dash_negative_color,
       serial_number,
       cpu,
+      desktopBackendHint,
+      desktopIssue,
+      desktopIssueIsWarning,
 
       // methods
       getSummary,
