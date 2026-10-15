@@ -1,68 +1,66 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card class="q-dialog-plugin" style="width: 60vw">
       <q-bar>
         {{ title }}
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
-      <q-form @submit.prevent="submitForm">
-        <CardHeader>
-          <span v-if="!APIKey">API Key will be generated on save</span>
-        </CardHeader>
-          <!-- name -->       <CardContent>
-          <q-input
-            label="Name"
-            outlined
-            dense
-            v-model="localKey.name"
-            :rules="[(val) => !!val || '*Required']"
-          />
-        </CardContent>
+        <q-form @submit.prevent="submitForm">
+          <CardHeader>
+            <span v-if="!APIKey">API Key will be generated on save</span>
+          </CardHeader>
+            <!-- name -->       <CardContent>
+            <q-input
+              label="Name"
+              outlined
+              dense
+              v-model="localKey.name"
+              :rules="[(val) => !!val || '*Required']"
+            />
+          </CardContent>
 
-          <!-- user -->       <CardContent>
-          <tactical-dropdown
-            outlined
-            v-model="localKey.user"
-            label="User"
-            :options="userOptions"
-            mapOptions
-            filterable
-          />
-        </CardContent>
+            <!-- user -->       <CardContent>
+            <tactical-dropdown
+              outlined
+              v-model="localKey.user"
+              label="User"
+              :options="userOptions"
+              mapOptions
+              filterable
+            />
+          </CardContent>
 
-          <!-- key -->       <CardContent v-if="APIKey">
-          <q-input readonly label="Key" outlined dense v-model="localKey.key" />
-        </CardContent>
+            <!-- key -->       <CardContent v-if="APIKey">
+            <q-input readonly label="Key" outlined dense v-model="localKey.key" />
+          </CardContent>
 
-          <!-- expiration -->       <CardFooter>
-          <q-input
-            type="datetime-local"
-            dense
-            label="Key Expiration (Not required)"
-            stack-label
-            filled
-            v-model="localKey.expiration"
-          />
-        </CardFooter>
+            <!-- expiration -->       <CardFooter>
+            <q-input
+              type="datetime-local"
+              dense
+              label="Key Expiration (Not required)"
+              stack-label
+              filled
+              v-model="localKey.expiration"
+            />
+          </CardFooter>
 
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" type="submit" :loading="loading">Submit</UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+          <CardFooter class="justify-end">
+            <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+            <UiButton variant="ghost" type="submit" :loading="loading">Submit</UiButton>
+          </CardFooter>
+        </q-form>
+      </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, computed } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { saveAPIKey, editAPIKey } from "@/api/accounts";
 import { useUserDropdown } from "@/composables/accounts";
 import { notifySuccess } from "@/utils/notify";
@@ -90,11 +88,11 @@ export default {
  Card, TacticalDropdown ,
     Tooltip,},
   name: "APIKeysForm",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: { APIKey: Object },
   setup(props) {
-    // setup quasar plugins
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // setup dropdowns
     const { userOptions } = useUserDropdown(true);
@@ -148,8 +146,7 @@ export default {
       // methods
       submitForm,
 
-      // quasar dialog
-      dialogRef,
+      // dialog
       onDialogHide,
       onDialogOK,
     };

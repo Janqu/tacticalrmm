@@ -71,6 +71,7 @@ import { useConfigStore } from "@/stores";
 import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Copy } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
+import { openDialog } from "@/composables/dialog";
 
 const columns = [
   {
@@ -166,10 +167,9 @@ export default {
       });
     }
 
-    // quasar dialog functions
+    // dialog functions
     function editAPIKey(key) {
-      $q.dialog({
-        component: APIKeysForm,
+      openDialog(APIKeysForm, {
         componentProps: {
           APIKey: key,
         },
@@ -177,9 +177,7 @@ export default {
     }
 
     function addAPIKey() {
-      $q.dialog({
-        component: APIKeysForm,
-      }).onOk(() => getAPIKeys());
+      openDialog(APIKeysForm).onOk(() => getAPIKeys());
     }
 
     // component lifecycle hooks

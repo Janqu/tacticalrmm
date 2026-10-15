@@ -487,8 +487,7 @@ export default {
     const favoriteScripts = ref([]);
 
     function showEditAgent(agent_id) {
-      $q.dialog({
-        component: EditAgent,
+      openDialog(EditAgent, {
         componentProps: {
           agent_id: agent_id,
         },
@@ -496,8 +495,7 @@ export default {
     }
 
     function showPendingActionsModal(agent) {
-      $q.dialog({
-        component: PendingActions,
+      openDialog(PendingActions, {
         componentProps: {
           agent: agent,
         },

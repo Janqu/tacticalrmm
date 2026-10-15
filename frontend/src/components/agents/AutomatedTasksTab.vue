@@ -327,6 +327,7 @@ import ScriptOutput from "@/components/checks/ScriptOutput.vue";
 import { useClientsStore, useAgentsStore, useDashboardStore, useConfigStore } from "@/stores";
 import { Power, Smartphone, Mail, Bell, Database, Play, Pencil, Trash2, FileLock, Check, CheckCircle2, Info, AlertTriangle, AlertOctagon } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
+import { openDialog } from "@/composables/dialog";
 
 // static data
 const columns = [
@@ -604,8 +605,7 @@ export default {
     }
 
     function showAddTask() {
-      $q.dialog({
-        component: AutomatedTaskForm,
+      openDialog(AutomatedTaskForm, {
         componentProps: {
           parent: { agent: selectedAgent.value },
           plat: agentPlatform.value,
@@ -618,8 +618,7 @@ export default {
     function showEditTask(task) {
       if (task.policy) return;
 
-      $q.dialog({
-        component: AutomatedTaskForm,
+      openDialog(AutomatedTaskForm, {
         componentProps: {
           task: task,
           parent: { agent: selectedAgent.value },

@@ -1,81 +1,79 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card class="q-dialog-plugin" style="min-width: 40vw">
       <q-bar>
         Reset Agent Patch Policy
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
-      <CardHeader class="text-subtitle3">
-        Reset the patch policies for agents in a specific client or site. You
-        can also leave the client and site blank to reset the patch policy for
-        all agents. (This might take a while)
-      </CardHeader>
+        <CardHeader class="text-subtitle3">
+          Reset the patch policies for agents in a specific client or site. You
+          can also leave the client and site blank to reset the patch policy for
+          all agents. (This might take a while)
+        </CardHeader>
 
-      <CardContent>
-        <q-option-group
-          v-model="target"
-          :options="targetOptions"
-          color="primary"
-          inline
-          dense
-        />
-      </CardContent>
-
-      <q-form @submit="submit">
-        <CardContent v-if="target == 'client'">
-          <tactical-dropdown
-            :rules="[(val) => !!val || '*Required']"
-            label="Clients"
-            mapOptions
-            filterable
-            clearable
-            outlined
-            v-model="state.client"
-            :options="clientOptions"
+        <CardContent>
+          <q-option-group
+            v-model="target"
+            :options="targetOptions"
+            color="primary"
+            inline
+            dense
           />
         </CardContent>
-        <CardFooter v-if="target == 'site'">
-          <tactical-dropdown
-            :rules="[(val) => !!val || '*Required']"
-            label="Sites"
-            mapOptions
-            filterable
-            clearable
-            outlined
-            v-model="state.site"
-            :options="siteOptions"
-          />
-        </CardFooter>
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <q-btn
-            :loading="loading"
-            flat
-            dense
-            push
-            :label="
-              target == 'all'
-                ? 'Clear Policies for ALL Agents'
-                : 'Clear Policies'
-            "
-            color="primary"
-            type="submit"
-          />
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+
+        <q-form @submit="submit">
+          <CardContent v-if="target == 'client'">
+            <tactical-dropdown
+              :rules="[(val) => !!val || '*Required']"
+              label="Clients"
+              mapOptions
+              filterable
+              clearable
+              outlined
+              v-model="state.client"
+              :options="clientOptions"
+            />
+          </CardContent>
+          <CardFooter v-if="target == 'site'">
+            <tactical-dropdown
+              :rules="[(val) => !!val || '*Required']"
+              label="Sites"
+              mapOptions
+              filterable
+              clearable
+              outlined
+              v-model="state.site"
+              :options="siteOptions"
+            />
+          </CardFooter>
+          <CardFooter class="justify-end">
+            <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+            <q-btn
+              :loading="loading"
+              flat
+              dense
+              push
+              :label="
+                target == 'all'
+                  ? 'Clear Policies for ALL Agents'
+                  : 'Clear Policies'
+              "
+              color="primary"
+              type="submit"
+            />
+          </CardFooter>
+        </q-form>
+      </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, watch } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useClientDropdown, useSiteDropdown } from "@/composables/clients";
 import { sendPatchPolicyReset } from "@/api/automation";
 import { notifySuccess } from "@/utils/notify";
@@ -111,10 +109,10 @@ export default {
     TacticalDropdown,
   
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
-    // setup quasar dialog plugin
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // setup dropdowns
     const { client, clientOptions } = useClientDropdown(true);
@@ -164,8 +162,7 @@ export default {
       // methods
       submit,
 
-      // quasar dialog
-      dialogRef,
+      // dialog
       onDialogHide,
     };
   },

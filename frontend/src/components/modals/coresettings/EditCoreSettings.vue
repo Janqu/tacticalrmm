@@ -783,6 +783,7 @@ import ScheduleTable from "@/core/settings/components/ScheduleTable.vue";
 import UiButton from "@/components/ui/Button.vue";
 import Separator from "@/components/ui/Separator.vue";
 import { useConfigStore } from "@/stores";
+import { openDialog } from "@/composables/dialog";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
@@ -948,9 +949,7 @@ export default {
       });
     },
     showResetPatchPolicy() {
-      this.$q.dialog({
-        component: ResetPatchPolicy,
-      });
+      openDialog(ResetPatchPolicy);
     },
     toggleAddEmail() {
       this.$q
