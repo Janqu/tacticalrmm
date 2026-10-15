@@ -54,7 +54,7 @@ func TestFileDownloadTicketIsBoundAndSingleUse(t *testing.T) {
 	}
 	ticket.ID = "expired"
 	ticket.ExpiresAt = now.Add(-time.Second)
-	s.fileDownloads[ticket.ID] = ticket
+	s.state().downloads[ticket.ID] = ticket
 	if _, ok := s.claimFileDownload(ticket.ID, ticket.AgentID, now); ok {
 		t.Fatal("expired ticket accepted")
 	}

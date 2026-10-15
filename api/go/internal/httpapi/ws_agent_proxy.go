@@ -324,36 +324,34 @@ func positiveBounded(value string, maximum uint64) bool {
 }
 
 func (s *Server) reserveRemoteProxy(ticket remoteSessionTicket) bool {
-	s.remoteProxyActiveMu.Lock()
-	defer s.remoteProxyActiveMu.Unlock()
-	if s.remoteProxyActiveUser == nil {
-		s.remoteProxyActiveUser = make(map[int64]int)
-		s.remoteProxyActiveAgent = make(map[string]int)
-	}
-	if s.remoteProxyActiveTotal >= 64 || s.remoteProxyActiveUser[ticket.UserID] >= 4 || s.remoteProxyActiveAgent[ticket.AgentID] >= 4 {
+	state := s.state()
+	state.proxyMu.Lock()
+	defer state.proxyMu.Unlock()
+	if state.proxyTotal >= 64 || state.proxyUser[ticket.UserID] >= 4 || state.proxyAgent[ticket.AgentID] >= 4 {
 		return false
 	}
-	s.remoteProxyActiveTotal++
-	s.remoteProxyActiveUser[ticket.UserID]++
-	s.remoteProxyActiveAgent[ticket.AgentID]++
+	state.proxyTotal++
+	state.proxyUser[ticket.UserID]++
+	state.proxyAgent[ticket.AgentID]++
 	return true
 }
 
 func (s *Server) releaseRemoteProxy(ticket remoteSessionTicket) {
-	s.remoteProxyActiveMu.Lock()
-	defer s.remoteProxyActiveMu.Unlock()
-	if s.remoteProxyActiveTotal > 0 {
-		s.remoteProxyActiveTotal--
+	state := s.state()
+	state.proxyMu.Lock()
+	defer state.proxyMu.Unlock()
+	if state.proxyTotal > 0 {
+		state.proxyTotal--
 	}
-	if s.remoteProxyActiveUser[ticket.UserID] > 1 {
-		s.remoteProxyActiveUser[ticket.UserID]--
+	if state.proxyUser[ticket.UserID] > 1 {
+		state.proxyUser[ticket.UserID]--
 	} else {
-		delete(s.remoteProxyActiveUser, ticket.UserID)
+		delete(state.proxyUser, ticket.UserID)
 	}
-	if s.remoteProxyActiveAgent[ticket.AgentID] > 1 {
-		s.remoteProxyActiveAgent[ticket.AgentID]--
+	if state.proxyAgent[ticket.AgentID] > 1 {
+		state.proxyAgent[ticket.AgentID]--
 	} else {
-		delete(s.remoteProxyActiveAgent, ticket.AgentID)
+		delete(state.proxyAgent, ticket.AgentID)
 	}
 }
 

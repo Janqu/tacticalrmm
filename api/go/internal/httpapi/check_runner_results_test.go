@@ -224,6 +224,6 @@ func TestCheckResultsPostgres(t *testing.T) {
 	choose(91)
 	exec("UPDATE alerts_alerttemplate SET exclude_workstations=true WHERE id=91")
 	choose(0)
-	hardwareCallbackIntegration(t,tx,agents[0].PK,ids[0],agents[0].Token)
+	hardwareCallbackIntegration(t, tx, agents[0].PK, ids[0], agents[0].Token)
 
 }

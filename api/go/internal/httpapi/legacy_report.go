@@ -12,9 +12,9 @@ import (
 	"html/template"
 	"time"
 
-	"github.com/go-pdf/fpdf"
 	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
 	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/go-pdf/fpdf"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 	"gorm.io/gorm"

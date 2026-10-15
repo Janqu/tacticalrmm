@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -58,14 +57,7 @@ type Server struct {
 	LatestAgentVersion         string
 	NushellEnableConfig        bool
 	DenoDefaultPermissions     string
-	remoteSessionsMu           sync.Mutex
-	remoteSessions             map[string]remoteSessionTicket
-	fileDownloadsMu            sync.Mutex
-	fileDownloads              map[string]fileDownloadTicket
-	remoteProxyActiveMu        sync.Mutex
-	remoteProxyActiveUser      map[int64]int
-	remoteProxyActiveAgent     map[string]int
-	remoteProxyActiveTotal     int
+	tickets                    *serverState
 }
 
 type Config struct {
@@ -102,6 +94,7 @@ type Config struct {
 
 func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS, NATSAuth: config.NATSAuth}
+	s.tickets = newServerState()
 	s.AgentAPIURL = config.AgentAPIURL
 	s.Android = config.Android
 	s.AndroidSettings = config.AndroidSettings

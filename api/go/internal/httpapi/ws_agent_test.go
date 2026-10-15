@@ -366,11 +366,11 @@ func TestRemoteSessionRouteValuesOutliveFiberRequest(t *testing.T) {
 }
 
 func TestRemoteSessionTicketLimit(t *testing.T) {
-	s := &Server{remoteSessions: make(map[string]remoteSessionTicket, remoteMaxTickets)}
+	s := &Server{tickets: newServerState()}
 	now := time.Now()
 	for i := 0; i < remoteMaxTickets; i++ {
 		id := strconv.Itoa(i)
-		s.remoteSessions[id] = remoteSessionTicket{ID: id, ExpiresAt: now.Add(time.Minute)}
+		s.state().remote[id] = remoteSessionTicket{ID: id, ExpiresAt: now.Add(time.Minute)}
 	}
 	if _, ok := s.newRemoteSessionTicket("agent", "host", 7, "alice", "digest", now); ok {
 		t.Fatal("ticket registry exceeded its bound")

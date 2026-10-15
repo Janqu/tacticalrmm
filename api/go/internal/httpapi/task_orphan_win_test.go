@@ -50,10 +50,10 @@ func TestParseSchedTaskNames(t *testing.T) {
 }
 
 type fakeOrphanBus struct {
-	list   map[string]any
+	list    map[string]any
 	listErr error
-	pubs   []map[string]any
-	pubErr error
+	pubs    []map[string]any
+	pubErr  error
 }
 
 func (f *fakeOrphanBus) Request(_ context.Context, subject string, _ map[string]any, _ time.Duration) (any, error) {

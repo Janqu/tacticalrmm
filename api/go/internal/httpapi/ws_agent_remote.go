@@ -66,15 +66,13 @@ func (s *Server) newRemoteProxyTicketWithCredentials(agentID, hostname string, u
 }
 
 func (s *Server) storeRemoteSessionTicket(ticket remoteSessionTicket, now time.Time) (remoteSessionTicket, bool) {
-	s.remoteSessionsMu.Lock()
-	defer s.remoteSessionsMu.Unlock()
-	if s.remoteSessions == nil {
-		s.remoteSessions = make(map[string]remoteSessionTicket)
-	}
+	state := s.state()
+	state.remoteMu.Lock()
+	defer state.remoteMu.Unlock()
 	userPending, agentPending := 0, 0
-	for id, existing := range s.remoteSessions {
+	for id, existing := range state.remote {
 		if !existing.ExpiresAt.After(now) {
-			delete(s.remoteSessions, id)
+			delete(state.remote, id)
 			continue
 		}
 		if ticket.Kind == remoteSessionKindProxy && existing.Kind == remoteSessionKindProxy {
@@ -86,18 +84,18 @@ func (s *Server) storeRemoteSessionTicket(ticket remoteSessionTicket, now time.T
 			}
 		}
 	}
-	if len(s.remoteSessions) >= remoteMaxTickets || ticket.Kind == remoteSessionKindProxy && (userPending >= 8 || agentPending >= 4) {
+	if len(state.remote) >= remoteMaxTickets || ticket.Kind == remoteSessionKindProxy && (userPending >= 8 || agentPending >= 4) {
 		return remoteSessionTicket{}, false
 	}
-	s.remoteSessions[ticket.ID] = ticket
+	state.remote[ticket.ID] = ticket
 	if ticket.Kind == remoteSessionKindProxy {
 		id, expires := ticket.ID, ticket.ExpiresAt
 		time.AfterFunc(time.Until(expires), func() {
-			s.remoteSessionsMu.Lock()
-			if current, ok := s.remoteSessions[id]; ok && !current.ExpiresAt.After(time.Now()) {
-				delete(s.remoteSessions, id)
+			state.remoteMu.Lock()
+			if current, ok := state.remote[id]; ok && !current.ExpiresAt.After(time.Now()) {
+				delete(state.remote, id)
 			}
-			s.remoteSessionsMu.Unlock()
+			state.remoteMu.Unlock()
 		})
 	}
 	return ticket, true
@@ -108,11 +106,12 @@ func (s *Server) claimRemoteSessionTicket(id, agentID string, now time.Time) (re
 }
 
 func (s *Server) claimRemoteSessionTicketKind(id, agentID, kind string, now time.Time) (remoteSessionTicket, bool) {
-	s.remoteSessionsMu.Lock()
-	defer s.remoteSessionsMu.Unlock()
-	ticket, ok := s.remoteSessions[id]
+	state := s.state()
+	state.remoteMu.Lock()
+	defer state.remoteMu.Unlock()
+	ticket, ok := state.remote[id]
 	if ok {
-		delete(s.remoteSessions, id) // every ticket is single-use, including failed claims
+		delete(state.remote, id) // every ticket is single-use, including failed claims
 	}
 	if !ok || !ticket.ExpiresAt.After(now) || ticket.AgentID != agentID || ticket.Kind != kind {
 		return remoteSessionTicket{}, false

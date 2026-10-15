@@ -115,15 +115,13 @@ func (s *Server) createAgentFileDownload(c fiber.Ctx) error {
 }
 
 func (s *Server) storeFileDownload(ticket fileDownloadTicket, now time.Time) bool {
-	s.fileDownloadsMu.Lock()
-	defer s.fileDownloadsMu.Unlock()
-	if s.fileDownloads == nil {
-		s.fileDownloads = make(map[string]fileDownloadTicket)
-	}
+	state := s.state()
+	state.downloadsMu.Lock()
+	defer state.downloadsMu.Unlock()
 	userPending, agentPending := 0, 0
-	for id, existing := range s.fileDownloads {
+	for id, existing := range state.downloads {
 		if !existing.ExpiresAt.After(now) {
-			delete(s.fileDownloads, id)
+			delete(state.downloads, id)
 			continue
 		}
 		if existing.UserID == ticket.UserID {
@@ -133,19 +131,20 @@ func (s *Server) storeFileDownload(ticket fileDownloadTicket, now time.Time) boo
 			agentPending++
 		}
 	}
-	if len(s.fileDownloads) >= fileDownloadMaxTickets || userPending >= 8 || agentPending >= 4 {
+	if len(state.downloads) >= fileDownloadMaxTickets || userPending >= 8 || agentPending >= 4 {
 		return false
 	}
-	s.fileDownloads[ticket.ID] = ticket
+	state.downloads[ticket.ID] = ticket
 	return true
 }
 
 func (s *Server) claimFileDownload(id, agentID string, now time.Time) (fileDownloadTicket, bool) {
-	s.fileDownloadsMu.Lock()
-	defer s.fileDownloadsMu.Unlock()
-	ticket, ok := s.fileDownloads[id]
+	state := s.state()
+	state.downloadsMu.Lock()
+	defer state.downloadsMu.Unlock()
+	ticket, ok := state.downloads[id]
 	if ok {
-		delete(s.fileDownloads, id)
+		delete(state.downloads, id)
 	}
 	return ticket, ok && ticket.AgentID == agentID && ticket.ExpiresAt.After(now)
 }

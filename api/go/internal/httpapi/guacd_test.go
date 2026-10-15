@@ -144,9 +144,10 @@ func TestExpiredRDPCredentialsAreEvictedWithoutAnotherRequest(t *testing.T) {
 		t.Fatal("ticket rejected")
 	}
 	time.Sleep(30 * time.Millisecond)
-	s.remoteSessionsMu.Lock()
-	_, exists := s.remoteSessions[ticket.ID]
-	s.remoteSessionsMu.Unlock()
+	state := s.state()
+	state.remoteMu.Lock()
+	_, exists := state.remote[ticket.ID]
+	state.remoteMu.Unlock()
 	if exists {
 		t.Fatal("expired credential ticket retained")
 	}
