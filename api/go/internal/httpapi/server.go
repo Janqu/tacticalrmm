@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -24,14 +26,25 @@ import (
 const productVersion = "0.1.0-dev"
 
 type Server struct {
+	AndroidSettings            *AndroidSettings
+	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
 	PushDeliveriesEnabled      bool
 	PushSender                 *PushSender
 	MatrixDeliveriesEnabled    bool
 	EmailDeliveriesEnabled     bool
+	SMSDeliveriesEnabled       bool
+	AlertActionsEnabled        bool
+	AgentRecoveriesEnabled     bool
+	AgentRemovalsEnabled       bool
+	ServerScriptsDisabled      bool
 	TaskDispatchEnabled        bool
+	RemoteProxyEnabled         bool
+	Guacd                      *GuacdConnector
+	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	AgentCheckin               *AgentCheckinConfig
 	BackupS3                   *BackupS3Config
 	DB                         *gorm.DB
 	Logger                     *slog.Logger
@@ -41,41 +54,73 @@ type Server struct {
 	RootUser                   string
 	Cache                      *redis.Client // Django cache (db 10); agent check summaries
 	NATS                       *agentbus.Client
+	NATSAuth                   *agentbus.Provisioner // nil: NATS_AUTH_CONFIG unset
 	LatestAgentVersion         string
 	NushellEnableConfig        bool
 	DenoDefaultPermissions     string
+	remoteSessionsMu           sync.Mutex
+	remoteSessions             map[string]remoteSessionTicket
+	fileDownloadsMu            sync.Mutex
+	fileDownloads              map[string]fileDownloadTicket
+	remoteProxyActiveMu        sync.Mutex
+	remoteProxyActiveUser      map[int64]int
+	remoteProxyActiveAgent     map[string]int
+	remoteProxyActiveTotal     int
 }
 
 type Config struct {
+	AndroidSettings            *AndroidSettings
+	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
 	PushDeliveriesEnabled      bool
 	PushSender                 *PushSender
 	MatrixDeliveriesEnabled    bool
 	EmailDeliveriesEnabled     bool
+	SMSDeliveriesEnabled       bool
+	AlertActionsEnabled        bool
+	AgentRecoveriesEnabled     bool
+	AgentRemovalsEnabled       bool
+	ServerScriptsDisabled      bool
 	TaskDispatchEnabled        bool
+	RemoteProxyEnabled         bool
+	Guacd                      *GuacdConnector
+	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	AgentCheckin               *AgentCheckinConfig
 	BackupS3                   *BackupS3Config
 	Origins                    []string
 	Login                      LoginConfig
 	RootUser                   string
 	Cache                      *redis.Client
 	NATS                       *agentbus.Client
+	NATSAuth                   *agentbus.Provisioner
 	LatestAgentVersion         string
 	NushellEnableConfig        bool
 	DenoDefaultPermissions     *string
 }
 
 func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
-	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS}
+	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS, NATSAuth: config.NATSAuth}
 	s.AgentAPIURL = config.AgentAPIURL
+	s.Android = config.Android
+	s.AndroidSettings = config.AndroidSettings
 	s.InventoryAttachmentKeyFile = config.InventoryAttachmentKeyFile
 	s.PushDeliveriesEnabled = config.PushDeliveriesEnabled
 	s.PushSender = config.PushSender
 	s.MatrixDeliveriesEnabled = config.MatrixDeliveriesEnabled
 	s.EmailDeliveriesEnabled = config.EmailDeliveriesEnabled
+	s.SMSDeliveriesEnabled = config.SMSDeliveriesEnabled
+	s.AlertActionsEnabled = config.AlertActionsEnabled
+	s.AgentRecoveriesEnabled = config.AgentRecoveriesEnabled
+	s.AgentRemovalsEnabled = config.AgentRemovalsEnabled
+	s.ServerScriptsDisabled = config.ServerScriptsDisabled
 	s.TaskDispatchEnabled = config.TaskDispatchEnabled
+	s.RemoteProxyEnabled = config.RemoteProxyEnabled && config.NATS.VerifiedTLS()
+	s.Guacd = config.Guacd
+	s.RemoteTunnelBind = config.RemoteTunnelBind
 	s.AgentArtifactBaseURL = config.AgentArtifactBaseURL
+	s.AgentCheckin = config.AgentCheckin
 	s.BackupS3 = config.BackupS3
 	s.LatestAgentVersion = config.LatestAgentVersion
 	s.NushellEnableConfig = config.NushellEnableConfig
@@ -114,7 +159,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		app.Use(cors.New(cors.Config{
 			AllowOrigins:     origins,
 			AllowCredentials: true,
-			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken"},
+			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version"},
 			AllowMethods:     []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		}))
 	}
@@ -130,15 +175,19 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	app.Get("/core/version/", s.authenticate, func(c fiber.Ctx) error {
 		return c.JSON(productVersion)
 	})
-	app.Post("/frontend-errors/", func(c fiber.Ctx) error {
-		return c.SendStatus(fiber.StatusNoContent)
-	})
+	s.registerFrontendErrors(app, origins)
 	app.Post("/logout/", s.tokenAuthentication, s.logout)
 	app.Post("/v2/checkcreds/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/v2/login/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/logoutall/", s.tokenAuthentication, s.logoutAll)
 	app.Get("/_allauth/browser/v1/config/", s.allauthConfig)
 	s.registerDashboard(app, config.Origins)
+	s.registerAgentCmdWS(app, config.Origins)
+	s.registerAgentTerminalWS(app, config.Origins)
+	s.registerAgentRemoteWS(app, config.Origins)
+	s.registerAgentRemoteProxyWS(app, config.Origins)
+	s.registerTrmmCLIWS(app)
+	s.registerMDM(app)
 	s.registerSNMPReads(app)
 	s.registerSNMPHistory(app)
 	s.registerSNMPPresetWrites(app)
@@ -160,10 +209,12 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerBackupRoutes(app)
 	s.registerAlertChannelOptions(app)
 	s.registerMatrixTestMessage(app)
+	s.registerAlertChannelsMatrix(app)
 	s.registerReportReads(app)
 	s.registerReportWrites(app)
 	s.registerReportArchive(app)
 	s.registerReportDeliveries(app)
+	s.registerEEReporting(app)
 	s.registerServerMaintenance(app)
 	readMethods := []string{fiber.MethodGet, fiber.MethodHead}
 	for _, path := range []string{"/clients/", "/clients/:pk<regex(^[0-9]+$)>/"} {
@@ -196,6 +247,11 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		app.Add([]string{fiber.MethodPost, fiber.MethodPut}, path, s.authenticate, s.userAction)
 	}
 	s.coreRoutes(app)
+	s.registerCoreStatus(app)
+	s.registerCoreSchedules(app)
+	s.registerURLActionRun(app)
+	s.registerSMSTest(app)
+	s.registerServerScriptTest(app)
 	s.registerAgentVersions(app)
 	s.registerAgentMeshCentral(app)
 	s.registerPushTokens(app)
@@ -203,8 +259,14 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAgentReads(app)
 	s.registerTerminalDefaults(app)
 	s.registerAgentCommands(app)
+	s.registerRemoteProxy(app)
 	s.registerAgentWOL(app)
+	s.registerAgentBulk(app)
+	s.registerAgentRecovery(app)
 	s.registerAgentCallbacks(app)
+	s.registerAgentMeshCallbacks(app)
+	s.registerAgentChocoCallback(app)
+	s.registerClientDeployments(app)
 	s.registerCheckResults(app)
 	s.registerTaskRunner(app)
 	s.registerRawCommands(app)
@@ -215,8 +277,11 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerRegistryWrites(app)
 	s.registerScheduledReboot(app)
 	s.registerAgentProcesses(app)
+	s.registerAgentFileBrowser(app)
 	s.registerServiceReads(app)
 	s.registerServiceWrites(app)
+	s.registerAgentUSB(app)
+	s.registerAgentUSBEvents(app)
 	s.registerScriptReads(app)
 	s.registerScriptSnippetRoutes(app)
 	s.registerScriptWrites(app)
@@ -225,7 +290,12 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerPatchPolicyReset(app)
 	s.registerAlertReads(app)
 	s.registerAlertWrites(app)
+	s.registerAutomationPolicyWrites(app)
+	s.registerAutomationPolicyTasks(app)
+	s.registerAlertTemplateWrites(app)
 	s.registerCheckReads(app)
+	s.registerCheckWrites(app)
+	s.registerTaskWrites(app)
 	s.registerAgentCheckReads(app)
 	s.registerAutoTaskReads(app)
 	s.registerAgentTaskReads(app)
@@ -237,7 +307,17 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerWinUpdateCommands(app)
 	s.registerWinUpdateCallbacks(app)
 	s.registerPendingActions(app)
+	s.registerCheckActions(app)
+	s.registerTaskRun(app)
+	s.registerScriptTestDownload(app)
+	s.registerSoftwareUninstall(app)
 	s.registerClientSiteWrites(app)
+	s.registerSSO(app)
+	s.registerAIChat(app)
+	s.registerAIOpenAI(app)
+	s.registerMCP(app, config.Origins)
+	s.registerAgentWrites(app)
+	s.registerCodeSignWrites(app)
 	app.Use(func(c fiber.Ctx) error { return fiber.NewError(404, "Not found.") })
 	return app
 }
@@ -289,7 +369,10 @@ func timeoutForRequest(method, path string) time.Duration {
 			return 75 * time.Second
 		}
 	}
-	if method == fiber.MethodPost && len(parts) == 5 && parts[1] == "agents" && (parts[3] == "cmd" || parts[3] == "runscript") {
+	if method == fiber.MethodPost && len(parts) == 5 && parts[1] == "agents" && parts[3] == "recover" {
+		return 65 * time.Second // mesh recovery waits up to 60s for the agent
+	}
+	if method == fiber.MethodPost && len(parts) == 5 && (parts[1] == "agents" && (parts[3] == "cmd" || parts[3] == "runscript") || parts[1] == "scripts" && parts[3] == "test") {
 		return 190 * time.Second
 	}
 	if len(parts) == 6 && parts[1] == "agents" && parts[3] == "registry" {
@@ -366,7 +449,13 @@ func (s *Server) handleError(c fiber.Ctx, err error) error {
 	var auth *accounts.AuthError
 	var httpError *fiber.Error
 	var validation validationError
+	var pgError *pgconn.PgError
 	switch {
+	case errors.As(err, &pgError) && pgError.Code == "23503" &&
+		(pgError.ConstraintName == "qdt_mdm_device_site_id_fkey" || pgError.ConstraintName == "qdt_mdm_event_site_id_fkey"):
+		return c.Status(409).JSON(fiber.Map{"detail": "Der Standort enthält mobile Geräte oder deren Änderungsprotokolle und kann nicht gelöscht werden."})
+	case errors.As(err, &pgError) && pgError.Code == "23503" && pgError.ConstraintName == "qdt_mdm_android_connection_client_id_fkey":
+		return c.Status(409).JSON(fiber.Map{"detail": "Der Kunde hat eine Android-Enterprise-Verbindung und kann nicht gelöscht werden."})
 	case errors.As(err, &validation):
 		return c.Status(400).JSON(validation)
 	case errors.As(err, &auth):

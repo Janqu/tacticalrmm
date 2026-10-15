@@ -103,7 +103,12 @@ active-user checks, role permissions and these method/path combinations:
 
 The account and client/site GET routes also serve HEAD, with Django's existing permission behavior.
 Unimplemented routes currently return 404. No Python proxy or placeholder
-success responses are used. SSO login and OPTIONS metadata are still pending.
+success responses are used. This table is historical: as of 2026-10-02 346 of 365
+Django routes (with methods) are served natively, measured by
+`tools/compare_route_coverage.py`; the remaining 19 are mostly artifacts (two-URL
+views, allauth under `/_allauth/...`) plus `/api/schema/` and swagger-ui. SSO
+providers/settings and the OIDC flow are native (`tools/compare_sso.py`); OPTIONS
+metadata is still pending.
 CommonMiddleware redirects, full response-header parity and deployment-specific
 settings overrides also need to be ported before cutover.
 
@@ -192,10 +197,11 @@ rows fail with 500) are compared against Django in `tools/compare_client_writes.
 Deliberate differences: multi-step failures (invalid initial site, invalid custom-field
 entry) roll back everything instead of leaving Django's partial client/site or its
 add+delete audit pair; missing `client`/`site` keys and non-numeric `move_to_site`
-return 400/404 instead of Django's unhandled 500. Refused with 501 (no writes):
-changing a client/site policy or alert template or moving a site to another client
-(Django dispatches Celery `cache_agents_alert_template` and clears Django-cache keys)
-and client creation with `initialsetup` (CoreSettings.save side effects).
+return 400/404 instead of Django's unhandled 500. Changing a client/site policy or alert template is now native (shared
+`enqueuePolicySync` / `sync-policy-cache` plus Django cache purge; `--client-writes-only` 346);
+the refresh runs about 10 queries per agent inside the request. Still refused with
+501 (no writes): moving a site to another client and client creation with
+`initialsetup` (CoreSettings.save side effects).
 
 The standalone `cmd/mesh-sync` command now implements the MeshCentral permission
 reconciliation: eligible users, superuser overrides, client/site scopes, account
@@ -252,11 +258,14 @@ Core settings, URL actions and the key store follow Django's permission classes
 CoreSettings and key-store values with plaintext secrets; Go writes `"[redacted]"`
 for tokens, SMTP/Twilio/Mesh secrets and key-store values (changes are still
 detected on the real values). Settings PUT commits the update, audit and a Mesh
-outbox request together. PUT refuses with 501, without changing anything, when it
-would enable SSO (needs the code-sign service) or change the default
-workstation/server policy or alert template (needs Celery agent re-caching and
-Django cache purges). Not yet handled: Django's `core_settings` Redis cache entry
-is not purged (up to 10 minutes stale for Django workers), HOSTED/DEMO overrides,
+outbox request together. Enabling SSO checks the sponsorship token like
+`token_is_valid` (invalid: 423, nothing saved; Django crashes with a 500).
+Changing the default workstation/server policy or alert template — and the
+same fields on clients/sites, or a site's client — re-materializes every agent's
+alert template in the same transaction (`cache_agents_alert_template`) and purges
+Django's `site_*`/`agent_*` policy cache keys (`internal/httpapi/policy_cache.go`;
+skipped without `DJANGO_CACHE_REDIS_URL`); every PUT also purges `core_settings`.
+Not yet handled: HOSTED/DEMO overrides,
 a missing settings row (Go returns 404), 403/405 responses for unsupported
 methods on these paths, and the `all_timezones` list, which is generated from the
 development host's `zoneinfo` (`internal/httpapi/core_timezones.go`).
@@ -447,8 +456,9 @@ contains 124 script, 112 automation and 340 alert comparisons. Lists for models
 without Django ordering are compared as sets of records; ordered client/site
 relations and array contents retain their exact ordering checks.
 
-This stage does not migrate policy/check/task mutations, scheduled execution,
-alert delivery or the MCP transport. Production remains on Django until the
+This stage did not migrate policy/check/task mutations, scheduled execution,
+alert delivery or the MCP transport; policy/check/task writes are native since
+2026-10-02 (`--checks-tasks-writes-only` 199, `--policy-alert-writes-only` 140). Production remains on Django until the
 remaining side effects and cutover checks have passed.
 
 ## Script and alert writes
@@ -712,8 +722,9 @@ command audit with a JSON string value and the existing audit-size limit.
 The v3 history callback supports plain `cmd_run` histories (`results`) and plain
 `script_run` histories (`results` and `script_results`), including deleted script
 relations. It binds the URL and history row to the agent token, locks the row,
-and rejects attempted reassignment. Task, combined collector/note and legacy note histories without Go completion
-markers return 501 before mutation.
+and rejects attempted reassignment. Task, combined collector/note and legacy note histories
+are now completed natively (migration 027; legacy note adoption); `output=email`
+scripts queue SMTP when `QDT_EMAIL_DELIVERIES_ENABLED` is set.
 Script collectors use the stored history field association and require a string
 `script_results.stdout`. Field value and history are committed atomically;
 failed validation or either database write rolls back both. Repeated callbacks
@@ -729,6 +740,23 @@ contracts, including a real callback from the simulated NATS agent before its
 command acknowledgment. The shared audit change also passed all 158 core
 contracts, `go test -race ./...` and `go vet ./...`. No production execution or
 deployment was performed.
+
+`--agent-writes-only --nats-url ...` runs 65 contracts for agent edit (PUT
+/agents/<id>/, incl. alert-template re-evaluation with Django's two audit
+entries, patch policy and custom fields), uninstall (DELETE, Django's full
+collector cascade), the agent-scoped note/MeshCentral aliases and CodeSign
+PATCH/POST against a local token-service stub. Deliberate differences: the edit
+validates everything before one atomic commit (Django commits the agent before
+a later policy/custom-field error) and also requires the destination site and
+reassigned patch-policy agent to be in the caller's scope; uninstall checks
+foreign keys (SNMP probe PROTECT, backup replicas) before publishing the
+uninstall exactly once, then commits, then calls MeshCentral `removedevices`
+once; NATS/Mesh failures are recorded in the debug log, never retried. With
+`NATS_AUTH_CONFIG`, the committed delete (and user edit/delete) regenerates the
+NATS authorization include immediately (Python `reload_nats`) on the
+provisioner's goroutine; a failure is debug-logged and the two-second
+synchronization retries. A valid CodeSign POST answers
+501: Django would force upstream code-signed builds onto QDT agents.
 
 ### Publish transport and the first scheduled job
 
@@ -795,7 +823,11 @@ All 12 focused comparisons passed via
 No timer is installed for either job: disable and drain only Django's
 corresponding producer before scheduling Go, and stop Go before restoring
 Django on rollback. Other Celery jobs remain unchanged. Scheduled Windows
-update installation remains pending.
+update installation is available as the one-shot `install-scheduled-win-updates`
+job (also `agent-auto-update`, `resolve-alerts`, `cache-db-fields`, `core-maintenance`;
+`--scheduled-maintenance-only` 35). No timers are installed; Celery still owns the
+schedules. Handover needs `DJANGO_CACHE_REDIS_URL`, `AGENT_ARTIFACT_BASE_URL` and
+`LATEST_AGENT_VER`.
 
 ### Windows update scan, install and result ingestion
 
@@ -843,10 +875,9 @@ differences; repeated success refreshes the timestamp as in Django.
 `--winupdate-results-only` verifies 34 contracts including rollback.
 PUT `/api/v3/winupdates/` supports completion only when the effective policy
 does not request a reboot. It atomically updates `needs_reboot` and prunes
-superseded updates; reboot-required cases return 501 and roll back all writes.
-`--winupdate-completion-only` covers 36 contracts. Reboot completion remains
-blocked until the agent protocol carries a stable execution identity.
-Mixed deployments must keep reboot-required completion on Django. Nothing
+superseded updates; reboot-required cases are completed by the reboot callback
+(`--winupdate-reboot-only` 37) and the earlier 501 no longer applies.
+`--winupdate-completion-only` covers 36 contracts. Mixed deployments must keep reboot-required completion on Django. Nothing
 in this tranche changes production routing or schedules.
 
 ### Stored scripts
@@ -1489,22 +1520,34 @@ credentials were used in migration tests.
 The earlier route audit contains historical gaps; completed sections above take
 precedence. The Go backend is not yet a full replacement for Django.
 
-1. Accounts and configuration: SSO, remaining authentication/header/settings
-   compatibility and secret-key rotation; policy/template changes that need
-   agent cache refresh are still rejected explicitly.
-2. Agent lifecycle: deployment workflows, wrapped EXE/Mesh installer provisioning,
-   remaining agent detail/write routes and Mesh-backed access.
-3. Automation: shared policy-task removal, remaining automatic
-   dispatch, policy/check/task
-   writes and server-side script modes. Native check-triggered remediation already
+1. Accounts and configuration: remaining authentication/header/settings
+   compatibility, secret-key rotation, `/api/schema/` and swagger-ui. SSO and
+   policy/template changes with agent cache refresh are native.
+2. Agent lifecycle: wrapped EXE installers (501, external `EXE_GEN_URL` service),
+   FreeBSD artifact (501), codesign POST with a valid token (501). Scoped bulk
+   recovery is native behind `QDT_AGENT_RECOVERIES_ENABLED` (migration 036).
+   Durable uninstall is opt-in via `QDT_AGENT_REMOVALS_ENABLED` (migration 037);
+   sync DELETE remains the default. Server maintenance `reload_nats` regenerates
+   the NATS auth include when `NATS_AUTH_CONFIG` is set.
+3. Automation: Windows orphan task removal (policy task deletes leave scheduled
+   tasks on agents; Python sync must keep running), remaining automatic
+   dispatch and server-side script modes (`/ws/trmmcli/`,
+   `/core/serverscript/test/`, `run_on_server`: 501 by design). Native check-triggered remediation already
    has an opt-in durable dispatch queue; it is not a complete scheduler.
-4. Updates: scheduled Windows installation, automatic agent updates and
-   reboot-required completion. Manual scan/install and result ingestion are native.
-5. Domain extensions: SNMP scheduler handover and remote polling rehearsal; remaining legacy reporting.
+4. Updates: timer handover for scheduled Windows installation and automatic agent
+   updates (native one-shots). Manual scan/install, result ingestion and reboot
+   completion are native. Client/site failing_checks badges use
+   `refresh-client-site-checks` (live summaries; fixes Django early-break).
+5. Domain extensions: SNMP scheduler handover and remote polling rehearsal; free EE
+   Jinja/ORM/Plotly render still 501. Reviewed monthly PDF schedules use
+   `cmd/legacy-reports` (migration 031); the other 28 EE reporting routes are native.
    QDT report templates, archives and scheduled SMTP/Matrix delivery are native.
-6. Notifications/integration: SMS, remaining
-   alert webhook/script actions, additional push-producing flows, MCP and WebSockets with
-   their authentication. Native push covers new visible check/task and manually created site-bound alerts.
+6. Notifications/integration: opt-in alert SMS, webhook/script actions, scoped
+   bulk recovery and durable agent uninstall are native (`QDT_SMS_DELIVERIES_ENABLED`,
+   `QDT_ALERT_ACTIONS_ENABLED`, `QDT_AGENT_RECOVERIES_ENABLED`,
+   `QDT_AGENT_REMOVALS_ENABLED`, migrations 032/033/036/037; see
+   deploy/NOTIFICATION-WORKERS.md). Additional push-producing flows and MCP remain.
+   Agent cmd/terminal WebSockets, AI chat and Matrix channels are native.
 7. Operations: remaining Celery jobs and persisted schedules, install/update/
    backup/restore tooling, production-clone validation of keys and database,
    real-agent compatibility, worker supervision and verified cutover/rollback.

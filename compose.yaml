@@ -6,8 +6,8 @@ services:
     environment:
       POSTGRES_DB: qdt_rmm
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run python3 docker/qdt-rmm/configure.py first}
-      QDT_DB_PASSWORD: ${POSTGRES_PASSWORD:?Run configure.py first}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run go run ./api/go/cmd/configure/main.go first}
+      QDT_DB_PASSWORD: ${POSTGRES_PASSWORD:?Run go run ./api/go/cmd/configure/main.go first}
     volumes:
       - database:/var/lib/postgresql
       - ./docker/qdt-rmm/000-role.sh:/docker-entrypoint-initdb.d/000-role.sh:ro
@@ -22,6 +22,35 @@ services:
       - ./api/go/migrations/009_windows_task_sync_claim.sql:/docker-entrypoint-initdb.d/009_windows_task_sync_claim.sql:ro
       - ./api/go/migrations/010_scheduled_task_claim.sql:/docker-entrypoint-initdb.d/010_scheduled_task_claim.sql:ro
       - ./api/go/migrations/011_snmp_alert_context.sql:/docker-entrypoint-initdb.d/011_snmp_alert_context.sql:ro
+      - ./api/go/migrations/012_backup.sql:/docker-entrypoint-initdb.d/012_backup.sql:ro
+      - ./api/go/migrations/013_backup_chunk_limit.sql:/docker-entrypoint-initdb.d/013_backup_chunk_limit.sql:ro
+      - ./api/go/migrations/014_backup_storage_targets.sql:/docker-entrypoint-initdb.d/014_backup_storage_targets.sql:ro
+      - ./api/go/migrations/015_backup_delta.sql:/docker-entrypoint-initdb.d/015_backup_delta.sql:ro
+      - ./api/go/migrations/016_backup_replicas.sql:/docker-entrypoint-initdb.d/016_backup_replicas.sql:ro
+      - ./api/go/migrations/017_backup_restores.sql:/docker-entrypoint-initdb.d/017_backup_restores.sql:ro
+      - ./api/go/migrations/018_backup_archive_destinations.sql:/docker-entrypoint-initdb.d/018_backup_archive_destinations.sql:ro
+      - ./api/go/migrations/019_backup_retention_versions.sql:/docker-entrypoint-initdb.d/019_backup_retention_versions.sql:ro
+      - ./api/go/migrations/020_backup_lan.sql:/docker-entrypoint-initdb.d/020_backup_lan.sql:ro
+      - ./api/go/migrations/021_backup_hooks.sql:/docker-entrypoint-initdb.d/021_backup_hooks.sql:ro
+      - ./api/go/migrations/022_backup_vss.sql:/docker-entrypoint-initdb.d/022_backup_vss.sql:ro
+      - ./api/go/migrations/023_mdm.sql:/docker-entrypoint-initdb.d/023_mdm.sql:ro
+      - ./api/go/migrations/024_mdm_android.sql:/docker-entrypoint-initdb.d/024_mdm_android.sql:ro
+      - ./api/go/migrations/025_mdm_token_revocation.sql:/docker-entrypoint-initdb.d/025_mdm_token_revocation.sql:ro
+      - ./api/go/migrations/026_backup_verification.sql:/docker-entrypoint-initdb.d/026_backup_verification.sql:ro
+      - ./api/go/migrations/027_agent_callback_completion.sql:/docker-entrypoint-initdb.d/027_agent_callback_completion.sql:ro
+      - ./api/go/migrations/028_hardware_checks.sql:/docker-entrypoint-initdb.d/028_hardware_checks.sql:ro
+      - ./api/go/migrations/029_backup_monitor.sql:/docker-entrypoint-initdb.d/029_backup_monitor.sql:ro
+      - ./api/go/migrations/030_usb_control.sql:/docker-entrypoint-initdb.d/030_usb_control.sql:ro
+      - ./api/go/migrations/031_legacy_report_delivery.sql:/docker-entrypoint-initdb.d/031_legacy_report_delivery.sql:ro
+      - ./api/go/migrations/032_sms_delivery_queue.sql:/docker-entrypoint-initdb.d/032_sms_delivery_queue.sql:ro
+      - ./api/go/migrations/033_alert_action_queue.sql:/docker-entrypoint-initdb.d/033_alert_action_queue.sql:ro
+      - ./api/go/migrations/034_policy_sync.sql:/docker-entrypoint-initdb.d/034_policy_sync.sql:ro
+      - ./api/go/migrations/035_mesh_health.sql:/docker-entrypoint-initdb.d/035_mesh_health.sql:ro
+      - ./api/go/migrations/036_agent_recovery.sql:/docker-entrypoint-initdb.d/036_agent_recovery.sql:ro
+      - ./api/go/migrations/037_agent_removal.sql:/docker-entrypoint-initdb.d/037_agent_removal.sql:ro
+      - ./api/go/migrations/038_remote_control.sql:/docker-entrypoint-initdb.d/038_remote_control.sql:ro
+      - ./api/go/migrations/039_usb_events.sql:/docker-entrypoint-initdb.d/039_usb_events.sql:ro
+      - ./api/go/migrations/040_usb_monitor.sql:/docker-entrypoint-initdb.d/040_usb_monitor.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
@@ -46,11 +75,14 @@ services:
     image: nats:2.11-alpine
     entrypoint: [/bin/sh, /etc/nats/start.sh]
     environment:
-      NATS_PASSWORD: ${NATS_PASSWORD:?Run configure.py first}
+      NATS_PASSWORD: ${NATS_PASSWORD:?Run go run ./api/go/cmd/configure/main.go first}
+    group_add:
+      - ${QDT_TLS_GID:-0}
     volumes:
       - ./docker/qdt-rmm/nats.conf:/etc/nats/nats.conf:ro
       - ./docker/qdt-rmm/nats-start.sh:/etc/nats/start.sh:ro
       - nats-auth:/etc/nats/generated:ro
+      - ./nats-tls:/etc/nats/tls:ro
     restart: unless-stopped
 
   bootstrap:
@@ -60,7 +92,7 @@ services:
     environment:
       DATABASE_URL: postgres://qdt_rmm:${POSTGRES_PASSWORD}@db:5432/qdt_rmm?sslmode=disable
       ROOT_USER: ${ROOT_USER:-admin}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Run configure.py first}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Run go run ./api/go/cmd/configure/main.go first}
     depends_on:
       db:
         condition: service_healthy
@@ -69,19 +101,29 @@ services:
   api:
     image: qdt-rmm-api:local
     build: ./api/go
+    group_add:
+      - ${QDT_TLS_GID:-0}
     environment:
       DATABASE_URL: postgres://qdt_rmm:${POSTGRES_PASSWORD}@db:5432/qdt_rmm?sslmode=disable
-      API_SECRET_KEY: ${API_SECRET_KEY:?Run configure.py first}
+      API_SECRET_KEY: ${API_SECRET_KEY:?Run go run ./api/go/cmd/configure/main.go first}
       REDIS_URL: redis://redis:6379/0
       DJANGO_CACHE_REDIS_URL: redis://redis:6379/10
-      NATS_URL: nats://nats:4222
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
       NATS_USER: qdt-rmm
       NATS_PASSWORD: ${NATS_PASSWORD}
+      NATS_TLS_CA_FILE: /app/nats-tls/ca.pem
+      NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
+      NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
       NATS_AUTH_CONFIG: /app/nats-config/auth.conf
       AGENT_TELEMETRY: 'true'
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
       QDT_MATRIX_DELIVERIES_ENABLED: ${QDT_MATRIX_DELIVERIES_ENABLED:-false}
+      QDT_SMS_DELIVERIES_ENABLED: ${QDT_SMS_DELIVERIES_ENABLED:-false}
+      QDT_ALERT_ACTIONS_ENABLED: ${QDT_ALERT_ACTIONS_ENABLED:-false}
       QDT_TASK_DISPATCH_ENABLED: ${QDT_TASK_DISPATCH_ENABLED:-false}
+      QDT_REMOTE_PROXY_ENABLED: ${QDT_REMOTE_PROXY_ENABLED:-false}
+      GUACD_ADDR: guacd:4822
+      REMOTE_TUNNEL_BIND: ${REMOTE_TUNNEL_BIND:-172.31.254.2:0}
       AGENT_API_URL: ${AGENT_API_URL:-http://localhost:8088}
       AGENT_ARTIFACT_BASE_URL: ${AGENT_ARTIFACT_BASE_URL:-http://localhost:8088/downloads}
       LISTEN_ADDR: 0.0.0.0:8080
@@ -89,6 +131,8 @@ services:
       CORS_ALLOWED_ORIGINS: ${PUBLIC_ORIGINS:-http://localhost:8088,http://127.0.0.1:8088}
     volumes:
       - nats-auth:/app/nats-config
+      - ./nats-tls:/app/nats-tls:ro
+      - reporting-assets:/opt/tactical/reporting/assets
     depends_on:
       bootstrap:
         condition: service_completed_successfully
@@ -102,6 +146,27 @@ services:
       timeout: 3s
       retries: 6
     restart: unless-stopped
+    networks:
+      default:
+      remote-proxy:
+        ipv4_address: 172.31.254.2
+
+  guacd:
+    profiles: [remote-proxy]
+    image: guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      remote-proxy:
+        ipv4_address: 172.31.254.3
+    restart: unless-stopped
 
   # Explicit one-shot commands only; no scheduler starts with the normal stack.
   jobs:
@@ -112,15 +177,22 @@ services:
     command: [--job, prune-snmp-readings, --dry-run]
     environment:
       DATABASE_URL: postgres://qdt_rmm:${POSTGRES_PASSWORD}@db:5432/qdt_rmm?sslmode=disable
-      NATS_URL: nats://nats:4222
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
       NATS_USER: qdt-rmm
       NATS_PASSWORD: ${NATS_PASSWORD}
+      NATS_TLS_CA_FILE: /app/nats-tls/ca.pem
+      NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
+      NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
       QDT_MATRIX_DELIVERIES_ENABLED: ${QDT_MATRIX_DELIVERIES_ENABLED:-false}
+      QDT_SMS_DELIVERIES_ENABLED: ${QDT_SMS_DELIVERIES_ENABLED:-false}
+      QDT_ALERT_ACTIONS_ENABLED: ${QDT_ALERT_ACTIONS_ENABLED:-false}
       LATEST_AGENT_VER: ${LATEST_AGENT_VER:-}
     depends_on:
       api:
         condition: service_healthy
+    volumes:
+      - ./nats-tls:/app/nats-tls:ro
     restart: 'no'
 
   web:
@@ -131,6 +203,7 @@ services:
     volumes:
       - ./docker/qdt-rmm/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./docker/qdt-rmm/artifacts:/usr/share/nginx/html/downloads:ro
+      - reporting-assets:/opt/tactical/reporting/assets:ro
     depends_on:
       api:
         condition: service_healthy
@@ -140,3 +213,11 @@ volumes:
   database:
   redis:
   nats-auth:
+  reporting-assets:
+
+networks:
+  remote-proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.254.0/28

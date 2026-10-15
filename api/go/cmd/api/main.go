@@ -121,7 +121,10 @@ func run(logger *slog.Logger) error {
 		if password == "" {
 			return errConfiguration
 		}
-		bus = &agentbus.Client{URL: address, User: user, Password: password}
+		bus = &agentbus.Client{URL: address, User: user, Password: password, TLSCAFile: os.Getenv("NATS_TLS_CA_FILE"), TLSCertFile: os.Getenv("NATS_TLS_CERT_FILE"), TLSKeyFile: os.Getenv("NATS_TLS_KEY_FILE")}
+		if endpoint.Scheme == "tls" && !bus.VerifiedTLS() {
+			return errConfiguration
+		}
 	}
 	scriptConfig, err := scriptRuntimeConfig()
 	if err != nil {
@@ -133,6 +136,18 @@ func run(logger *slog.Logger) error {
 	scriptConfig.AgentAPIURL = os.Getenv("AGENT_API_URL")
 	scriptConfig.AgentArtifactBaseURL = os.Getenv("AGENT_ARTIFACT_BASE_URL")
 	scriptConfig.InventoryAttachmentKeyFile = os.Getenv("QDT_INVENTORY_ATTACHMENT_KEY_FILE")
+	scriptConfig.Android, err = httpapi.NewAndroidClient(os.Getenv("QDT_ANDROID_CREDENTIALS_FILE"))
+	if err != nil {
+		return errConfiguration
+	}
+	scriptConfig.AndroidSettings, err = httpapi.NewAndroidSettings(os.Getenv("QDT_MDM_SETTINGS_DIR"), scriptConfig.Android)
+	if err != nil {
+		return errConfiguration
+	}
+	scriptConfig.AgentCheckin, err = httpapi.LoadAgentCheckinConfig(os.Getenv)
+	if err != nil {
+		return errConfiguration
+	}
 	backupS3 := httpapi.BackupS3Config{
 		Endpoint: os.Getenv("QDT_BACKUP_S3_ENDPOINT"), Region: os.Getenv("QDT_BACKUP_S3_REGION"),
 		Bucket: os.Getenv("QDT_BACKUP_S3_BUCKET"), AccessKey: os.Getenv("QDT_BACKUP_S3_ACCESS_KEY"),
@@ -154,6 +169,23 @@ func run(logger *slog.Logger) error {
 			return errConfiguration
 		}
 	}
+	if value := os.Getenv("QDT_REMOTE_PROXY_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.RemoteProxyEnabled = enabled
+		if enabled && (bus == nil || !bus.VerifiedTLS()) {
+			return errConfiguration
+		}
+	}
+	if scriptConfig.RemoteProxyEnabled {
+		scriptConfig.Guacd, err = httpapi.NewGuacdConnector(os.Getenv("GUACD_ADDR"))
+		scriptConfig.RemoteTunnelBind = os.Getenv("REMOTE_TUNNEL_BIND")
+		if err != nil || !httpapi.ValidRemoteTunnelBind(scriptConfig.RemoteTunnelBind) {
+			return errConfiguration
+		}
+	}
 	if value := os.Getenv("QDT_MATRIX_DELIVERIES_ENABLED"); value != "" {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
@@ -167,6 +199,62 @@ func run(logger *slog.Logger) error {
 			return errConfiguration
 		}
 		scriptConfig.EmailDeliveriesEnabled = enabled
+	}
+	if value := os.Getenv("QDT_SMS_DELIVERIES_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.SMSDeliveriesEnabled = enabled
+	}
+	if value := os.Getenv("QDT_ALERT_ACTIONS_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.AlertActionsEnabled = enabled
+		if enabled && bus == nil {
+			return errConfiguration
+		}
+	}
+	if value := os.Getenv("QDT_AGENT_RECOVERIES_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.AgentRecoveriesEnabled = enabled
+		if enabled && bus == nil {
+			return errConfiguration
+		}
+	}
+	externalProvisioner := false
+	if raw := os.Getenv("NATS_EXTERNAL_PROVISIONER"); raw != "" {
+		var err error
+		externalProvisioner, err = strconv.ParseBool(raw)
+		if err != nil {
+			return errConfiguration
+		}
+	}
+	if value := os.Getenv("QDT_AGENT_REMOVALS_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
+		scriptConfig.AgentRemovalsEnabled = enabled
+		if enabled && (bus == nil || (os.Getenv("NATS_AUTH_CONFIG") == "" && !externalProvisioner)) {
+			return errConfiguration
+		}
+	}
+	for _, name := range []string{"HOSTED", "DEMO", "TRMM_DISABLE_SERVER_SCRIPTS"} {
+		if raw := os.Getenv(name); raw != "" {
+			disabled, err := strconv.ParseBool(raw)
+			if err != nil {
+				return errConfiguration
+			}
+			if disabled {
+				scriptConfig.ServerScriptsDisabled = true
+			}
+		}
 	}
 	if value := os.Getenv("QDT_PUSH_DELIVERIES_ENABLED"); value != "" {
 		enabled, err := strconv.ParseBool(value)
@@ -196,6 +284,7 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 		go provisioner.Run(ctx, db, logger)
+		scriptConfig.NATSAuth = provisioner
 	}
 	if os.Getenv("AGENT_TELEMETRY") == "true" {
 		if bus == nil {
@@ -236,6 +325,65 @@ func run(logger *slog.Logger) error {
 		go func() {
 			if err := worker.RunEmailDeliveries(ctx); err != nil && ctx.Err() == nil {
 				logger.Error("SMTP delivery worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.AlertActionsEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AlertActionsEnabled: true,
+			ServerScriptsDisabled: scriptConfig.ServerScriptsDisabled, NushellEnableConfig: scriptConfig.NushellEnableConfig,
+			DenoDefaultPermissions: "--allow-all"}
+		if scriptConfig.DenoDefaultPermissions != nil {
+			worker.DenoDefaultPermissions = *scriptConfig.DenoDefaultPermissions
+		}
+		go func() {
+			if err := worker.RunAlertActions(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("Alert action worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.AgentRecoveriesEnabled {
+		if err := db.Exec("SELECT 1 FROM qdt_agent_recovery_queue LIMIT 0").Error; err != nil {
+			return errors.New("agent recovery migration is missing")
+		}
+		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AgentRecoveriesEnabled: true}
+		go func() {
+			if err := worker.RunAgentRecoveries(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("Agent recovery worker stopped")
+			}
+		}()
+	}
+	if scriptConfig.AgentRemovalsEnabled {
+		if err := db.Exec("SELECT 1 FROM go_agent_removal LIMIT 0").Error; err != nil {
+			return errors.New("agent removal migration is missing")
+		}
+		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, NATSAuth: scriptConfig.NATSAuth, AgentRemovalsEnabled: true}
+		go func() {
+			for ctx.Err() == nil {
+				attempt, cancel := context.WithTimeout(ctx, 3*time.Minute)
+				processed, err := worker.ProcessAgentRemovals(attempt)
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					logger.Error("Agent removal incomplete; intent retained for retry or review")
+				}
+				if processed && err == nil {
+					continue
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}()
+	}
+	if scriptConfig.SMSDeliveriesEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, SMSDeliveriesEnabled: true}
+		go func() {
+			if err := worker.RunSMSDeliveries(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("SMS delivery worker stopped")
 			}
 		}()
 	}

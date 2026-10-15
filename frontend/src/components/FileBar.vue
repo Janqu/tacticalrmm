@@ -92,8 +92,14 @@
                 <q-item-section>Global Settings</q-item-section>
               </q-item>
 
+              <q-item clickable v-close-popup @click="showBackupOverview">
+                <q-item-section>Backup Übersicht</q-item-section>
+              </q-item>
               <q-item clickable v-close-popup @click="showBackupStorage">
                 <q-item-section>Backup Speicher</q-item-section>
+              </q-item>
+              <q-item clickable v-close-popup @click="showMatrixChannels">
+                <q-item-section>Matrix-Kanäle</q-item-section>
               </q-item>
                                 
               <q-item
@@ -125,6 +131,10 @@
               <q-item clickable v-close-popup @click="showBulkAction('patch')">
                 <q-item-section>Bulk Patch Management</q-item-section>
               </q-item>
+
+              <q-item clickable v-close-popup @click="showBulkAction('usb')">
+                <q-item-section>Bulk USB-Steuerung</q-item-section>
+              </q-item>
                                          
               <q-item
                 clickable
@@ -139,7 +149,7 @@
               </q-item>
                                           
               <q-item clickable v-close-popup @click="bulkRecoverAgents">
-                <q-item-section>Recover All Agents</q-item-section>
+                <q-item-section>Alle Go-Agents neu starten</q-item-section>
               </q-item>
                                    
             </q-list>
@@ -189,6 +199,7 @@
         <UiButton variant="ghost" @click="showQdtReports">QDT Reports</UiButton>
                                                                                
         <UiButton variant="ghost" @click="showSnmpDevices">SNMP-Geräte</UiButton>
+        <UiButton variant="ghost" @click="showMobileDevices">Mobile Geräte</UiButton>
                      
         <UiButton variant="ghost" v-if="!hosted"><q-menu auto-close>
             <q-list dense style="min-width: 100px">
@@ -273,7 +284,10 @@ import CodeSign from "@/components/modals/coresettings/CodeSign.vue";
 import PermissionsManager from "@/components/accounts/PermissionsManager.vue";
 import ClientHealthReport from "@/components/qdt/ClientHealthReport.vue";
 import SnmpDevices from "@/components/qdt/SnmpDevices.vue";
+import MobileDevices from "@/components/qdt/MobileDevices.vue";
 import BackupStorage from "@/components/qdt/BackupStorage.vue";
+import BackupOverview from "@/components/qdt/BackupOverview.vue";
+import MatrixChannels from "@/components/qdt/MatrixChannels.vue";
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { notifyWarning } from "@/utils/notify";
@@ -321,9 +335,9 @@ export default {
     bulkRecoverAgents() {
       this.$q
         .dialog({
-          title: "Bulk Recover All Agents?",
+          title: "Alle Go-Agents neu starten?",
           message:
-            "This will attempt to reinstall/repair the Tactical and Mesh Agents on all endpoints.",
+            "Dies startet erreichbare Go-Agents neu. Offline oder fehlende Agents müssen manuell neu installiert werden.",
           cancel: true,
         })
         .onOk(() => {
@@ -423,10 +437,19 @@ export default {
         component: SnmpDevices,
       });
     },
+    showMobileDevices() {
+      this.$q.dialog({ component: MobileDevices });
+    },
+    showBackupOverview() {
+      this.$q.dialog({ component: BackupOverview });
+    },
     showBackupStorage() {
       this.$q.dialog({
         component: BackupStorage,
       });
+    },
+    showMatrixChannels() {
+      this.$q.dialog({ component: MatrixChannels });
     },
     showBulkAction(mode) {
       this.$q.dialog({

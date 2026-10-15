@@ -57,6 +57,14 @@ const routes = [
     },
   },
   {
+    path: "/webrdp/:agent_id",
+    name: "RDP",
+    component: () => import("@/views/WebRDP.vue"),
+    meta: {
+      requireAuth: true,
+    },
+  },
+  {
     path: "/webterm",
     name: "WebTerm",
     component: () => import("@/views/WebTerminal.vue"),
@@ -79,6 +87,11 @@ const routes = [
     meta: {
       requiresVisitor: true,
     },
+  },
+  {
+    path: "/account/provider/callback",
+    name: "ProviderCallback",
+    component: () => import("@/ee/sso/views/ProviderCallback.vue"),
   },
   {
     path: "/expired",

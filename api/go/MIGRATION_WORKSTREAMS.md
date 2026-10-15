@@ -1,28 +1,75 @@
-# Go migration workstreams — 2026-09-27
+# Go migration workstreams — updated 2026-10-02
+
+Production status update: [live Python inventory, 2026-10-05](deploy/PYTHON_RETIREMENT_2026-10-05.md).
+The implementation notes below describe this source tree and its historical
+checks, not the current production routing or the newer production-staging tree.
 
 A bounded production management-API trial began on 2026-09-27, with automatic
 rollback scheduled after 30 minutes. See [the operational record](deploy/PRODUCTION_TRIAL_2026-09-27.md).
 Agent callbacks and Python schedulers remain in place; this is not full cutover.
+The work recorded for 2026-10-02 below is local only: nothing was deployed, and no
+production system, real agent, IdP, SMTP server or MeshCentral was used.
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| Agent runtime | Enrollment, scoped NATS credentials, telemetry, check/task callbacks; opt-in check remediation queue, POSIX task-result sync, scheduled execution and Windows task reconciliation | Shared policy-task removal and remaining automatic dispatch |
+| Agent runtime | Enrollment, scoped NATS credentials, telemetry, check/task callbacks; opt-in check remediation queue, POSIX task-result sync, scheduled execution and Windows task reconciliation; check reset/resetall/csbulkrun, task run, script test/download, software uninstall; agent bulk actions/maintenance, recover, webvnc; agent PUT/DELETE, notes POST, MeshCentral POST/recover, codesign POST/PATCH; WebSockets `/ws/agent/<id>/cmd/` and `/terminal/<session>/`; mesh callbacks (meshexe/syncmesh/meshreinstall/choco) and client deployments CRUD; winupdate reboot completion, task and combined collector/note callbacks, legacy note adoption, script `output=email` via the SMTP queue (migration 027); immediate NATS credential revocation on agent/user delete; `remove-orphaned-tasks` name sweep + UI maintenance | Remaining automatic dispatch; production timer enablement |
+| Automation/policy | Checks/tasks writes, policy and alert-template writes, policy task run/status; client/site/core/alert-template changes enqueue `go_policy_sync` (migration 034); `scheduled-jobs --job sync-policy-cache` reconciles | Enable policy-sync timer after Celery `cache_agents_alert_template` drain; not in `native-schedules.sh` (single-owner with existing timer) |
+| Core/accounts | Core status/v2 status, clearcache, webtermperms, schedules CRUD, urlaction run/test, smstest (Twilio, stdlib); SSO providers/settings and OIDC flow (go-oidc); Matrix channel list/create/PUT/history; scoped `/agents/bulkrecovery/` (`QDT_AGENT_RECOVERIES_ENABLED`); opt-in durable uninstall (`QDT_AGENT_REMOVALS_ENABLED`) | `/api/schema/` and swagger-ui; `/ws/trmmcli/`, `/core/serverscript/test/` and `run_on_server` (501, no interpreters in the image, would expose API secrets); FreeBSD agent artifact and wrapped EXE installers (501, external `EXE_GEN_URL` service); codesign POST with a valid token (501, would push upstream builds); beta/v1 API (not requested) |
+| AI | AI chat, sessions and `openai/generate` with 45 tools and `internal/cmdsafety` | Live provider rehearsal |
+| EE reporting | 28 routes: CRUD, assets, import/export, query schema; reviewed monthly PDF adapter (`cmd/legacy-reports`, migration 031, history PDF replay) | Free Jinja/ORM/Plotly/WeasyPrint run/preview/email still 501; only fingerprint-matched schedules are delivered |
 | SNMP | Device CRUD, discovery/scan, custom presets, measurement history/monthly counters, scoped probe configuration/ingest, transactional provisioning, alarms and retention | Scheduler handover and remote polling rehearsal |
-| Reports | All ten QDT templates, archive creation/read/delete/comparison, delivery plans and SMTP/Matrix worker | Scheduler handover and production rehearsal; separate legacy reporting parity |
+| Reports | All ten QDT templates, archive creation/read/delete/comparison, delivery plans and SMTP/Matrix worker | Scheduler handover and production rehearsal; EE reporting rendering (see above) |
 | Inventory | Assets, profiles, source lookup/import, detail/history, nameplate extraction, CSV export and encrypted attachments, warranty/maintenance digest | Production encryption-key validation |
-| Notifications | SMTP transport, check/task and availability email queue, availability sweep, native Matrix queue and scoped mobile push for new check/task and manually created alerts | SMS, webhook/script actions and other push-producing flows |
+| Notifications | SMTP transport, check/task and availability email queue, availability sweep, native Matrix queue and scoped mobile push; SMS test (Twilio); opt-in alert SMS queue + webhook/script/server actions (migrations 032/033, flags default false) | Enable after Celery SMS/action producers drain; remaining push-producing flows |
+| Scheduled jobs | One-shots: resolve-pending-actions, auto-approve-win-updates, send-due-reports, inventory-due-digest, housekeeping, SNMP/backup retention, task sync/execution, availability; install-scheduled-win-updates, agent-auto-update, resolve-alerts, refresh-client-site-checks (replaces cache-db-fields badges), core-maintenance | Per-job handover: no timers installed, Celery still owns all schedules |
 
 Inventory DELETE is a new Go endpoint requiring `expected_version` in its JSON
 body. Ciphertext attachment rows reside in PostgreSQL and are removed atomically
 with the asset; the encryption key is never removed. Deletion audit remains.
 
+## Route coverage and 2026-10-02 verification
+
+`tools/compare_route_coverage.py` (with `tools/routedump`) compares Django routes,
+including HTTP methods, against the runtime Go routes: 346 of 365 match. The other 19
+are artifacts (Django views mapped to two URLs; allauth paths live under
+`/_allauth/...`) except `/api/schema/` and swagger-ui, which are not ported.
+
+Differential suites (all passing locally, `tools/compare_django.py` flags unless
+named): `--agent-actions-only` 539, `--agent-bulk-only` 99, `--core-actions-only` 107,
+`--matrix-channels-only` 116, `--ai-chat-only` 184, `--checks-tasks-writes-only` 199,
+`--policy-alert-writes-only` 140, `--agent-writes-only` 65, `--core-only` 161,
+`--client-writes-only` 346, `--winupdate-reboot-only` 37, `--script-email-only` 7,
+`--scheduled-maintenance-only` 35; `tools/compare_ee_reporting.py` 248;
+`tools/compare_sso.py`.
+
+New configuration: `SSO_API_BASE_URL`, `REPORTING_ASSETS_BASE_PATH` (Compose volume
+`reporting-assets`, nginx internal `/assets/`), `REPORTING_QUERY_SCHEMA_FILE`,
+`CERT_FILE`/`MON_TOKEN` (status), `QDT_EMAIL_DELIVERIES_ENABLED` (script email).
+New Go dependencies: `coreos/go-oidc/v3`, `golang.org/x/oauth2` v0.36.0, `go-jose/v4`.
+Migration 027 (`027_agent_callback_completion.sql`) is registered in `compose.yaml`
+and `api/go/cmd/upgrade-database/main.go`. The frontend gained the
+`/account/provider/callback` route.
+
+Known issues: the script-callbacks oversized-Content-Length contract expects 413
+but fasthttp returns 408 (pre-existing, unreachable behind the 11 MiB BodyLimit);
+frontend lint config is broken and `vue-tsc` errors are pre-existing.
+
 ## Next bounded work
+
+- Scheduler handover, per job: the five new one-shots
+  (install-scheduled-win-updates, agent-auto-update, resolve-alerts, cache-db-fields,
+  core-maintenance) need the Django beat entry disabled and a timer at the same
+  cadence; environment `DJANGO_CACHE_REDIS_URL`, `AGENT_ARTIFACT_BASE_URL`,
+  `LATEST_AGENT_VER`. Not performed.
+- EE free Jinja render still open; reviewed PDF adapter is in-tree (`legacy-reports`).
+- Windows orphan task removal: native job ready; enable timer after Celery drain.
+- Policy sync: enable `sync-policy-cache` timer after Celery `cache_agents_alert_template` drain (job ready; not in native-schedules.sh).
 
 - Local operations: the Docker image includes `qdt-rmm-jobs`; Compose exposes it
   as an explicit `jobs` profile with a one-shot SNMP retention dry-run default.
   Fresh databases include migrations 006–011 before application-role grants.
   Existing local Compose volumes initialized through 005 can use
-  `docker/qdt-rmm/upgrade_database.py --apply` for transactional extensions and
+  `go run ./api/go/cmd/upgrade-database/main.go --apply` from the repository root for transactional extensions and
   grants; its default preview does not connect to the database. No recurring
   scheduler or production handover is installed.
 - Documents: verify the original encryption key and its backup on the restored
@@ -64,8 +111,10 @@ with the asset; the encryption key is never removed. Deletion audit remains.
   decoded image memory at roughly 320 MB for 16-bit PNG before HTTP buffers.
 - SNMP probe configuration: dedicated site API-key GET/HEAD serves only assigned
   enabled devices; 27 Django contracts pass. Native ingestion is covered below.
-- Windows orphan removal: blocked by name-only agent deletion without revision/CAS;
-  coordinated writer handover/name locking or agent protocol support is required.
+- Windows orphan removal: native `remove-orphaned-tasks` job and
+  `/core/servermaintenance/` `rm_orphaned_tasks` implement the Django name sweep
+  (listschedtasks + delschedtask). Same name-only semantics; no automatic retry of
+  ambiguous publishes. Enable via `native-schedules.sh` after Celery drain.
 - SNMP ingest: atomic measurement/state writes and threshold/unreachable alarm
   transitions, strict DRF-compatible validation, durable origin-site authorization
   (migration 011), and existing opt-in SMTP/Matrix/push queues. Native workers

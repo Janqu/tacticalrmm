@@ -3,7 +3,7 @@
 Ownership for all remaining areas is tracked in
 [MIGRATION_WORKSTREAMS.md](MIGRATION_WORKSTREAMS.md).
 
-Status: **slice 1 and bounded synchronous/asynchronous remote script execution are implemented**, updated 2026-09-22. Plain command/script-history, Chocolatey and Windows-update scan callbacks are integrated. Plain async execution and per-GUID update results are tested (51 and 35 cases). Synchronous note output and non-reboot update completion are also implemented (50 and 36 contracts). Synchronous collectors are now implemented; collector callbacks are also implemented; new Go-owned note callbacks are implemented via explicit note_async mode; manual Windows-update installation is implemented with POSIX rejection before mutation. Legacy/combined note callbacks and reboot completion remain pending. Keep unsupported routes or modes on Django until their complete slice passes its contract tests. These changes have not been deployed to production.
+Status: **slice 1 and bounded synchronous/asynchronous remote script execution are implemented**, updated 2026-09-22. Plain command/script-history, Chocolatey and Windows-update scan callbacks are integrated. Plain async execution and per-GUID update results are tested (51 and 35 cases). Synchronous note output and non-reboot update completion are also implemented (50 and 36 contracts). Synchronous collectors are now implemented; collector callbacks are also implemented; new Go-owned note callbacks are implemented via explicit note_async mode; manual Windows-update installation is implemented with POSIX rejection before mutation. Legacy/combined note callbacks, task callbacks and reboot completion are implemented as of 2026-10-02 (migration 027; 37 and 7 contracts for reboot completion and script email); scheduled Windows update installation and agent auto-update are one-shot jobs (35 contracts) without installed timers. Keep unsupported routes or modes on Django until their complete slice passes its contract tests. These changes have not been deployed to production.
 
 Foundation progress: bounded NATS Publish and the one-shot pending-agent-update
 job are implemented and locally tested. Pure snippet/argument/environment
@@ -11,7 +11,7 @@ expansion and a read-only resolver for explicitly supported database fields are
 also tested; unrestricted property resolution and remaining script execution modes are pending.
 Manual Windows-update scan, transactional scan-result ingestion and superseded
 callbacks, effective-policy/approval helpers and manual installation dispatch are
-implemented; scheduled install and reboot-required completion remain pending. The first
+implemented; scheduled install (one-shot job) and reboot-required completion were implemented on 2026-10-02. The first
 two jobs do not replace the remaining scheduler or enable a production timer.
 
 Paths below are relative to `api/`. Go files in pending slices are implementation targets, not existing capabilities. No production command was run for this review.
