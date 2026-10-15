@@ -280,7 +280,7 @@
 <script setup>
 import { ref, computed, onMounted } from "vue";
 import { useQuasar } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { useClientDropdown } from "@/composables/clients";
 import {
   fetchSnmpDevices,
@@ -520,15 +520,14 @@ function exportCounters() {
 }
 
 function openScan() {
-  $q.dialog({ component: SnmpScanDialog }).onOk(({ site, ip, sys_descr }) => {
+  openDialog(SnmpScanDialog).onOk(({ site, ip, sys_descr }) => {
     // straight into the form, and let discovery fill the metric_map right away
     openForm(null, { site, ip, name: (sys_descr || "").slice(0, 120) }, true);
   });
 }
 
 function openForm(device, prefill = null, autoDiscover = false) {
-  $q.dialog({
-    component: SnmpDeviceForm,
+  openDialog(SnmpDeviceForm, {
     componentProps: { device, prefill, autoDiscover },
   }).onOk(load);
 }

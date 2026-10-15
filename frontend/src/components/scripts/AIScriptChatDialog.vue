@@ -1,6 +1,5 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent>
-    <Card style="width: 700px; max-width: 90vw">
+  <Card>
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <Sparkles class="h-4 w-4" />
         <span class="text-base font-semibold tracking-tight">
@@ -60,13 +59,12 @@
           </template>
         </q-input>
       </CardContent>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, nextTick } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { Sparkles, X } from "lucide-vue-next";
 import { generateScript } from "@/api/core";
 import UiButton from "@/components/ui/Button.vue";
@@ -81,8 +79,8 @@ const props = defineProps<{
   onInsert: (code: string) => void;
 }>();
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide } = useDialogComponent();
 const providerLabel = computed(() =>
   useConfigStore().aiProvider === "minimax" ? "MiniMax" : "OpenAI",
 );

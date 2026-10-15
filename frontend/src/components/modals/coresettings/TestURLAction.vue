@@ -1,92 +1,90 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 80vw">
-      <q-bar>
-        Testing {{ urlAction.name }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card class="q-dialog-plugin">
+    <q-bar>
+      Testing {{ urlAction.name }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-      <CardHeader>
-        <q-option-group
-          v-model="runAgainst"
-          :options="runAgainstOptions"
-          inline
-          dense
-        />
-      </CardHeader>
+    <CardHeader>
+      <q-option-group
+        v-model="runAgainst"
+        :options="runAgainstOptions"
+        inline
+        dense
+      />
+    </CardHeader>
 
-      <CardContent v-if="runAgainst === 'agent'">
-        <tactical-dropdown
-          v-model="agent"
-          :options="agentOptions"
-          label="Agents"
-          mapOptions
-          filterable
-          dense
-          filled
-        />
-      </CardContent>
+    <CardContent v-if="runAgainst === 'agent'">
+      <tactical-dropdown
+        v-model="agent"
+        :options="agentOptions"
+        label="Agents"
+        mapOptions
+        filterable
+        dense
+        filled
+      />
+    </CardContent>
 
-      <CardContent v-else-if="runAgainst === 'site'">
-        <tactical-dropdown
-          v-model="site"
-          :options="siteOptions"
-          label="Sites"
-          mapOptions
-          filterable
-          dense
-          filled
-        />
-      </CardContent>
+    <CardContent v-else-if="runAgainst === 'site'">
+      <tactical-dropdown
+        v-model="site"
+        :options="siteOptions"
+        label="Sites"
+        mapOptions
+        filterable
+        dense
+        filled
+      />
+    </CardContent>
 
-      <CardContent v-else-if="runAgainst === 'client'">
-        <tactical-dropdown
-          v-model="client"
-          :options="clientOptions"
-          label="Client"
-          mapOptions
-          filterable
-          dense
-          filled
-        />
-      </CardContent>
+    <CardContent v-else-if="runAgainst === 'client'">
+      <tactical-dropdown
+        v-model="client"
+        :options="clientOptions"
+        label="Client"
+        mapOptions
+        filterable
+        dense
+        filled
+      />
+    </CardContent>
 
-      <CardFooter style="height: 60vh" class="scroll">
-        <div>
-          URL:
-          <code>{{ return_url }}</code>
-        </div>
-        <br />
-        <div>
-          Body
-          <q-separator />
-          <code>{{ return_request }}</code>
-        </div>
-        <br />
-        <div>
-          Response
-          <q-separator />
-          <code>{{ return_result }}</code>
-        </div>
-      </CardFooter>
+    <CardFooter style="height: 60vh" class="scroll">
+      <div>
+        URL:
+        <code>{{ return_url }}</code>
+      </div>
+      <br />
+      <div>
+        Body
+        <q-separator />
+        <code>{{ return_request }}</code>
+      </div>
+      <br />
+      <div>
+        Response
+        <q-separator />
+        <code>{{ return_result }}</code>
+      </div>
+    </CardFooter>
 
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup>Close</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="submit">Run</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide">Close</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="submit">Run</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, reactive, computed } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useAgentDropdown } from "@/composables/agents";
 import { useSiteDropdown, useClientDropdown } from "@/composables/clients";
 import { runTestURLAction } from "@/api/core";
@@ -102,13 +100,13 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // define emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // define props
 const props = defineProps<{ urlAction: URLAction }>();
 
 // setup quasar
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+const { onDialogHide } = useDialogComponent();
 
 // setup dropdowns
 const { agent, agentOptions } = useAgentDropdown({ onMount: true });

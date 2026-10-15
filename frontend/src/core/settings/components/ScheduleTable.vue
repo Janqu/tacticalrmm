@@ -63,6 +63,7 @@ import { onMounted } from "vue";
 import { QTableColumn, useQuasar } from "quasar";
 import { useScheduleShared } from "../api";
 import type { Schedule } from "../types";
+import { openDialog } from "@/composables/dialog";
 
 // ui imports
 import ScheduleForm from "./ScheduleForm.vue";
@@ -189,18 +190,16 @@ const { schedules, getSchedules, deleteSchedule, isLoading, isError } =
   useScheduleShared;
 
 function openEditScheduleForm(schedule: Schedule) {
-  $q.dialog({
-    component: ScheduleForm,
+  openDialog(ScheduleForm, {
     componentProps: {
       schedule,
     },
+    persistent: true,
   });
 }
 
 function openAddScheduleForm() {
-  $q.dialog({
-    component: ScheduleForm,
-  });
+  openDialog(ScheduleForm, { persistent: true });
 }
 
 function removeSchedule(schedule: Schedule) {

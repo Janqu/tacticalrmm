@@ -5,14 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 400px">
+    <Card>
       <q-bar>
         Select Report Dependencies
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -58,16 +57,15 @@ For details, see: https://license.tacticalrmm.com/ee
       </CardContent>
 
       <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
+        <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
         <UiButton variant="ghost" :loading="loading" @click="submit">Submit</UiButton>
       </CardFooter>
     </Card>
-  </q-dialog>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, onBeforeMount } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { notifyError } from "@/utils/notify";
 import { capitalize } from "@/utils/format";
 import { useAgentDropdown } from "@/composables/agents";
@@ -83,7 +81,7 @@ import CardFooter from "@/components/ui/CardFooter.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // props
 const props = defineProps<{
@@ -92,7 +90,7 @@ const props = defineProps<{
 }>();
 
 // quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 // setup dropdown options
 const { agentOptions, getAgentOptions } = useAgentDropdown();

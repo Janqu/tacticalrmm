@@ -27,6 +27,7 @@ For details, see: https://license.tacticalrmm.com/ee
 </template>
 
 <script setup lang="ts">
+import { openDialog } from "@/composables/dialog";
 import { ref } from "vue";
 import { useRoute } from "vue-router";
 import { useQuasar } from "quasar";
@@ -60,8 +61,8 @@ const { reportData, isLoading, runReport, openReport } = useReportTemplates();
 const needsPrompt = dependsOn.filter((dep) => !dependencies.value[dep]);
 
 if (needsPrompt.length > 0) {
-  $q.dialog({
-    component: ReportDependencyPrompt,
+  openDialog(ReportDependencyPrompt, {
+    width: "400px",
     componentProps: { dependsOn: needsPrompt },
   })
     .onOk((deps) => (dependencies.value = { ...dependencies.value, ...deps }))

@@ -1,7 +1,6 @@
                                                                                                                                                          
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent>
     <Card class="q-dialog-plugin" style="width: 90vw; max-width: 600px">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm">
         <template v-if="!emailOnly">
@@ -9,7 +8,7 @@
         </template>
         <template v-else> Email Report </template>
         <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
       </div>
 
       <q-form @submit.prevent="submit">
@@ -144,7 +143,7 @@
           <UiButton variant="ghost" @click="openEmailSettings"> Customize Email Content</UiButton>
         </CardFooter>
         <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
+          <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
           <q-btn
             flat
             :label="!emailOnly ? 'Save' : 'Send'"
@@ -156,12 +155,12 @@
         </CardFooter>
       </q-form>
     </Card>
-  </q-dialog>
 </template>
 
 <script lang="ts" setup>
 import { ref, watch, unref, reactive, computed, onMounted } from "vue";
-import { useQuasar, useDialogPluginComponent, extend } from "quasar";
+import { useQuasar, extend } from "quasar";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import { until } from "@vueuse/shared";
 import {
   useSharedReportSchedules,
@@ -200,8 +199,8 @@ const props = defineProps<{
   emailOnly?: boolean;
 }>();
 
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
-defineEmits(useDialogPluginComponent.emits);
+const { onDialogHide, onDialogOK } = useDialogComponent();
+defineEmits(["ok", "hide"]);
 
 const { addReportSchedule, editReportSchedule, isLoading, isError } =
   useSharedReportSchedules;
@@ -291,30 +290,28 @@ watch(
 );
 
 function openDependenciesForm() {
-  $q.dialog({
-    component: ReportDependencyPrompt,
+  openDialog(ReportDependencyPrompt, {
     componentProps: {
       dependsOn: selectedTemplate.value?.depends_on,
       values: localSchedule.dependencies,
     },
+    width: "400px",
   }).onOk((data: ReportDependencies) => {
     localSchedule.dependencies = unref(data);
   });
 }
 
 function openCoreScheduleForm() {
-  $q.dialog({
-    component: ScheduleForm,
-  });
+  openDialog(ScheduleForm, { persistent: true });
 }
 
 function openEmailSettings() {
-  $q.dialog({
-    component: ReportEmailSettingsForm,
+  openDialog(ReportEmailSettingsForm, {
     componentProps: {
       emailSettings: localSchedule.email_settings,
       format: localSchedule.format,
     },
+    persistent: true,
   }).onOk((data: EmailSettings) => (localSchedule.email_settings = data));
 }
 

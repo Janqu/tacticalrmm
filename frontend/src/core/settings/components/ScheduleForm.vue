@@ -1,10 +1,9 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent>
     <Card class="q-dialog-plugin" style="width: 90vw; max-width: 600px">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm">
         {{ schedule ? "Edit" : "Add" }} Schedule
         <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
       </div>
 
       <q-form @submit.prevent="submit">
@@ -263,18 +262,18 @@
         </CardFooter>
 
         <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
+          <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
           <UiButton variant="ghost" :loading="isLoading" type="submit">Save</UiButton>
         </CardFooter>
       </q-form>
     </Card>
-  </q-dialog>
 </template>
 
 <script lang="ts" setup>
 import { ref, reactive, watch } from "vue";
 import { until } from "@vueuse/shared";
-import { useDialogPluginComponent, date } from "quasar";
+import { date } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 
 import { useScheduleShared } from "../api";
 
@@ -340,8 +339,8 @@ const props = defineProps<{
   schedule?: Schedule;
 }>();
 
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
-defineEmits([...useDialogPluginComponent.emits]);
+const { onDialogHide, onDialogOK } = useDialogComponent();
+defineEmits(["ok", "hide"]);
 
 const { addSchedule, editSchedule, isLoading, isError } = useScheduleShared;
 

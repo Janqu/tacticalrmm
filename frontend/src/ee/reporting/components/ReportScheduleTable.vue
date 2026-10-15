@@ -86,7 +86,7 @@ For details, see: https://license.tacticalrmm.com/ee
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import { formatDate, capitalize } from "@/utils/format";
 import { useSharedReportSchedules } from "../api/reporting";
 import ReportScheduleForm from "./ReportScheduleForm.vue";
@@ -178,21 +178,17 @@ const {
 const search = ref("");
 
 function openNewScheduleForm() {
-  $q.dialog({
-    component: ReportScheduleForm,
-  });
+  openDialog(ReportScheduleForm);
 }
 
 function openEditSchedule(schedule: ReportSchedule) {
-  $q.dialog({
-    component: ReportScheduleForm,
+  openDialog(ReportScheduleForm, {
     componentProps: { schedule },
   });
 }
 
 function openCloneSchedule(schedule: ReportSchedule) {
-  $q.dialog({
-    component: ReportScheduleForm,
+  openDialog(ReportScheduleForm, {
     componentProps: {
       schedule: { ...schedule, name: `${schedule.name} Copy` },
       clone: true,

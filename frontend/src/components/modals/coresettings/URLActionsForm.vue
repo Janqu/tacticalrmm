@@ -1,106 +1,100 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    @hide="onDialogHide"
-    @show="loadEditor"
-    @before-hide="cleanupEditors"
-  >
-    <Card class="q-dialog-plugin" :style="`width: ${props.type === 'web' ? 50 : 60}vw; max-width: ${props.type === 'web' ? 60 : 70}vw`">
-      <q-bar>
-        {{
-          props.action
-            ? props.type === "web"
-              ? "Edit URL Action"
-              : "Edit Web Hook"
-            : props.type === "web"
-              ? "Add URL Action"
-              : "Add Web Hook"
-        }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card class="q-dialog-plugin" :style="`width: ${props.type === 'web' ? 50 : 60}vw; max-width: ${props.type === 'web' ? 60 : 70}vw`">
+    <q-bar>
+      {{
+        props.action
+          ? props.type === "web"
+            ? "Edit URL Action"
+            : "Edit Web Hook"
+          : props.type === "web"
+            ? "Add URL Action"
+            : "Add Web Hook"
+      }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-      <div style="max-height: 80vh" class="scroll">
-                     
-        <CardHeader>
-          <q-input
-            label="Name"
-            outlined
-            dense
-            v-model="localAction.name"
-            :rules="[(val) => !!val || '*Required']"
-          />
-        </CardHeader>
+    <div style="max-height: 80vh" class="scroll">
 
-                            
-        <CardContent>
-          <q-input
-            label="Description"
-            outlined
-            dense
-            type="textarea"
-            rows="2"
-            v-model="localAction.desc"
-          />
-        </CardContent>
+      <CardHeader>
+        <q-input
+          label="Name"
+          outlined
+          dense
+          v-model="localAction.name"
+          :rules="[(val) => !!val || '*Required']"
+        />
+      </CardHeader>
 
-                        
-        <CardContent>
-          <q-input
-            label="URL Pattern"
-            outlined
-            dense
-            v-model="localAction.pattern"
-            :rules="[(val) => !!val || '*Required']"
-          />
-        </CardContent>
 
-        <CardContent v-if="type === 'rest'">
-          <q-select
-            v-model="localAction.rest_method"
-            label="Method"
-            :options="URLActionMethods"
-            outlined
-            dense
-            map-options
-            emit-value
-          />
-        </CardContent>
+      <CardContent>
+        <q-input
+          label="Description"
+          outlined
+          dense
+          type="textarea"
+          rows="2"
+          v-model="localAction.desc"
+        />
+      </CardContent>
 
-        <CardFooter v-show="type === 'rest'">
-          <q-toolbar>
-            <q-tabs v-model="tab" dense shrink>
-              <q-tab
-                name="body"
-                label="Request Body"
-                :ripple="false"
-                :disable="disableBodyTab"
-              />
-              <q-tab name="headers" label="Request Headers" :ripple="false" />
-            </q-tabs>
-          </q-toolbar>
-          <div ref="editorDiv" :style="{ height: '30vh' }"></div>
-        </CardFooter>
-      </div>
 
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-if="type === 'rest'" @click="testWebHook">Test</UiButton>
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" @click="submit">Submit</UiButton>
+      <CardContent>
+        <q-input
+          label="URL Pattern"
+          outlined
+          dense
+          v-model="localAction.pattern"
+          :rules="[(val) => !!val || '*Required']"
+        />
+      </CardContent>
+
+      <CardContent v-if="type === 'rest'">
+        <q-select
+          v-model="localAction.rest_method"
+          label="Method"
+          :options="URLActionMethods"
+          outlined
+          dense
+          map-options
+          emit-value
+        />
+      </CardContent>
+
+      <CardFooter v-show="type === 'rest'">
+        <q-toolbar>
+          <q-tabs v-model="tab" dense shrink>
+            <q-tab
+              name="body"
+              label="Request Body"
+              :ripple="false"
+              :disable="disableBodyTab"
+            />
+            <q-tab name="headers" label="Request Headers" :ripple="false" />
+          </q-tabs>
+        </q-toolbar>
+        <div ref="editorDiv" :style="{ height: '30vh' }"></div>
       </CardFooter>
-    </Card>
-  </q-dialog>
+    </div>
+
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" v-if="type === 'rest'" @click="testWebHook">Test</UiButton>
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" @click="submit">Submit</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
-import { ref, computed, reactive, watch } from "vue";
+import { ref, computed, reactive, watch, onMounted, onBeforeUnmount } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent, useQuasar, extend } from "quasar";
+import { useQuasar, extend } from "quasar";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { editURLAction, saveURLAction } from "@/api/core";
 import { notifySuccess } from "@/utils/notify";
 import { URLAction, URLActionType } from "@/types/core/urlactions";
@@ -116,14 +110,14 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // define emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // define props
 const props = defineProps<{ type: URLActionType; action?: URLAction }>();
 
 // setup quasar
 const $q = useQuasar();
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 // static data
 const URLActionMethods = [
@@ -189,8 +183,7 @@ var modelHeaders = monaco.editor.createModel(
 );
 
 function testWebHook() {
-  $q.dialog({
-    component: TestURLAction,
+  openDialog(TestURLAction, {
     componentProps: {
       urlAction: localAction,
     },
@@ -241,4 +234,7 @@ function cleanupEditors() {
   modelHeaders.dispose();
   editor.dispose();
 }
+
+onMounted(loadEditor);
+onBeforeUnmount(cleanupEditors);
 </script>

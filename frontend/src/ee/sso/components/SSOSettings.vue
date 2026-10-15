@@ -5,52 +5,50 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 50">
-      <q-bar>
-        SSO Settings
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card class="q-dialog-plugin">
+    <q-bar>
+      SSO Settings
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-        <!-- disable sso-->     <CardHeader>
+      <!-- disable sso-->     <CardHeader>
+      <q-checkbox
+        dense
+        label="Enable SSO"
+        v-model="ssoSettings.sso_enabled"
+      />
+    </CardHeader>
+
+      <!-- block local user logon -->     <CardFooter>
+      <Tooltip>
+        <template #trigger>
         <q-checkbox
-          dense
-          label="Enable SSO"
-          v-model="ssoSettings.sso_enabled"
-        />
-      </CardHeader>
+        dense
+        label="Block Local User Login"
+        v-model="ssoSettings.block_local_user_logon"
+        :disable="!ssoSettings.sso_enabled"
+        hint="When enabled, only users with SSO accounts can log in, with the exception of local superuser accounts." />
+        </template>
+      </Tooltip>
+    </CardFooter>
 
-        <!-- block local user logon -->     <CardFooter>
-        <Tooltip>
-          <template #trigger>
-          <q-checkbox
-          dense
-          label="Block Local User Login"
-          v-model="ssoSettings.block_local_user_logon"
-          :disable="!ssoSettings.sso_enabled"
-          hint="When enabled, only users with SSO accounts can log in, with the exception of local superuser accounts." />
-          </template>
-        </Tooltip>
-      </CardFooter>
-
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="submit">Submit</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="submit">Submit</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, watch, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { notifySuccess, notifyWarning } from "@/utils/notify";
 import { fetchSSOSettings, updateSSOSettings } from "@/ee/sso/api/sso";
 
@@ -62,9 +60,9 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // define emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const ssoSettings = ref({} as SSOSettingsType);
 const loading = ref(false);

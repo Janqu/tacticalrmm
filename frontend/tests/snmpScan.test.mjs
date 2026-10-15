@@ -12,7 +12,8 @@ function setup() {
   const context = {
     ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }),
     defineProps: () => ({ site: 7 }), defineEmits() {}, onMounted() {}, watch() {}, onBeforeUnmount() {},
-    useDialogPluginComponent: () => ({}), useSiteDropdown: () => ({ siteOptions: { value: [] } }),
+    useDialogComponent: () => ({ onDialogHide() {}, onDialogOK() {}, onDialogCancel() {} }),
+    useSiteDropdown: () => ({ siteOptions: { value: [] } }),
     notifyError: message => { throw Error(message); },
     scanSnmpSubnet: async () => [1, 2, 3].map(n => ({ ip: `192.0.2.${n}`, sys_name: `Device ${n}` })),
     fetchSnmpDevices: async () => [...existing],
@@ -24,7 +25,6 @@ function setup() {
       return payload;
     },
   };
-  context.useDialogPluginComponent.emits = [];
   vm.createContext(context);
   vm.runInContext(source + "\nthis.state = {form, results, scan, selectAll, saveSelected, selected, saving};", context);
   context.state.form.value = { site: 7, cidr: "192.0.2.0/24", port: 1161, community: "custom-community" };

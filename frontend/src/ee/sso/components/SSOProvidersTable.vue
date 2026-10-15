@@ -140,6 +140,7 @@ For details, see: https://license.tacticalrmm.com/ee
 import { computed, ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { QTableColumn, useQuasar, copyToClipboard } from "quasar";
+import { openDialog } from "@/composables/dialog";
 import {
   fetchSSOProviders,
   removeSSOProvider,
@@ -230,14 +231,16 @@ async function getSSOProviders() {
 }
 
 function addSSOProvider() {
-  $q.dialog({
-    component: SSOProvidersForm,
+  openDialog(SSOProvidersForm, {
+    width: "35vw",
+    persistent: true,
   }).onOk(getSSOProviders);
 }
 
 function editSSOProvider(provider: SSOProvider) {
-  $q.dialog({
-    component: SSOProvidersForm,
+  openDialog(SSOProvidersForm, {
+    width: "35vw",
+    persistent: true,
     componentProps: {
       provider: provider,
     },
@@ -269,8 +272,8 @@ function getCallbackURL(url: string) {
 }
 
 function openSSOSettings() {
-  $q.dialog({
-    component: SSOSettings,
+  openDialog(SSOSettings, {
+    width: "50",
   }).onOk((updatedSSOSettings: SSOSettingsType) => {
     useConfigStore().blockLocalUserLogon = updatedSSOSettings.block_local_user_logon;
     ssoSettings.value = { ...updatedSSOSettings };

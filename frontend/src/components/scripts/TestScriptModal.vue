@@ -1,12 +1,11 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="min-width: 65vw">
+  <Card class="q-dialog-plugin" style="min-width: 65vw">
       <q-bar>
         Script Test
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -31,8 +30,7 @@
         </div>
         <q-inner-loading :showing="loading" />
       </CardContent>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
@@ -40,7 +38,7 @@
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { testScript, testScriptOnServer } from "@/api/scripts";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import ScriptOutputCopyClip from "@/components/scripts/ScriptOutputCopyClip.vue";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
@@ -61,15 +59,15 @@ export default {
     ScriptOutputCopyClip,
   
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     script: !Object,
     agent: !String,
     ctx: !String,
   },
   setup(props) {
-    // setup quasar dialog plugin
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    // setup dialog plugin
+    const { onDialogHide } = useDialogComponent();
 
     // main run script functionality
     const ret = ref({
@@ -112,8 +110,7 @@ export default {
       // methods
       runTestScript,
 
-      // quasar dialog plugin
-      dialogRef,
+      // dialog plugin
       onDialogHide,
     };
   },

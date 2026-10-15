@@ -70,7 +70,7 @@ For details, see: https://license.tacticalrmm.com/ee
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar, type QTableColumn } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { useSharedReportHTMLTemplates } from "../api/reporting";
 
 // ui imports
@@ -110,17 +110,13 @@ const {
 const search = ref("");
 
 function openNewHTMLTemplateForm() {
-  $q.dialog({
-    component: ReportHTMLTemplateForm,
-  });
+  openDialog(ReportHTMLTemplateForm, { maximized: true });
 }
 
 function openEditHTMLTemplate(template: ReportHTMLTemplate) {
-  $q.dialog({
-    component: ReportHTMLTemplateForm,
-    componentProps: {
-      template,
-    },
+  openDialog(ReportHTMLTemplateForm, {
+    maximized: true,
+    componentProps: { template },
   });
 }
 
@@ -137,11 +133,9 @@ function deleteHTMLTemplate(template: ReportHTMLTemplate) {
 }
 
 async function cloneHTMLTemplate(template: ReportHTMLTemplate) {
-  $q.dialog({
-    component: ReportHTMLTemplateForm,
-    componentProps: {
-      cloneTemplate: template,
-    },
+  openDialog(ReportHTMLTemplateForm, {
+    maximized: true,
+    componentProps: { cloneTemplate: template },
   });
 }
 

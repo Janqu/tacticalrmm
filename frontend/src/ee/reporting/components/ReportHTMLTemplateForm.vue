@@ -5,20 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog
-    ref="dialogRef"
-    maximized
-    @hide="onDialogHide"
-    @show="loadEditor"
-    @before-hide="cleanupEditors"
-  >
     <Card>
       <q-bar>
         New Base Template
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -39,18 +32,18 @@ For details, see: https://license.tacticalrmm.com/ee
       ></div>
 
       <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
+        <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
         <UiButton variant="ghost" :loading="isLoading" @click="submit">Save</UiButton>
       </CardFooter>
     </Card>
-  </q-dialog>
 </template>
 
 <script setup lang="ts">
 // composition imports
-import { ref, reactive } from "vue";
+import { ref, reactive, onMounted, onBeforeUnmount } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent, extend, useQuasar } from "quasar";
+import { extend, useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSharedReportHTMLTemplates } from "../api/reporting";
 import { until } from "@vueuse/shared";
 import * as monaco from "monaco-editor";
@@ -70,7 +63,7 @@ const props = defineProps<{
 }>();
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 const defaultTemplate = `<html>
     <head>
@@ -85,7 +78,7 @@ const defaultTemplate = `<html>
 `;
 
 // quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 // new html template logic
 const state: ReportHTMLTemplate = props.template
@@ -132,4 +125,9 @@ function loadEditor() {
 function cleanupEditors() {
   editor.dispose();
 }
+
+// the dialog host mounts this component when opened and unmounts it when
+// closed, so these replace the old q-dialog @show / @before-hide handlers
+onMounted(loadEditor);
+onBeforeUnmount(cleanupEditors);
 </script>

@@ -1,12 +1,11 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 40vw">
+  <Card class="q-dialog-plugin">
       <q-bar>
         Add Script
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -114,18 +113,17 @@
 
         <CardFooter>
           <q-space />
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
+          <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
           <UiButton variant="ghost" :loading="loading" type="submit">Add</UiButton>
         </CardFooter>
       </q-form>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, watch } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { saveScript } from "@/api/scripts";
 import { agentPlatformOptions } from "@/composables/agents";
 import { notifySuccess } from "@/utils/notify";
@@ -156,13 +154,13 @@ export default {
  Card, TacticalDropdown ,
     Tooltip,},
   name: "ScriptModal",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     categories: !Array,
   },
   setup() {
-    // setup quasar plugins
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog plugin
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // script upload logic
     const script = ref({});
@@ -210,8 +208,7 @@ export default {
       // methods
       submitForm,
 
-      // quasar dialog
-      dialogRef,
+      // dialog plugin
       onDialogHide,
     };
   },

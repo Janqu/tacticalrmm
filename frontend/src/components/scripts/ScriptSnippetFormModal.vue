@@ -1,12 +1,5 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    maximized
-    @hide="onDialogHide"
-    @show="loadEditor"
-    @before-hide="unloadEditor"
-  >
-    <Card class="q-dialog-plugin">
+  <Card class="q-dialog-plugin">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <Code2 class="h-4 w-4" />
         <span class="pr-2 text-base font-semibold tracking-tight">
@@ -34,7 +27,7 @@
           <span>AI Chat</span>
         </UiButton>
         <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
+        <UiButton variant="ghost" size="icon" aria-label="Close" @click="onDialogHide">
           <X class="h-4 w-4" />
         </UiButton>
       </div>
@@ -74,7 +67,7 @@
       ></div>
 
       <CardFooter class="px-4 py-4 justify-end">
-        <UiButton variant="ghost" type="button" v-close-popup>
+        <UiButton variant="ghost" type="button" @click="onDialogHide">
           Cancel
         </UiButton>
         <UiButton
@@ -87,17 +80,16 @@
           <span>Save</span>
         </UiButton>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composable imports
-import { ref, watch, reactive, computed } from "vue";
+import { ref, watch, reactive, computed, onMounted, onBeforeUnmount } from "vue";
 import { useQuasar } from "quasar";
 import { Code2, X, Sparkles, MessageSquare, Loader2 } from "lucide-vue-next";
 import { generateScript } from "@/api/core";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { saveScriptSnippet, editScriptSnippet } from "@/api/scripts";
 import { notifySuccess } from "@/utils/notify";
 
@@ -149,10 +141,10 @@ import CardFooter from "@/components/ui/CardFooter.vue";
 const props = defineProps<{ snippet?: ScriptSnippet }>();
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 // setup quasar
 const $q = useQuasar();
@@ -233,11 +225,12 @@ function loadEditor() {
   });
 }
 
-function unloadEditor() {
+onMounted(loadEditor);
+
+onBeforeUnmount(() => {
   editor.getModel()?.dispose();
   editor.dispose();
-  onDialogHide();
-}
+});
 
 function generateScriptOpenAI() {
   $q.dialog({
@@ -257,8 +250,9 @@ function generateScriptOpenAI() {
 }
 
 function openAIChat() {
-  $q.dialog({
-    component: AIScriptChatDialog,
+  openDialog(AIScriptChatDialog, {
+    persistent: true,
+    width: "700px",
     componentProps: {
       language: lang.value,
       currentCode: snippet.code,

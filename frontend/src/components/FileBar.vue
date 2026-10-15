@@ -480,9 +480,7 @@ export default {
       openDialog(DeploymentTable);
     },
     showReportsManager() {
-      this.$q.dialog({
-        component: ReportsManager,
-      });
+      openDialog(ReportsManager, { maximized: true });
     },
   },
 };

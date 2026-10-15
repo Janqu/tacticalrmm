@@ -237,7 +237,7 @@ import {
   extend,
   type QSelectOption,
 } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import {
   useSharedReportTemplates,
   useSharedReportHTMLTemplates,
@@ -456,9 +456,9 @@ watch(debug, (newValue) => {
 });
 
 function openBaseTemplateForm() {
-  $q.dialog({
-    component: ReportHTMLTemplateForm,
-  }).onOk(() => getReportHTMLTemplates);
+  openDialog(ReportHTMLTemplateForm, { maximized: true }).onOk(
+    () => getReportHTMLTemplates,
+  );
 }
 
 function previewReport() {
@@ -469,8 +469,8 @@ function previewReport() {
   }
 
   if (needsPrompt.length > 0) {
-    $q.dialog({
-      component: ReportDependencyPrompt,
+    openDialog(ReportDependencyPrompt, {
+      width: "400px",
       componentProps: { dependsOn: needsPrompt },
     })
       .onOk((deps: ReportDependencies) => {

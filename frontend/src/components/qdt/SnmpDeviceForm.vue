@@ -1,177 +1,175 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="min-width: 680px">
-      <q-bar>
-        <span>{{ device ? "Gerät bearbeiten" : "Gerät hinzufügen" }}</span>
-        <q-space />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-      </q-bar>
+  <Card class="q-dialog-plugin" style="min-width: 680px">
+    <q-bar>
+      <span>{{ device ? "Gerät bearbeiten" : "Gerät hinzufügen" }}</span>
+      <q-space />
+      <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+    </q-bar>
 
-      <q-form @submit.prevent="submit">
-        <CardHeader class="q-gutter-sm">
-          <q-select
-            outlined
-            dense
-            emit-value
-            map-options
-            v-model="form.site"
-            :options="siteOptions"
-            label="Standort"
-            :rules="[(val) => !!val || 'Standort ist erforderlich']"
-          />
-          <label class="space-y-1 text-sm">
-            <span>Name</span>
-            <Input v-model="form.name" required />
-          </label>
-          <label class="space-y-1 text-sm">
-            <span>Typ</span>
-            <Select v-model="form.device_type" :options="typeOptions" />
-          </label>
-          <div class="row q-col-gutter-sm">
-            <div class="col-8">
-              <label class="space-y-1 text-sm">
-                <span>IP-Adresse oder Hostname</span>
-                <Input v-model="form.ip" required />
-              </label>
+    <q-form @submit.prevent="submit">
+      <CardHeader class="q-gutter-sm">
+        <q-select
+          outlined
+          dense
+          emit-value
+          map-options
+          v-model="form.site"
+          :options="siteOptions"
+          label="Standort"
+          :rules="[(val) => !!val || 'Standort ist erforderlich']"
+        />
+        <label class="space-y-1 text-sm">
+          <span>Name</span>
+          <Input v-model="form.name" required />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span>Typ</span>
+          <Select v-model="form.device_type" :options="typeOptions" />
+        </label>
+        <div class="row q-col-gutter-sm">
+          <div class="col-8">
+            <label class="space-y-1 text-sm">
+              <span>IP-Adresse oder Hostname</span>
+              <Input v-model="form.ip" required />
+            </label>
+          </div>
+          <div class="col-4">
+            <label class="space-y-1 text-sm">
+              <span>Port</span>
+              <Input v-model.number="form.port" type="number" />
+            </label>
+          </div>
+        </div>
+        <label class="space-y-1 text-sm">
+          <span>SNMP Community</span>
+          <Input v-model="form.community" />
+          <span class="block text-xs text-muted-foreground">
+            Wird maskiert angezeigt; unverändert lassen behält den gespeicherten Wert.
+          </span>
+        </label>
+        <label class="space-y-1 text-sm">
+          <span>Beschreibung</span>
+          <Input v-model="form.description" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span>Offline nach (Minuten ohne Antwort)</span>
+          <Input v-model.number="form.offline_minutes" type="number" />
+        </label>
+        <Switch v-model="form.enabled" label="Aktiv" />
+        <Tooltip>
+          <template #trigger>
+          <Switch v-model="form.email_alerts" label="E-Mail bei Alarm" />
+          </template>
+        </Tooltip>
+        <Tooltip>
+          <template #trigger>
+          <UiButton variant="outline" class="full-width" :loading="discovering" :disable="!form.site || !form.ip" @click="discover"><Compass class="h-4 w-4" />Messwerte vom Gerät erkennen</UiButton>
+          </template>
+        </Tooltip>
+      </CardHeader>
+
+      <q-separator />
+
+      <q-expansion-item
+        v-model="mapExpanded"
+        icon="tune"
+        label="Messwerte (metric_map)"
+        :caption="mapCaption"
+      >
+        <CardContent>
+          <div class="text-caption text-grey-7 q-mb-sm">
+            Leer lassen heißt: Standardprofil des Gerätetyps. Die OIDs kommen am
+            besten aus <code>--dump</code> bzw. discover_snmp_device — hier
+            nachtragen statt raten. Mit „Max-OID“ wird der Wert als Prozent
+            gerechnet, mit „Faktor“ multipliziert.
+          </div>
+          <div
+            v-for="(row, i) in mapRows"
+            :key="`m${i}`"
+            class="row q-col-gutter-xs q-mb-xs items-center"
+          >
+            <div class="col-3">
+              <label class="space-y-1 text-sm"><span>Name</span><Input v-model="row.metric" /></label>
             </div>
-            <div class="col-4">
-              <label class="space-y-1 text-sm">
-                <span>Port</span>
-                <Input v-model.number="form.port" type="number" />
-              </label>
+            <div class="col-3">
+              <label class="space-y-1 text-sm"><span>OID</span><Input v-model="row.oid" /></label>
+            </div>
+            <div class="col-3">
+              <label class="space-y-1 text-sm"><span>Max-OID</span><Input v-model="row.max_oid" /></label>
+            </div>
+            <div class="col-2">
+              <label class="space-y-1 text-sm"><span>Faktor</span><Input v-model="row.scale" /></label>
+            </div>
+            <div class="col-1 text-right">
+              <UiButton variant="ghost" size="icon" aria-label="close" @click="mapRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
             </div>
           </div>
-          <label class="space-y-1 text-sm">
-            <span>SNMP Community</span>
-            <Input v-model="form.community" />
-            <span class="block text-xs text-muted-foreground">
-              Wird maskiert angezeigt; unverändert lassen behält den gespeicherten Wert.
-            </span>
-          </label>
-          <label class="space-y-1 text-sm">
-            <span>Beschreibung</span>
-            <Input v-model="form.description" />
-          </label>
-          <label class="space-y-1 text-sm">
-            <span>Offline nach (Minuten ohne Antwort)</span>
-            <Input v-model.number="form.offline_minutes" type="number" />
-          </label>
-          <Switch v-model="form.enabled" label="Aktiv" />
-          <Tooltip>
-            <template #trigger>
-            <Switch v-model="form.email_alerts" label="E-Mail bei Alarm" />
-            </template>
-          </Tooltip>
-          <Tooltip>
-            <template #trigger>
-            <UiButton variant="outline" class="full-width" :loading="discovering" :disable="!form.site || !form.ip" @click="discover"><Compass class="h-4 w-4" />Messwerte vom Gerät erkennen</UiButton>
-            </template>
-          </Tooltip>
-        </CardHeader>
+          <UiButton variant="ghost" @click="mapRows.push({ metric: '', oid: '', max_oid: '', scale: '' })"><Plus class="h-4 w-4" />Zeile</UiButton>
+        </CardContent>
+      </q-expansion-item>
 
-        <q-separator />
+      <q-separator />
 
-        <q-expansion-item
-          v-model="mapExpanded"
-          icon="tune"
-          label="Messwerte (metric_map)"
-          :caption="mapCaption"
-        >
-          <CardContent>
-            <div class="text-caption text-grey-7 q-mb-sm">
-              Leer lassen heißt: Standardprofil des Gerätetyps. Die OIDs kommen am
-              besten aus <code>--dump</code> bzw. discover_snmp_device — hier
-              nachtragen statt raten. Mit „Max-OID“ wird der Wert als Prozent
-              gerechnet, mit „Faktor“ multipliziert.
+      <q-expansion-item
+        icon="notifications"
+        label="Schwellwerte"
+        :caption="thresholdCaption"
+      >
+        <CardFooter>
+          <div class="text-caption text-grey-7 q-mb-sm">
+            Leer lassen heißt: Standardwerte des Gerätetyps. Ein Name mit Punkt am
+            Ende gilt als Präfix — <code>supply.</code> trifft damit jede Farbe.
+          </div>
+          <div
+            v-for="(row, i) in thresholdRows"
+            :key="`t${i}`"
+            class="row q-col-gutter-xs q-mb-xs items-center"
+          >
+            <div class="col-4">
+              <label class="space-y-1 text-sm"><span>Name / Präfix</span><Input v-model="row.metric" /></label>
             </div>
-            <div
-              v-for="(row, i) in mapRows"
-              :key="`m${i}`"
-              class="row q-col-gutter-xs q-mb-xs items-center"
-            >
-              <div class="col-3">
-                <label class="space-y-1 text-sm"><span>Name</span><Input v-model="row.metric" /></label>
-              </div>
-              <div class="col-3">
-                <label class="space-y-1 text-sm"><span>OID</span><Input v-model="row.oid" /></label>
-              </div>
-              <div class="col-3">
-                <label class="space-y-1 text-sm"><span>Max-OID</span><Input v-model="row.max_oid" /></label>
-              </div>
-              <div class="col-2">
-                <label class="space-y-1 text-sm"><span>Faktor</span><Input v-model="row.scale" /></label>
-              </div>
-              <div class="col-1 text-right">
-                <UiButton variant="ghost" size="icon" aria-label="close" @click="mapRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
-              </div>
+            <div class="col-2">
+              <label class="space-y-1 text-sm"><span>Warnung</span><Input v-model="row.warning" /></label>
             </div>
-            <UiButton variant="ghost" @click="mapRows.push({ metric: '', oid: '', max_oid: '', scale: '' })"><Plus class="h-4 w-4" />Zeile</UiButton>
-          </CardContent>
-        </q-expansion-item>
-
-        <q-separator />
-
-        <q-expansion-item
-          icon="notifications"
-          label="Schwellwerte"
-          :caption="thresholdCaption"
-        >
-          <CardFooter>
-            <div class="text-caption text-grey-7 q-mb-sm">
-              Leer lassen heißt: Standardwerte des Gerätetyps. Ein Name mit Punkt am
-              Ende gilt als Präfix — <code>supply.</code> trifft damit jede Farbe.
+            <div class="col-2">
+              <label class="space-y-1 text-sm"><span>Alarm</span><Input v-model="row.error" /></label>
             </div>
-            <div
-              v-for="(row, i) in thresholdRows"
-              :key="`t${i}`"
-              class="row q-col-gutter-xs q-mb-xs items-center"
-            >
-              <div class="col-4">
-                <label class="space-y-1 text-sm"><span>Name / Präfix</span><Input v-model="row.metric" /></label>
-              </div>
-              <div class="col-2">
-                <label class="space-y-1 text-sm"><span>Warnung</span><Input v-model="row.warning" /></label>
-              </div>
-              <div class="col-2">
-                <label class="space-y-1 text-sm"><span>Alarm</span><Input v-model="row.error" /></label>
-              </div>
-              <div class="col-3">
-                <label class="space-y-1 text-sm">
-                  <span>Richtung</span>
-                  <Select v-model="row.direction" :options="directionOptions" />
-                </label>
-              </div>
-              <div class="col-1 text-right">
-                <UiButton variant="ghost" size="icon" aria-label="close" @click="thresholdRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
-              </div>
+            <div class="col-3">
+              <label class="space-y-1 text-sm">
+                <span>Richtung</span>
+                <Select v-model="row.direction" :options="directionOptions" />
+              </label>
             </div>
-            <UiButton variant="ghost" @click="
-                thresholdRows.push({
-                  metric: '',
-                  warning: '',
-                  error: '',
-                  direction: 'below',
-                })
-              "><Plus class="h-4 w-4" />Zeile</UiButton>
-          </CardFooter>
-        </q-expansion-item>
-
-        <q-separator />
-
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Abbrechen</UiButton>
-          <UiButton variant="ghost" type="submit" :loading="saving">Speichern</UiButton>
+            <div class="col-1 text-right">
+              <UiButton variant="ghost" size="icon" aria-label="close" @click="thresholdRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
+            </div>
+          </div>
+          <UiButton variant="ghost" @click="
+              thresholdRows.push({
+                metric: '',
+                warning: '',
+                error: '',
+                direction: 'below',
+              })
+            "><Plus class="h-4 w-4" />Zeile</UiButton>
         </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+      </q-expansion-item>
+
+      <q-separator />
+
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" @click="onDialogHide">Abbrechen</UiButton>
+        <UiButton variant="ghost" type="submit" :loading="saving">Speichern</UiButton>
+      </CardFooter>
+    </q-form>
+  </Card>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue";
 import { X, Compass, Plus } from "lucide-vue-next";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSiteDropdown } from "@/composables/clients";
 import { addSnmpDevice, editSnmpDevice, discoverSnmpDevice } from "@/api/qdtSnmp";
 import { notifyError, notifySuccess } from "@/utils/notify";
@@ -191,8 +189,8 @@ const props = defineProps({
   autoDiscover: Boolean,
 });
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const { siteOptions, getSiteOptions } = useSiteDropdown();
 

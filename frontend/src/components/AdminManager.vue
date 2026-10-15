@@ -147,7 +147,7 @@
 import mixins from "@/mixins/mixins";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { computed } from "vue";
-import { useQuasar } from "quasar";
+import { openDialog } from "@/composables/dialog";
 
 import { mapState as piniaMapState } from "pinia";
 import { useAuthStore } from "@/stores/auth";
@@ -197,11 +197,9 @@ export default {
     // setup vuex
     const formatDate = computed(() => useConfigStore().formatDate);
 
-    const $q = useQuasar();
 
     function showSSOAccounts(user) {
-      $q.dialog({
-        component: SSOAccountsTable,
+      openDialog(SSOAccountsTable, {
         componentProps: {
           user,
         },
@@ -209,8 +207,7 @@ export default {
     }
 
     async function showSessions(user) {
-      $q.dialog({
-        component: UserSessionsTable,
+      openDialog(UserSessionsTable, {
         componentProps: {
           user,
         },

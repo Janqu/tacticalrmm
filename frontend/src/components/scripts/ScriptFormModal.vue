@@ -1,14 +1,5 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    maximized
-    no-esc-dismiss
-    @hide="onDialogHide"
-    @show="loadEditor"
-    @before-hide="unloadEditor"
-    @keydown.esc.stop="closeEditor"
-  >
-    <Card class="q-dialog-plugin">
+  <Card class="q-dialog-plugin">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <FileCode2 class="h-4 w-4" />
         <span class="pr-2 text-base font-semibold tracking-tight">
@@ -246,14 +237,14 @@
           <span>Save</span>
         </UiButton>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composable imports
-import { ref, reactive, watch, computed, onMounted } from "vue";
-import { useQuasar, useDialogPluginComponent } from "quasar";
+import { ref, reactive, watch, computed, onMounted, onBeforeUnmount } from "vue";
+import { useQuasar } from "quasar";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { FileCode2, X, Sparkles, MessageSquare, Loader2, AlertTriangle } from "lucide-vue-next";;
 import { saveScript, editScript, downloadScript } from "@/api/scripts";
 import { useAgentDropdown, agentPlatformOptions } from "@/composables/agents";
@@ -322,10 +313,10 @@ const props = withDefaults(
 );
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-// setup quasar plugins
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// setup dialog plugin
+const { onDialogHide, onDialogOK } = useDialogComponent();
 const $q = useQuasar();
 
 // setup store
@@ -424,8 +415,7 @@ function openTestScriptModal(ctx: string) {
     );
     return;
   }
-  $q.dialog({
-    component: TestScriptModal,
+  openDialog(TestScriptModal, {
     componentProps: {
       script: { ...script },
       agent: agent.value,
@@ -483,12 +473,6 @@ function loadEditor() {
   });
 }
 
-function unloadEditor() {
-  editor.getModel()?.dispose();
-  editor.dispose();
-  onDialogHide();
-}
-
 function generateScriptOpenAI() {
   $q.dialog({
     title: "Ask ChatGPT what you need!",
@@ -507,8 +491,9 @@ function generateScriptOpenAI() {
 }
 
 function openAIChat() {
-  $q.dialog({
-    component: AIScriptChatDialog,
+  openDialog(AIScriptChatDialog, {
+    persistent: true,
+    width: "700px",
     componentProps: {
       language: lang.value,
       currentCode: script.script_body,
@@ -530,15 +515,30 @@ function closeEditor() {
       cancel: true,
       ok: true,
     }).onOk(async () => {
-      unloadEditor();
+      onDialogHide();
     });
-  else unloadEditor();
+  else onDialogHide();
+}
+
+// the dialog host blocks its own default escape-close (noEscapeDismiss,
+// set by the opener) so this handler decides instead, same as the original
+// q-dialog's "no-esc-dismiss" + "@keydown.esc.stop" combination
+function handleEscape(e: KeyboardEvent) {
+  if (e.key === "Escape") closeEditor();
 }
 
 // component life cycle hooks
 onMounted(async () => {
+  loadEditor();
+  window.addEventListener("keydown", handleEscape);
   agentLoading.value = true;
   await getAgentOptions();
   agentLoading.value = false;
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleEscape);
+  editor.getModel()?.dispose();
+  editor.dispose();
 });
 </script>

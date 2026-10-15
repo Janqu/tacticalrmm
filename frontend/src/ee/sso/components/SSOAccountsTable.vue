@@ -5,43 +5,42 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 60vw; max-width: 90vw; min-height: 40vh">
-      <q-bar>
-        Connected Social Accounts for {{ user.username }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <DataTable
-        dense
-        row-key="id"
-        :rows="user.social_accounts"
-        :columns="columns"
-        :loading="loading"
-        :page-size="0"
-        :page-size-options="[0, 25, 50]"
-        class="px-3 pb-3"
-        empty-message="Keine verknüpften Konten"
-      >
-        <template #cell-last_login="{ row }">{{ formatDate(row.last_login) }}</template>
-        <template #cell-date_joined="{ row }">{{ formatDate(row.date_joined) }}</template>
-        <template #cell-action="{ row }">
-          <UiButton variant="destructive" size="sm" @click="removeSSOAccount(row)">Disconnect</UiButton>
+  <Card style="width: 60vw; max-width: 90vw; min-height: 40vh">
+    <q-bar>
+      Connected Social Accounts for {{ user.username }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
         </template>
-      </DataTable>
-    </Card>
-  </q-dialog>
+      </Tooltip>
+    </q-bar>
+    <DataTable
+      dense
+      row-key="id"
+      :rows="user.social_accounts"
+      :columns="columns"
+      :loading="loading"
+      :page-size="0"
+      :page-size-options="[0, 25, 50]"
+      class="px-3 pb-3"
+      empty-message="Keine verknüpften Konten"
+    >
+      <template #cell-last_login="{ row }">{{ formatDate(row.last_login) }}</template>
+      <template #cell-date_joined="{ row }">{{ formatDate(row.date_joined) }}</template>
+      <template #cell-action="{ row }">
+        <UiButton variant="destructive" size="sm" @click="removeSSOAccount(row)">Disconnect</UiButton>
+      </template>
+    </DataTable>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent, useQuasar, type QTableColumn } from "quasar";
+import { useQuasar, type QTableColumn } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { disconnectSSOAccount } from "@/ee/sso/api/sso";
 import { notifySuccess } from "@/utils/notify";
 import { useAuthStore } from "@/stores/auth";
@@ -92,14 +91,14 @@ const columns: QTableColumn[] = [
 ];
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // props
 const props = defineProps<{
   user: SSOUser;
 }>();
 
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+const { onDialogHide } = useDialogComponent();
 const $q = useQuasar();
 const auth = useAuthStore();
 

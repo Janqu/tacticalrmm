@@ -5,12 +5,11 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent>
     <Card class="q-dialog-plugin" style="width: 90vw; max-width: 600px">
       <q-bar>
         Customize Email Options
         <q-space />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
       </q-bar>
 
       <CardHeader class="q-pa-md">
@@ -66,17 +65,17 @@ For details, see: https://license.tacticalrmm.com/ee
       </CardFooter>
 
       <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
+        <UiButton variant="ghost" @click="onDialogHide" >Cancel</UiButton>
         <UiButton variant="ghost" class="q-ml-sm" @click="submit">Save</UiButton>
       </CardFooter>
     </Card>
-  </q-dialog>
 </template>
 
 <script lang="ts" setup>
 import { reactive } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent, extend } from "quasar";
+import { extend } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 
 import { EmailSettings, ReportFormat } from "../types/reporting";
 import Card from "@/components/ui/Card.vue";
@@ -90,8 +89,8 @@ const props = defineProps<{
   format: ReportFormat;
 }>();
 
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
-defineEmits(useDialogPluginComponent.emits);
+const { onDialogHide, onDialogOK } = useDialogComponent();
+defineEmits(["ok", "hide"]);
 
 const localEmailSettings = reactive<EmailSettings>(
   props.emailSettings

@@ -67,6 +67,7 @@
 // composition imports
 import { ref, onMounted } from "vue";
 import { QTableColumn, useQuasar } from "quasar";
+import { openDialog } from "@/composables/dialog";
 import { fetchURLActions, removeURLAction } from "@/api/core";
 import { notifySuccess } from "@/utils/notify";
 import { truncateText } from "@/utils/format";
@@ -129,8 +130,7 @@ async function getURLActions() {
 }
 
 function addURLAction() {
-  $q.dialog({
-    component: URLActionsForm,
+  openDialog(URLActionsForm, {
     componentProps: {
       type: props.type,
     },
@@ -138,8 +138,7 @@ function addURLAction() {
 }
 
 function editURLAction(action: URLAction) {
-  $q.dialog({
-    component: URLActionsForm,
+  openDialog(URLActionsForm, {
     componentProps: {
       type: props.type,
       action: action,

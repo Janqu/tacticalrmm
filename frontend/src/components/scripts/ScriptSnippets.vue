@@ -1,6 +1,5 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" :style="{
+  <Card class="q-dialog-plugin" :style="{
         width: `${$q.screen.width - 300}px`,
         'max-width': `${$q.screen.width - 300}px`,
         height: `${$q.screen.height - 300}px`,
@@ -11,7 +10,7 @@
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -75,15 +74,15 @@
 
         <template #cell-desc="{ row }">{{ row.desc }}</template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { fetchScriptSnippets, removeScriptSnippet } from "@/api/scripts";
 import { notifySuccess } from "@/utils/notify";
 
@@ -138,10 +137,10 @@ export default {
     Pencil,
     Card, Tooltip },
   name: "ScriptSnippetManager",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
-    // setup quasar plugins
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    // setup dialog plugin
+    const { onDialogHide } = useDialogComponent();
     const $q = useQuasar();
 
     // script snippet manager logic
@@ -178,16 +177,16 @@ export default {
     const loading = ref(false);
 
     function newSnippetModal() {
-      $q.dialog({
-        component: ScriptSnippetFormModal,
+      openDialog(ScriptSnippetFormModal, {
+        maximized: true,
       }).onOk(() => {
         getSnippets();
       });
     }
 
     function editSnippetModal(snippet) {
-      $q.dialog({
-        component: ScriptSnippetFormModal,
+      openDialog(ScriptSnippetFormModal, {
+        maximized: true,
         componentProps: {
           snippet,
         },
@@ -213,8 +212,7 @@ export default {
       newSnippetModal,
       editSnippetModal,
 
-      // quasar dialog plugin
-      dialogRef,
+      // dialog plugin
       onDialogHide,
     };
   },

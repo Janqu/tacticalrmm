@@ -466,7 +466,7 @@
 import { ref, computed, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar, exportFile } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { useStorage } from "@vueuse/core";
 import {
   fetchScripts,
@@ -879,8 +879,9 @@ export default {
 
     // dialog open functions
     function viewCodeModal(script) {
-      $q.dialog({
-        component: ScriptFormModal,
+      openDialog(ScriptFormModal, {
+        maximized: true,
+        noEscapeDismiss: true,
         componentProps: {
           script: script,
           readonly: true,
@@ -889,8 +890,9 @@ export default {
     }
 
     function newScriptModal() {
-      $q.dialog({
-        component: ScriptFormModal,
+      openDialog(ScriptFormModal, {
+        maximized: true,
+        noEscapeDismiss: true,
         componentProps: {
           categories: categories.value,
           readonly: false,
@@ -901,8 +903,9 @@ export default {
     }
 
     function editScriptModal(script) {
-      $q.dialog({
-        component: ScriptFormModal,
+      openDialog(ScriptFormModal, {
+        maximized: true,
+        noEscapeDismiss: true,
         componentProps: {
           script: script,
           categories: categories.value,
@@ -914,8 +917,9 @@ export default {
     }
 
     function cloneScriptModal(script) {
-      $q.dialog({
-        component: ScriptFormModal,
+      openDialog(ScriptFormModal, {
+        maximized: true,
+        noEscapeDismiss: true,
         componentProps: {
           script: script,
           categories: categories.value,
@@ -928,8 +932,8 @@ export default {
     }
 
     function uploadScriptModal() {
-      $q.dialog({
-        component: ScriptUploadModal,
+      openDialog(ScriptUploadModal, {
+        width: "40vw",
         componentProps: {
           categories: categories.value,
         },
@@ -939,9 +943,7 @@ export default {
     }
 
     function ScriptSnippetModal() {
-      $q.dialog({
-        component: ScriptSnippets,
-      });
+      openDialog(ScriptSnippets);
     }
 
     // component life cycle hooks

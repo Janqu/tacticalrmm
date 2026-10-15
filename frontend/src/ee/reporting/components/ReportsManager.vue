@@ -5,14 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
     <Card>
       <q-bar>
         <UiButton variant="ghost" size="icon" aria-label="refresh" class="q-mr-sm" @click="getReportTemplates()"><RefreshCw class="h-4 w-4" /></UiButton>Reports Manager
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -212,14 +211,13 @@ For details, see: https://license.tacticalrmm.com/ee
         </template>
       </DataTable>
     </Card>
-  </q-dialog>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, type QTableColumn } from "quasar";
+import { useQuasar, type QTableColumn } from "quasar";
 import { useSharedReportTemplates } from "../api/reporting";
 import { capitalize } from "@/utils/format";
 
@@ -229,7 +227,7 @@ import ReportAssets from "./ReportAssets.vue";
 import ReportHTMLTemplateTable from "./ReportHTMLTemplateTable.vue";
 import ReportDataQueryTable from "./ReportDataQueryTable.vue";
 import ReportTemplateImport from "./ReportTemplateImport.vue";
-import { openDialog } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import SharedTemplatesImport from "./SharedTemplatesImport.vue";
 import ReportScheduleTable from "./ReportScheduleTable.vue";
 import ReportHistoryTable from "./ReportHistoryTable.vue";
@@ -270,9 +268,9 @@ const columns: QTableColumn[] = [
 ];
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+const { onDialogHide } = useDialogComponent();
 const $q = useQuasar();
 
 // reports manager logic
@@ -329,8 +327,7 @@ function openReportHistory() {
 }
 
 function scheduleReport(template: ReportTemplate) {
-  $q.dialog({
-    component: ReportScheduleForm,
+  openDialog(ReportScheduleForm, {
     componentProps: {
       reportTemplate: template.id,
     },
@@ -338,8 +335,7 @@ function scheduleReport(template: ReportTemplate) {
 }
 
 function emailReport(template: ReportTemplate) {
-  $q.dialog({
-    component: ReportScheduleForm,
+  openDialog(ReportScheduleForm, {
     componentProps: {
       reportTemplate: template.id,
       emailOnly: true,
