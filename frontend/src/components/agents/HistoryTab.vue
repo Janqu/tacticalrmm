@@ -1,65 +1,44 @@
 <template>
   <div v-if="!selectedAgent" class="p-2">No agent selected</div>
   <div v-else>
-    <q-table
-      :table-class="{
-        'table-bgcolor': !$q.dark.isActive,
-        'table-bgcolor-dark': $q.dark.isActive,
-      }"
+    <DataTable
       :rows="history"
       :columns="columns"
-      :pagination="{ sortBy: 'time', descending: true, rowsPerPage: 0 }"
-      :style="{ 'max-height': tabHeight }"
       :loading="loading"
-      :rows-per-page-options="[0]"
       :filter="filter"
-      virtual-scroll
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      sort-by="time"
+      descending
       dense
-      binary-state-sort
     >
       <template v-slot:top>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getHistory"><RefreshCw class="h-4 w-4" /></UiButton>
-        <div class="flex-1 min-w-0" />
-        <q-input
-          v-model="filter"
-          outlined
-          label="Search"
-          dense
-          clearable
-          class="pr-2"
-        >
-          <template v-slot:prepend>
-            <Search class="text-primary" />
-          </template>
-        </q-input>
-        <export-table-btn :data="history" :columns="columns" />
+        <div class="flex items-center gap-2 pb-2">
+          <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getHistory"><RefreshCw class="h-4 w-4" /></UiButton>
+          <div class="flex-1 min-w-0" />
+          <Search class="h-4 w-4 text-primary" />
+          <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Search history" />
+          <export-table-btn :data="history" :columns="columns" />
+        </div>
       </template>
 
-      <template v-slot:loading>
-        <q-inner-loading showing color="primary" />
+      <template #cell-output="{ row }">
+        <span
+          style="cursor: pointer; text-decoration: underline"
+          class="text-primary"
+          @click="
+            row.type === 'cmd_run'
+              ? showCommandOutput(row.command, row.results)
+              : showScriptOutput(row.script_results)
+          "
+          >Output
+        </span>
       </template>
 
-      <template v-slot:body-cell-output="props">
-        <q-td :props="props">
-          <span
-            style="cursor: pointer; text-decoration: underline"
-            class="text-primary"
-            @click="
-              props.row.type === 'cmd_run'
-                ? showCommandOutput(props.row.command, props.row.results)
-                : showScriptOutput(props.row.script_results)
-            "
-            >Output
-          </span>
-        </q-td>
+      <template #cell-time="{ row }">
+        {{ formatDate(row.time) }}
       </template>
-
-      <template v-slot:body-cell-time="props">
-        <q-td :props="props">
-          {{ formatDate(props.row.time) }}
-        </q-td>
-      </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -74,6 +53,8 @@ import { fetchAgentHistory } from "@/api/agents";
 import ScriptOutput from "@/components/checks/ScriptOutput.vue";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import PreDialog from "@/components/ui/PreDialog.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { useClientsStore, useDashboardStore, useConfigStore } from "@/stores";
 import { Search } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
@@ -130,10 +111,9 @@ const columns = [
 export default {
   name: "HistoryTab",
   components: {
-
-
+    DataTable,
+    Input,
     UiButton,
-
     Search,
     ExportTableBtn,
   },

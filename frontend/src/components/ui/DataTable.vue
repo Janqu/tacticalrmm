@@ -36,15 +36,18 @@ const props = defineProps({
   selection: { type: String, default: "" },
   selected: { type: Array, default: () => [] },
   visibleColumns: { type: Array, default: null },
+  // Initial sort, the equivalent of the old :pagination="{ sortBy, descending }".
+  sortBy: { type: String, default: "" },
+  descending: { type: Boolean, default: false },
   dense: { type: Boolean, default: false },
   bordered: { type: Boolean, default: true },
   emptyMessage: { type: String, default: "Keine Daten" },
   class: { type: null, default: "" },
 });
 
-const emit = defineEmits(["update:selected", "row-click"]);
+const emit = defineEmits(["update:selected", "row-click", "row-dblclick"]);
 
-const sorting = ref([]);
+const sorting = ref(props.sortBy ? [{ id: props.sortBy, desc: props.descending }] : []);
 const pagination = ref({
   pageIndex: 0,
   pageSize: resolvePageSize(props.pageSize, props.rows.length),
@@ -229,7 +232,11 @@ function cellText(columnDef, row) {
             :key="row.id"
             :class="cn('hover:bg-muted/35', dense ? 'leading-tight' : '')"
             @click="emit('row-click', row.original)"
+            @dblclick="emit('row-dblclick', row.original)"
           >
+            <!-- Row-wide context menus anchor here: a teleporting menu leaves
+                 no inline markup, and per-cell copies would be duplicates. -->
+            <slot name="row-menu" :row="row.original" />
             <td v-if="selection === 'single' || selection === 'multiple'" class="px-3 py-2" @click.stop>
               <Checkbox
                 :aria-label="`Zeile ${row.id} wählen`"

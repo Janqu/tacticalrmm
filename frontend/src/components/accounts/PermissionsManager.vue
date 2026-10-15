@@ -7,68 +7,56 @@
         <div class="flex-1 min-w-0" />
         <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
       </div>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="tabs-tbl-sticky"
-        style="max-height: 70vh"
-        binary-state-sort
-        virtual-scroll
         :rows="roles"
         :columns="columns"
         row-key="id"
-        :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: false }"
-        no-data-label="No Roles"
-        :rows-per-page-options="[0]"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        empty-message="No Roles"
+        sort-by="name"
+        @row-dblclick="showEditRoleModal"
       >
         <template v-slot:top>
           <UiButton variant="ghost" @click="showAddRoleModal"><Plus class="h-4 w-4" />New Role</UiButton>
         </template>
-        <template v-slot:body="props">
-          <q-tr
-            :props="props"
-            @dblclick="showEditRoleModal(props.row)"
-            class="cursor-pointer"
-          >
-            <q-menu context-menu auto-close>
-              <q-list dense style="min-width: 200px">
-                <q-item clickable @click="showEditRoleModal(props.row)">
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-                <q-item
-                  clickable
-                  @click="deleteRole(props.row)"
-                  :disable="props.row.user_count > 0"
-                >
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
+        <template #row-menu="{ row }">
+          <q-menu context-menu auto-close>
+            <q-list dense style="min-width: 200px">
+              <q-item clickable @click="showEditRoleModal(row)">
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+              <q-item
+                clickable
+                @click="deleteRole(row)"
+                :disable="row.user_count > 0"
+              >
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
 
-                <Separator />
+              <Separator />
 
-                <q-item clickable>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <q-td key="name" :props="props">{{ props.row.name }}</q-td>
-            <q-td key="is_superuser" :props="props">
-              <Check class="h-4 w-4 text-primary" v-if="props.row.is_superuser" />
-            </q-td>
-            <q-td key="user_count" :props="props">
-              {{ props.row.user_count }}
-            </q-td>
-          </q-tr>
+              <q-item clickable>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+        <template #cell-name="{ row }">{{ row.name }}</template>
+        <template #cell-is_superuser="{ row }">
+          <Check class="h-4 w-4 text-primary" v-if="row.is_superuser" />
+        </template>
+        <template #cell-user_count="{ row }">
+          {{ row.user_count }}
+        </template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -84,6 +72,7 @@ import { notifySuccess } from "@/utils/notify";
 import RolesForm from "@/components/accounts/RolesForm.vue";
 import Separator from "@/components/ui/Separator.vue";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Check } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -108,25 +97,11 @@ const columns = [
 
 export default {
   components: {
-
-
-
-
-
+    DataTable,
     UiButton,
-
-
-
-
     Check,
-
-
-
     Trash2,
-
-
     Pencil,
-
     Card,
     Separator,
   },

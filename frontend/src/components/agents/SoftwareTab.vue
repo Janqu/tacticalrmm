@@ -4,55 +4,34 @@
     Only supported for Windows agents at this time
   </div>
   <div v-else>
-    <q-table
-      :table-class="{
-        'table-bgcolor': !$q.dark.isActive,
-        'table-bgcolor-dark': $q.dark.isActive,
-      }"
-      class="tabs-tbl-sticky"
+    <DataTable
       dense
       :rows="software"
       :columns="columns"
-      :filter="filter"
-      :style="{ 'max-height': tabHeight }"
-      v-model:pagination="pagination"
-      binary-state-sort
+      :filter="filter ?? ''"
       row-key="id"
-      virtual-scroll
-      :rows-per-page-options="[0]"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
       :loading="loading"
+      sort-by="name"
     >
-      <template v-slot:loading>
-        <q-inner-loading showing color="primary" />
+      <template #top>
+        <div class="flex items-center gap-2 pb-2 flex-wrap">
+          <UiButton variant="ghost" size="icon" aria-label="refresh" class="mr-2" @click="refreshSoftware"><RefreshCw class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" @click="showInstallSoftwareModal"><Plus class="h-4 w-4" />Install Software</UiButton>
+
+          <div class="flex-1 min-w-0" />
+
+          <Search class="h-4 w-4 text-primary" />
+          <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Software durchsuchen" />
+          <export-table-btn :data="software" :columns="columns" />
+        </div>
       </template>
 
-      <template v-slot:top>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" class="mr-2" @click="refreshSoftware"><RefreshCw class="h-4 w-4" /></UiButton>
-        <UiButton variant="ghost" @click="showInstallSoftwareModal"><Plus class="h-4 w-4" />Install Software</UiButton>
-
-        <div class="flex-1 min-w-0" />
-
-        <q-input
-          v-model="filter"
-          outlined
-          label="Search"
-          dense
-          clearable
-          class="pr-2"
-        >
-          <template v-slot:prepend>
-            <Search class="text-primary" />
-          </template>
-        </q-input>
-        <export-table-btn :data="software" :columns="columns" />
+      <template #cell-uninstall="{ row }">
+        <UiButton variant="default" size="sm" v-if="row.uninstall" @click="openUninstallSoftware(row)">Uninstall</UiButton>
       </template>
-
-      <template v-slot:body-cell-uninstall="props">
-        <td>
-          <UiButton variant="default" size="sm" v-if="props.row.uninstall" @click="openUninstallSoftware(props.row)">Uninstall</UiButton>
-        </td>
-      </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -70,6 +49,8 @@ import {
 import InstallSoftware from "@/components/software/InstallSoftware.vue";
 import UninstallSoftware from "@/components/software/UninstallSoftware.vue";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { notifySuccess } from "@/utils/notify";
 import { useClientsStore, useAgentsStore, useDashboardStore } from "@/stores";
 import { Search } from "lucide-vue-next"
@@ -127,8 +108,8 @@ const columns = [
 export default {
   name: "SoftwareTab",
   components: {
-
-
+    DataTable,
+    Input,
     UiButton,
 
     Search,
@@ -147,11 +128,6 @@ export default {
     const software = ref([]);
     const loading = ref(false);
     const filter = ref("");
-    const pagination = ref({
-      rowsPerPage: 0,
-      sortBy: "name",
-      descending: false,
-    });
 
     async function getSoftware() {
       loading.value = true;
@@ -220,7 +196,6 @@ export default {
       software,
       loading,
       filter,
-      pagination,
       selectedAgent,
       tabHeight,
       agentPlatform,

@@ -17,55 +17,32 @@ For details, see: https://license.tacticalrmm.com/ee
         </Tooltip>
       </q-bar>
 
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 24}px` }"
-        class="tbl-sticky"
+        row-key="id"
         :rows="reportSchedules"
         :columns="columns"
         :loading="isLoading"
-        :pagination="{
-          rowsPerPage: 0,
-          sortBy: 'report_template',
-          descending: false,
-        }"
-        :filter="search"
-        row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        :filter="search ?? ''"
+        sort-by="report_template"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        class="px-3 pb-3"
+        empty-message="Keine Versandpläne"
+        @row-dblclick="openEditSchedule"
       >
         <template #top>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openNewScheduleForm"><Plus class="h-4 w-4" />New</UiButton>
-          <q-space />
-          <q-input
-            v-model="search"
-            style="width: 300px"
-            label="Search"
-            dense
-            outlined
-            clearable
-            class="q-pr-md q-pb-xs"
-          >
-            <template #prepend>
-              <Search class="text-primary" />
-            </template>
-          </q-input>
+          <div class="flex items-center gap-2 px-3 pt-3">
+            <UiButton variant="ghost" @click="openNewScheduleForm"><Plus class="h-4 w-4" />New</UiButton>
+            <div class="flex-1"></div>
+            <Search class="h-4 w-4 text-primary" />
+            <Input v-model="search" class="w-64" placeholder="Search" aria-label="Versandpläne durchsuchen" />
+          </div>
         </template>
-
-        <template #body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="openEditSchedule(props.row)"
-          >
-              <!-- Context Menu -->           <q-menu context-menu>
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
               <q-list dense style="min-width: 200px">
-                <q-item v-close-popup clickable @click="runSchedule(props.row)">
+                <q-item v-close-popup clickable @click="runSchedule(row)">
                   <q-item-section>Run Scheduled Report</q-item-section>
                 </q-item>
 
@@ -74,7 +51,7 @@ For details, see: https://license.tacticalrmm.com/ee
                 <q-item
                   v-close-popup
                   clickable
-                  @click="openEditSchedule(props.row)"
+                  @click="openEditSchedule(row)"
                 >
                   <q-item-section>Edit</q-item-section>
                 </q-item>
@@ -82,7 +59,7 @@ For details, see: https://license.tacticalrmm.com/ee
                 <q-item
                   v-close-popup
                   clickable
-                  @click="openCloneSchedule(props.row)"
+                  @click="openCloneSchedule(row)"
                 >
                   <q-item-section>Clone</q-item-section>
                 </q-item>
@@ -90,7 +67,7 @@ For details, see: https://license.tacticalrmm.com/ee
                 <q-item
                   v-close-popup
                   clickable
-                  @click="deleteSchedule(props.row)"
+                  @click="deleteSchedule(row)"
                 >
                   <q-item-section>Delete</q-item-section>
                 </q-item>
@@ -101,13 +78,8 @@ For details, see: https://license.tacticalrmm.com/ee
                 </q-item>
               </q-list>
             </q-menu>
-
-            <q-td v-for="col in props.cols" :key="col.name" :props="props">
-              {{ col.value }}
-            </q-td>
-          </q-tr>
         </template>
-      </q-table>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -115,16 +87,18 @@ For details, see: https://license.tacticalrmm.com/ee
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, type QTableColumn } from "quasar";
+import { useQuasar, useDialogPluginComponent } from "quasar";
 import { formatDate, capitalize } from "@/utils/format";
 import { useSharedReportSchedules } from "../api/reporting";
 import ReportScheduleForm from "./ReportScheduleForm.vue";
 import type { ReportSchedule } from "../types/reporting";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
-const columns: QTableColumn[] = [
+const columns = [
   {
     name: "name",
     label: "Name",

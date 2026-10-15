@@ -19,68 +19,47 @@
       />
     </div>
     <Separator />
-    <q-table
+    <DataTable
       dense
+      row-key="id"
       :rows="actions"
       :columns="columns"
-      :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: true }"
-      row-key="id"
-      binary-state-sort
       hide-pagination
-      virtual-scroll
-      :rows-per-page-options="[0]"
-      :no-data-label="`No ${props.type === 'web' ? 'URL Actions' : 'Web Hooks'} added yet`"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      :empty-message="`No ${props.type === 'web' ? 'URL Actions' : 'Web Hooks'} added yet`"
       :loading="loading"
+      @row-dblclick="editURLAction"
     >
-      <!-- body slots -->
-      <template v-slot:body="props">
-        <q-tr
-          :props="props"
-          class="cursor-pointer"
-          @dblclick="editURLAction(props.row)"
-        >
-          <!-- context menu -->
-          <q-menu context-menu>
-            <q-list dense style="min-width: 200px">
-              <q-item clickable v-close-popup @click="editURLAction(props.row)">
-                <q-item-section side>
-                  <Pencil />
-                </q-item-section>
-                <q-item-section>Edit</q-item-section>
-              </q-item>
-              <q-item
-                clickable
-                v-close-popup
-                @click="deleteURLAction(props.row)"
-              >
-                <q-item-section side>
-                  <Trash2 />
-                </q-item-section>
-                <q-item-section>Delete</q-item-section>
-              </q-item>
+      <template #cell-name="{ row }">{{ truncateText(row.name, 30) }}</template>
+      <template #cell-desc="{ row }">{{ truncateText(row.desc, 20) }}</template>
+      <template #cell-pattern="{ row }">{{ truncateText(row.pattern, 20) }}</template>
 
-              <Separator />
+      <template #row-menu="{ row }">
+        <q-menu context-menu>
+          <q-list dense style="min-width: 200px">
+            <q-item clickable v-close-popup @click="editURLAction(row)">
+              <q-item-section side>
+                <Pencil />
+              </q-item-section>
+              <q-item-section>Edit</q-item-section>
+            </q-item>
+            <q-item clickable v-close-popup @click="deleteURLAction(row)">
+              <q-item-section side>
+                <Trash2 />
+              </q-item-section>
+              <q-item-section>Delete</q-item-section>
+            </q-item>
 
-              <q-item clickable v-close-popup>
-                <q-item-section>Close</q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-          <!-- name -->
-          <q-td>
-            {{ truncateText(props.row.name, 30) }}
-          </q-td>
-          <!-- desc -->
-          <q-td>
-            {{ truncateText(props.row.desc, 20) }}
-          </q-td>
-          <!-- pattern -->
-          <q-td>
-            {{ truncateText(props.row.pattern, 20) }}
-          </q-td>
-        </q-tr>
+            <Separator />
+
+            <q-item clickable v-close-popup>
+              <q-item-section>Close</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
       </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -98,6 +77,7 @@ import URLActionsForm from "@/components/modals/coresettings/URLActionsForm.vue"
 // types
 import { type URLActionType, type URLAction } from "@/types/core/urlactions";
 import Separator from "@/components/ui/Separator.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2 } from "lucide-vue-next";
 
 // define props

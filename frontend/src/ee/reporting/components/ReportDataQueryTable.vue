@@ -16,82 +16,53 @@ For details, see: https://license.tacticalrmm.com/ee
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 24}px` }"
-        class="tbl-sticky"
+        row-key="id"
         :rows="reportDataQueries"
         :columns="columns"
         :loading="isLoading"
-        :pagination="{ rowsPerPage: 0, sortBy: 'favorite', descending: true }"
-        :filter="search"
-        row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        :filter="search ?? ''"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        @row-dblclick="openEditDataQuery"
       >
         <template #top>
-          <UiButton variant="ghost" class="q-ml-sm" @click="openNewDataQueryForm"><Plus class="h-4 w-4" />New</UiButton>
-          <q-space />
-          <q-input
-            v-model="search"
-            style="width: 300px"
-            label="Search"
-            dense
-            outlined
-            clearable
-            class="q-pr-md q-pb-xs"
-          >
-            <template #prepend>
-              <Search class="text-primary" />
-            </template>
-          </q-input>
+          <div class="flex items-center justify-between gap-2 pb-2">
+            <UiButton variant="ghost" @click="openNewDataQueryForm"><Plus class="h-4 w-4" />New</UiButton>
+            <div class="flex items-center gap-2">
+              <Search class="h-4 w-4 text-primary" />
+              <Input v-model="search" class="w-64" placeholder="Search" aria-label="Search data queries" />
+            </div>
+          </div>
         </template>
 
-        <template #body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="openEditDataQuery(props.row)"
-          >
-              <!-- Context Menu -->           <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item v-close-popup clickable @click="cloneQuery(props.row)">
-                  <q-item-section>Clone</q-item-section>
-                </q-item>
+        <template #cell-name="{ row }">{{ row.name }}</template>
 
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="openEditDataQuery(props.row)"
-                >
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
+              <q-item v-close-popup clickable @click="cloneQuery(row)">
+                <q-item-section>Clone</q-item-section>
+              </q-item>
 
-                <q-item
-                  v-close-popup
-                  clickable
-                  @click="deleteDataQuery(props.row)"
-                >
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
+              <q-item v-close-popup clickable @click="openEditDataQuery(row)">
+                <q-item-section>Edit</q-item-section>
+              </q-item>
 
-                <q-separator></q-separator>
+              <q-item v-close-popup clickable @click="deleteDataQuery(row)">
+                <q-item-section>Delete</q-item-section>
+              </q-item>
 
-                <q-item v-close-popup clickable>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
+              <q-separator></q-separator>
 
-              <!-- rows -->           <td>{{ props.row.name }}</td>
-          </q-tr>
+              <q-item v-close-popup clickable>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -109,6 +80,8 @@ import ReportDataQueryForm from "./ReportDataQueryForm.vue";
 // type imports
 import type { ReportDataQuery } from "../types/reporting";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 

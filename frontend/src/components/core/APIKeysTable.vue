@@ -6,78 +6,56 @@
       <UiButton variant="default" size="sm" text-color="black" @click="addAPIKey"><Plus class="h-4 w-4" />Add key</UiButton>
     </div>
     <q-separator />
-    <q-table
+    <DataTable
       dense
       :rows="keys"
       :columns="columns"
-      v-model:pagination="pagination"
       row-key="id"
-      binary-state-sort
       hide-pagination
-      virtual-scroll
-      :rows-per-page-options="[0]"
-      no-data-label="No API tokens added yet"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      empty-message="No API tokens added yet"
+      sort-by="name"
+      descending
+      @row-dblclick="editAPIKey"
     >
-      <!-- header slots -->
-      <template v-slot:header-cell-actions="props">
-        <q-th :props="props" auto-width> </q-th>
+      <!-- context menu -->
+      <template #row-menu="{ row }">
+        <q-menu context-menu>
+          <q-list dense style="min-width: 200px">
+            <q-item clickable v-close-popup @click="editAPIKey(row)">
+              <q-item-section side>
+                <Pencil />
+              </q-item-section>
+              <q-item-section>Edit</q-item-section>
+            </q-item>
+            <q-item clickable v-close-popup @click="deleteAPIKey(row)">
+              <q-item-section side>
+                <Trash2 />
+              </q-item-section>
+              <q-item-section>Delete</q-item-section>
+            </q-item>
+
+            <q-separator></q-separator>
+
+            <q-item clickable v-close-popup>
+              <q-item-section>Close</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
       </template>
-
-      <!-- body slots -->
-      <template v-slot:body="props">
-        <q-tr
-          :props="props"
-          class="cursor-pointer"
-          @dblclick="editAPIKey(props.row)"
-        >
-          <!-- context menu -->
-          <q-menu context-menu>
-            <q-list dense style="min-width: 200px">
-              <q-item clickable v-close-popup @click="editAPIKey(props.row)">
-                <q-item-section side>
-                  <Pencil />
-                </q-item-section>
-                <q-item-section>Edit</q-item-section>
-              </q-item>
-              <q-item clickable v-close-popup @click="deleteAPIKey(props.row)">
-                <q-item-section side>
-                  <Trash2 />
-                </q-item-section>
-                <q-item-section>Delete</q-item-section>
-              </q-item>
-
-              <q-separator></q-separator>
-
-              <q-item clickable v-close-popup>
-                <q-item-section>Close</q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-          <!-- name -->
-          <q-td>
-            {{ props.row.name }}
-          </q-td>
-          <q-td>
-            {{ props.row.username }}
-          </q-td>
-          <!-- expiration -->
-          <q-td>
-            {{ formatDate(props.row.expiration) }}
-          </q-td>
-          <!-- created time -->
-          <q-td>
-            {{ formatDate(props.row.created_time) }}
-          </q-td>
-          <q-td>
-            <Tooltip :content="&quot;Copy API Key to clipboard&quot;">
-              <template #trigger>
-              <Copy class="h-4 w-4" @click="copyKeyToClipboard(props.row.key)" />
-              </template>
-            </Tooltip>
-          </q-td>
-        </q-tr>
+      <!-- expiration -->
+      <template #cell-expiration="{ row }">{{ formatDate(row.expiration) }}</template>
+      <!-- created time -->
+      <template #cell-created_time="{ row }">{{ formatDate(row.created_time) }}</template>
+      <template #cell-actions="{ row }">
+        <Tooltip :content="&quot;Copy API Key to clipboard&quot;">
+          <template #trigger>
+          <Copy class="h-4 w-4" @click="copyKeyToClipboard(row.key)" />
+          </template>
+        </Tooltip>
       </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -90,6 +68,7 @@ import { useQuasar, copyToClipboard } from "quasar";
 import { notifySuccess, notifyError } from "@/utils/notify";
 import APIKeysForm from "@/components/core/APIKeysForm.vue";
 import { useConfigStore } from "@/stores";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Copy } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -130,8 +109,7 @@ const columns = [
 ];
 export default {
   components: {
-
-
+    DataTable,
 
  UiButton,
 
@@ -151,13 +129,6 @@ export default {
     // setup api keys logic
     const keys = ref([]);
     const loading = ref(false);
-
-    // setup table
-    const pagination = ref({
-      rowsPerPage: 0,
-      sortBy: "name",
-      descending: true,
-    });
 
     function copyKeyToClipboard(apikey) {
       copyToClipboard(apikey)
@@ -217,7 +188,6 @@ export default {
       // reactive data
       keys,
       loading,
-      pagination,
 
       // non-reactive data
       columns,

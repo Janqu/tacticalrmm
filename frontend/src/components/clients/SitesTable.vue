@@ -10,75 +10,60 @@
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
         :rows="sites"
         :columns="columns"
-        :pagination="{ rowsPerPage: 0, sortBy: 'name', descending: false }"
         row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
-        no-data-label="No Sites"
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="settings-tbl-sticky"
-        style="height: 65vh"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        empty-message="No Sites"
         :loading="loading"
+        sort-by="name"
+        @row-dblclick="showEditSite"
       >
         <template v-slot:top>
           <UiButton variant="ghost" @click="showAddSite"><Plus class="h-4 w-4" />New</UiButton>
         </template>
 
-          <!-- loading slot -->       <template v-slot:loading>
-          <q-inner-loading showing color="primary" />
+        <!-- context menu -->
+        <template #row-menu="{ row }">
+          <q-menu context-menu>
+            <q-list dense style="min-width: 200px">
+              <q-item
+                clickable
+                v-close-popup
+                @click="showEditSite(row)"
+              >
+                <q-item-section side>
+                  <Pencil />
+                </q-item-section>
+                <q-item-section>Edit</q-item-section>
+              </q-item>
+              <q-item
+                clickable
+                v-close-popup
+                @click="showSiteDeleteModal(row)"
+              >
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+
+              <q-separator></q-separator>
+
+              <q-item clickable v-close-popup>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-
-          <!-- body slots -->       <template v-slot:body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="showEditSite(props.row)"
-          >
-              <!-- context menu -->           <q-menu context-menu>
-              <q-list dense style="min-width: 200px">
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showEditSite(props.row)"
-                >
-                  <q-item-section side>
-                    <Pencil />
-                  </q-item-section>
-                  <q-item-section>Edit</q-item-section>
-                </q-item>
-                <q-item
-                  clickable
-                  v-close-popup
-                  @click="showSiteDeleteModal(props.row)"
-                >
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-
-                <q-separator></q-separator>
-
-                <q-item clickable v-close-popup>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-              <!-- name -->           <q-td>
-              {{ props.row.name }}
-            </q-td>
-              <!-- agent count -->           <q-td>{{ props.row.agent_count }}</q-td>
-          </q-tr>
-        </template>
-      </q-table>
+        <!-- name -->
+        <template #cell-name="{ row }">{{ row.name }}</template>
+        <!-- agent count -->
+        <template #cell-agent_count="{ row }">{{ row.agent_count }}</template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -95,6 +80,7 @@ import { notifySuccess } from "@/utils/notify";
 import SitesForm from "@/components/clients/SitesForm.vue";
 import DeleteClient from "@/components/clients/DeleteClient.vue";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2 } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -111,16 +97,13 @@ const columns = [
 
 export default {
   components: {
-
-
-
- UiButton,
-
-
- Trash2,
-
- Pencil,
- Card, Tooltip },
+    DataTable,
+    UiButton,
+    Trash2,
+    Pencil,
+    Card,
+    Tooltip,
+  },
   name: "SitesTable",
   emits: [...useDialogPluginComponent.emits],
   props: {

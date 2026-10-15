@@ -21,78 +21,56 @@
         >
       </div>
     </div>
-    <q-table
+    <DataTable
       dense
-      :table-class="{
-        'table-bgcolor': !$q.dark.isActive,
-        'table-bgcolor-dark': $q.dark.isActive,
-      }"
-      class="remote-bg-tbl-sticky"
       :rows="events"
       :columns="columns"
-      :style="{ 'max-height': `${$q.screen.height - 85}px` }"
-      :pagination="{ rowsPerPage: 0, sortBy: 'record', descending: true }"
-      :filter="filter"
+      :filter="filter ?? ''"
       row-key="uid"
-      binary-state-sort
-      virtual-scroll
-      :rows-per-page-options="[0]"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
       :loading="loading"
+      sort-by="record"
+      descending
     >
-      <template v-slot:top>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getEventLog"><RefreshCw class="h-4 w-4" /></UiButton>
-        <div class="flex-1 min-w-0" />
-        <q-radio
-          v-model="logType"
-          color="cyan"
-          val="Application"
-          label="Application"
-          @update:model-value="getEventLog"
-        />
-        <q-radio v-model="logType" color="cyan" val="System" label="System" />
-        <q-radio
-          v-model="logType"
-          color="cyan"
-          val="Security"
-          label="Security"
-        />
-        <div class="flex-1 min-w-0" />
-        <q-input
-          v-model="filter"
-          style="width: 300px"
-          outlined
-          label="Search"
-          dense
-          clearable
+      <template #top>
+        <div class="flex items-center gap-2 pb-2 flex-wrap">
+          <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getEventLog"><RefreshCw class="h-4 w-4" /></UiButton>
+          <div class="flex-1 min-w-0" />
+          <q-radio
+            v-model="logType"
+            color="cyan"
+            val="Application"
+            label="Application"
+            @update:model-value="getEventLog"
+          />
+          <q-radio v-model="logType" color="cyan" val="System" label="System" />
+          <q-radio
+            v-model="logType"
+            color="cyan"
+            val="Security"
+            label="Security"
+          />
+          <div class="flex-1 min-w-0" />
+          <Search class="h-4 w-4" />
+          <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Event log durchsuchen" />
+          <export-table-btn
+            v-show="false"
+            class="ml-2"
+            :columns="columns"
+            :data="events"
+          />
+        </div>
+      </template>
+      <template #cell-message="{ row }">
+        <span
+          style="cursor: pointer; text-decoration: underline"
+          class="text-primary"
+          @click="showEventMessage(row.message)"
+          >{{ truncateText(row.message, 30) }}</span
         >
-          <template v-slot:prepend>
-            <Search />
-          </template>
-        </q-input>
-                                                        
-        <export-table-btn
-          v-show="false"
-          class="ml-2"
-          :columns="columns"
-          :data="events"
-        />
       </template>
-      <template v-slot:body="props">
-        <q-tr :props="props">
-          <q-td>{{ props.row.eventType }}</q-td>
-          <q-td>{{ props.row.source }}</q-td>
-          <q-td>{{ props.row.eventID }}</q-td>
-          <q-td>{{ props.row.time }}</q-td>
-          <q-td @click="showEventMessage(props.row.message)">
-            <span
-              style="cursor: pointer; text-decoration: underline"
-              class="text-primary"
-              >{{ truncateText(props.row.message, 30) }}</span
-            >
-          </q-td>
-        </q-tr>
-      </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -106,6 +84,8 @@ import { truncateText } from "@/utils/format";
 // ui imports
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import PreDialog from "@/components/ui/PreDialog.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -147,8 +127,8 @@ const lastDaysOptions = [1, 2, 3, 4, 5, 10, 30, 60, 90, 180, 360, 9999];
 export default {
   name: "EventLogManager",
   components: {
-
-
+    DataTable,
+    Input,
     UiButton,
 
     Search,

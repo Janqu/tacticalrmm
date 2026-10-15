@@ -11,70 +11,49 @@
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        class="audit-mgr-tbl-sticky"
-        style="max-height: 65vh"
-        binary-state-sort
-        virtual-scroll
         :rows="deployments"
         :columns="columns"
-        :rows-per-page-options="[0]"
         row-key="id"
-        :pagination="{ rowsPerPage: 0, sortBy: 'id', descending: true }"
-        no-data-label="No Deployments"
+        :page-size="0"
+        :page-size-options="[0, 50, 100]"
+        empty-message="No Deployments"
         :loading="loading"
+        sort-by="id"
+        descending
+        @row-dblclick="copyLink"
       >
-        <template v-slot:top>
+        <template #top>
           <UiButton variant="ghost" @click="showAddDeployment"><Plus class="h-4 w-4" />New</UiButton>
         </template>
 
-        <template v-slot:body="props">
-          <q-tr
-            :props="props"
-            class="cursor-pointer"
-            @dblclick="copyLink(props.row)"
-          >
-            <q-menu context-menu auto-close>
-              <q-list dense style="min-width: 200px">
-                <q-item clickable @click="deleteDeployment(props.row)">
-                  <q-item-section side>
-                    <Trash2 />
-                  </q-item-section>
-                  <q-item-section>Delete</q-item-section>
-                </q-item>
-                <q-separator />
-                <q-item clickable>
-                  <q-item-section>Close</q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
-            <q-td key="client" :props="props">{{ props.row.client_name }}</q-td>
-            <q-td key="site" :props="props">{{ props.row.site_name }}</q-td>
-            <q-td key="mon_type" :props="props">{{ props.row.mon_type }}</q-td>
-            <q-td key="goarch" :props="props">{{ props.row.goarch }}</q-td>
-            <q-td key="expiry" :props="props">{{
-              formatDate(props.row.expiry)
-            }}</q-td>
-            <q-td key="created" :props="props">{{
-              formatDate(props.row.created)
-            }}</q-td>
-            <q-td key="flags" :props="props"
-              ><q-badge color="grey-8" label="View Flags" />
-              <q-tooltip style="font-size: 12px">{{
-                props.row.install_flags
-              }}</q-tooltip>
-            </q-td>
-            <q-td key="link" :props="props">
-              <UiButton variant="ghost" size="sm" @click="copyLink(props.row)"><Copy class="h-4 w-4" />Copy</UiButton>
-            </q-td>
-          </q-tr>
+        <template #row-menu="{ row }">
+          <q-menu context-menu auto-close>
+            <q-list dense style="min-width: 200px">
+              <q-item clickable @click="deleteDeployment(row)">
+                <q-item-section side>
+                  <Trash2 />
+                </q-item-section>
+                <q-item-section>Delete</q-item-section>
+              </q-item>
+              <q-separator />
+              <q-item clickable>
+                <q-item-section>Close</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
         </template>
-      </q-table>
+        <template #cell-expiry="{ row }">{{ formatDate(row.expiry) }}</template>
+        <template #cell-created="{ row }">{{ formatDate(row.created) }}</template>
+        <template #cell-flags="{ row }">
+          <q-badge color="grey-8" label="View Flags" />
+          <q-tooltip style="font-size: 12px">{{ row.install_flags }}</q-tooltip>
+        </template>
+        <template #cell-link="{ row }">
+          <UiButton variant="ghost" size="sm" @click="copyLink(row)"><Copy class="h-4 w-4" />Copy</UiButton>
+        </template>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -92,6 +71,7 @@ import { getBaseUrl } from "@/boot/axios";
 import NewDeployment from "@/components/clients/NewDeployment.vue";
 import { useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Trash2 } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -145,9 +125,8 @@ const columns = [
 
 export default {
   components: {
-
-
- UiButton,
+    DataTable,
+    UiButton,
 
  Trash2,
  Card, Tooltip },

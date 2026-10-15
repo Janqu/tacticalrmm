@@ -15,59 +15,45 @@
       <UiButton variant="default" size="sm" text-color="black" @click="addKey"><Plus class="h-4 w-4" />Add key</UiButton>
     </div>
     <Separator />
-    <q-table
+    <DataTable
       dense
+      row-key="id"
       :rows="keystore"
       :columns="columns"
-      v-model:pagination="pagination"
-      row-key="id"
-      binary-state-sort
       hide-pagination
-      virtual-scroll
-      :rows-per-page-options="[0]"
-      no-data-label="No Keys added yet"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      empty-message="No Keys added yet"
+      @row-dblclick="editKey"
     >
-                         
-      <template v-slot:body="props">
-        <q-tr
-          :props="props"
-          class="cursor-pointer"
-          @dblclick="editKey(props.row)"
-        >
-                               
-          <q-menu context-menu>
-            <q-list dense style="min-width: 200px">
-              <q-item clickable v-close-popup @click="editKey(props.row)">
-                <q-item-section side>
-                  <Pencil />
-                </q-item-section>
-                <q-item-section>Edit</q-item-section>
-              </q-item>
-              <q-item clickable v-close-popup @click="deleteKey(props.row)">
-                <q-item-section side>
-                  <Trash2 />
-                </q-item-section>
-                <q-item-section>Delete</q-item-section>
-              </q-item>
+      <template #cell-name="{ row }">{{ row.name }}</template>
+      <template #cell-value="{ row }">{{ isPwd ? "****" : row.value }}</template>
 
-              <Separator />
+      <template #row-menu="{ row }">
+        <q-menu context-menu>
+          <q-list dense style="min-width: 200px">
+            <q-item clickable v-close-popup @click="editKey(row)">
+              <q-item-section side>
+                <Pencil />
+              </q-item-section>
+              <q-item-section>Edit</q-item-section>
+            </q-item>
+            <q-item clickable v-close-popup @click="deleteKey(row)">
+              <q-item-section side>
+                <Trash2 />
+              </q-item-section>
+              <q-item-section>Delete</q-item-section>
+            </q-item>
 
-              <q-item clickable v-close-popup>
-                <q-item-section>Close</q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-                       
-          <q-td>
-            {{ props.row.name }}
-          </q-td>
-                        
-          <q-td>
-            {{ isPwd ? "****" : props.row.value }}
-          </q-td>
-        </q-tr>
+            <Separator />
+
+            <q-item clickable v-close-popup>
+              <q-item-section>Close</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
       </template>
-    </q-table>
+    </DataTable>
   </div>
 </template>
 
@@ -75,6 +61,7 @@
 import KeyStoreForm from "@/components/modals/coresettings/KeyStoreForm.vue";
 import mixins from "@/mixins/mixins";
 import Separator from "@/components/ui/Separator.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2 } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -85,7 +72,7 @@ export default {
 
     UiButton,
 
-
+    DataTable,
     Trash2,
 
     Pencil,
@@ -97,11 +84,6 @@ export default {
     return {
       keystore: [],
       isPwd: true,
-      pagination: {
-        rowsPerPage: 0,
-        sortBy: "name",
-        descending: true,
-      },
       columns: [
         {
           name: "name",
