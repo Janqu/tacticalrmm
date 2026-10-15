@@ -304,25 +304,18 @@ export default {
         });
     },
     showEditUserModal(user) {
-      this.$q
-        .dialog({
-          component: UserForm,
-          componentProps: {
-            user: user,
-          },
-        })
-        .onOk(() => {
-          this.getUsers();
-        });
+      openDialog(UserForm, {
+        componentProps: {
+          user: user,
+        },
+      }).onOk(() => {
+        this.getUsers();
+      });
     },
     showAddUserModal() {
-      this.$q
-        .dialog({
-          component: UserForm,
-        })
-        .onOk(() => {
-          this.getUsers();
-        });
+      openDialog(UserForm).onOk(() => {
+        this.getUsers();
+      });
     },
     toggleEnabled(user) {
       if (user.username === this.logged_in_user) {
@@ -342,16 +335,13 @@ export default {
       });
     },
     ResetPassword(user) {
-      this.$q
-        .dialog({
-          component: UserResetPasswordForm,
-          componentProps: {
-            user: user,
-          },
-        })
-        .onOk(() => {
-          this.getUsers();
-        });
+      openDialog(UserResetPasswordForm, {
+        componentProps: {
+          user: user,
+        },
+      }).onOk(() => {
+        this.getUsers();
+      });
     },
     reset2FA(user) {
       const data = {

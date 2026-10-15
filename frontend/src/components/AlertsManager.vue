@@ -348,20 +348,16 @@ export default {
       });
     },
     showAlertExclusions(template) {
-      this.$q
-        .dialog({
-          component: AlertExclusions,
-          componentProps: {
-            template: template,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(AlertExclusions, {
+        componentProps: {
+          template: template,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showTemplateApplied(template) {
-      this.$q.dialog({
-        component: AlertTemplateRelated,
+      openDialog(AlertTemplateRelated, {
         componentProps: {
           template: template,
         },

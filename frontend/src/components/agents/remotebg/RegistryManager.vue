@@ -261,38 +261,6 @@
         </div>
       </template>
     </q-splitter>
-                                            
-    <ConfirmDialog
-      v-model="confirmDeleteKeyDialog"
-      title="Confirm Key Delete"
-      message="Are you sure you want to permanently delete this key and all of its subkeys?"
-      @confirm="confirmDeleteKey"
-      type="confirm"
-      icon="warning"
-      iconColor="orange"
-    />
-    <ConfirmDialog
-      v-model="confirmDeleteValueDialog"
-      title="Confirm Value Delete"
-      message="Deleting certain registry values could cause system instability. Are you sure you want to permanently delete this value?"
-      @confirm="confirmDeleteValue"
-      type="confirm"
-      icon="warning"
-      iconColor="orange"
-    />
-    <ConfirmDialog
-      v-model="warningDialog"
-      title="Selection Required"
-      message="Please select a hive or key before creating a new key."
-      :showConfirm="false"
-      icon="warning"
-      iconColor="orange"
-    />
-    <RegistryValueModal
-      v-model="modifyDialog"
-      :row="modifyRow"
-      @save="saveModify"
-    />
   </div>
 </template>
 
@@ -322,8 +290,9 @@ import DataTable from "@/components/ui/DataTable.vue";
 import RegistryValueModal from "@/components/agents/remotebg/RegistryValueModal.vue";
 import stringType from "../../../assets/string_type.png";
 import binaryType from "../../../assets/binary_type.png";
-import { Monitor, Folder, ChevronRight } from "lucide-vue-next"
+import { Monitor, Folder, ChevronRight, AlertTriangle } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
+import { openDialog } from "@/composables/dialog";
 
 const props = defineProps<{
   agent_id: string;
@@ -341,24 +310,17 @@ const pendingNodes = ref<Record<string, RegistryNode[]>>({});
 const editLabel = ref("");
 const emptySpaceMenu = ref(false);
 const registryTree = ref();
-const confirmDeleteKeyDialog = ref(false);
-const nodeToDelete = ref<RegistryNode | null>(null);
-const confirmDeleteValueDialog = ref(false);
-const valueToDelete = ref<RegistryValue | null>(null);
 const editingValueName = ref<string | null>(null);
 const editValueName = ref("");
 const renameOpenedAt = ref<number | null>(null);
 const isFinishingRename = ref(false);
 const valueRenameOpenedAt = ref<number | null>(null);
 const isFinishingValueRename = ref(false);
-const modifyDialog = ref(false);
-const modifyRow = ref({} as RegistryValue);
 const nodePage = ref<Record<string, number>>({});
 const nodeHasMore = ref<Record<string, boolean>>({});
 const loadingMoreNodes = ref<Record<string, boolean>>({});
 const pathInput = ref("");
 const editInputRef = ref<InstanceType<typeof QInput> | null>(null);
-const warningDialog = ref(false);
 const searchKeys = ref(false);
 const inFlightLoads: Record<
   string,
@@ -571,36 +533,39 @@ async function onKeySelect(nodeId: string) {
 }
 
 function deleteKey(node: RegistryNode) {
-  nodeToDelete.value = node;
-  confirmDeleteKeyDialog.value = true;
-}
-
-async function confirmDeleteKey() {
-  if (!nodeToDelete.value) return;
-  loading.value = true;
-  try {
-    await deleteRegistryKey(props.agent_id, nodeToDelete.value.id);
-    const parentId =
-      nodeToDelete.value.id.split("\\").slice(0, -2).join("\\") + "\\";
-    const parent = findNodeById(registryNodes.value, parentId);
-    if (parent?.children) {
-      parent.children = parent.children.filter(
-        (child) => child.id !== nodeToDelete.value!.id,
-      );
-      registryNodes.value = JSON.parse(JSON.stringify(registryNodes.value));
+  openDialog(ConfirmDialog, {
+    persistent: true,
+    componentProps: {
+      title: "Confirm Key Delete",
+      message:
+        "Are you sure you want to permanently delete this key and all of its subkeys?",
+      type: "confirm",
+      icon: AlertTriangle,
+      iconColor: "orange",
+    },
+  }).onOk(async () => {
+    loading.value = true;
+    try {
+      await deleteRegistryKey(props.agent_id, node.id);
+      const parentId = node.id.split("\\").slice(0, -2).join("\\") + "\\";
+      const parent = findNodeById(registryNodes.value, parentId);
+      if (parent?.children) {
+        parent.children = parent.children.filter(
+          (child) => child.id !== node.id,
+        );
+        registryNodes.value = JSON.parse(JSON.stringify(registryNodes.value));
+      }
+      if (parentId) {
+        selectedKey.value = parentId;
+        await nextTick();
+        onKeySelect(parentId);
+      }
+    } catch (err) {
+      console.error("Failed to delete key:", err);
+    } finally {
+      loading.value = false;
     }
-    if (parentId) {
-      selectedKey.value = parentId;
-      await nextTick();
-      onKeySelect(parentId);
-    }
-  } catch (err) {
-    console.error("Failed to delete key:", err);
-  } finally {
-    confirmDeleteKeyDialog.value = false;
-    nodeToDelete.value = null;
-    loading.value = false;
-  }
+  });
 }
 
 async function createKey(parentNode: RegistryNode) {
@@ -647,15 +612,26 @@ async function createKey(parentNode: RegistryNode) {
 
 function safeCreateKey() {
   if (!selectedKey.value) {
-    warningDialog.value = true;
+    showWarning();
     return;
   }
   const parentNode = findNodeById(registryNodes.value, selectedKey.value);
   if (parentNode) {
     createKey(parentNode);
   } else {
-    warningDialog.value = true;
+    showWarning();
   }
+}
+
+function showWarning() {
+  openDialog(ConfirmDialog, {
+    componentProps: {
+      title: "Selection Required",
+      message: "Please select a hive or key before creating a new key.",
+      icon: AlertTriangle,
+      iconColor: "orange",
+    },
+  });
 }
 
 async function finishRename(
@@ -754,29 +730,32 @@ function renameKey(node: RegistryNode) {
 }
 
 function deleteValue(row: RegistryValue) {
-  valueToDelete.value = row;
-  confirmDeleteValueDialog.value = true;
-}
-
-async function confirmDeleteValue() {
-  if (!valueToDelete.value || !currentPath.value) return;
-  loading.value = true;
-  try {
-    await deleteRegistryValue(
-      props.agent_id,
-      currentPath.value,
-      valueToDelete.value.name,
-    );
-    tableRows.value = tableRows.value.filter(
-      (r) => r.name !== valueToDelete.value!.name,
-    );
-  } catch (err) {
-    console.error("Failed to delete registry value:", err);
-  } finally {
-    confirmDeleteValueDialog.value = false;
-    valueToDelete.value = null;
-    loading.value = false;
-  }
+  openDialog(ConfirmDialog, {
+    persistent: true,
+    componentProps: {
+      title: "Confirm Value Delete",
+      message:
+        "Deleting certain registry values could cause system instability. Are you sure you want to permanently delete this value?",
+      type: "confirm",
+      icon: AlertTriangle,
+      iconColor: "orange",
+    },
+  }).onOk(async () => {
+    if (!currentPath.value) return;
+    loading.value = true;
+    try {
+      await deleteRegistryValue(
+        props.agent_id,
+        currentPath.value,
+        row.name,
+      );
+      tableRows.value = tableRows.value.filter((r) => r.name !== row.name);
+    } catch (err) {
+      console.error("Failed to delete registry value:", err);
+    } finally {
+      loading.value = false;
+    }
+  });
 }
 
 const focusInput = () => {
@@ -844,10 +823,17 @@ function openModifyDialog(row: RegistryValue) {
     });
     return;
   }
-  modifyRow.value = { ...row };
-  modifyDialog.value = true;
+  openDialog(RegistryValueModal, {
+    componentProps: {
+      row: { ...row },
+    },
+  }).onOk(async (payload) => {
+    await saveModify(payload as RegistryValue & { base?: "hex" | "dec" });
+  });
 }
-async function saveModify(row: RegistryValue) {
+async function saveModify(
+  row: RegistryValue & { base?: "hex" | "dec" },
+) {
   if (!currentPath.value) return;
   try {
     loading.value = true;
@@ -871,7 +857,6 @@ async function saveModify(row: RegistryValue) {
       );
       tableRows.value.push(response.data);
     }
-    modifyDialog.value = false;
   } catch (err) {
     console.error("Failed to save value:", err);
   } finally {
@@ -887,7 +872,7 @@ function createValue(
   const targetNode =
     node || findNodeById(registryNodes.value, selectedKey.value || "");
   if (!targetNode?.id) {
-    warningDialog.value = true;
+    showWarning();
     return;
   }
   const defaultName = "";
@@ -898,8 +883,13 @@ function createValue(
         ? 0
         : "";
 
-  modifyRow.value = { name: defaultName, type, data: defaultData, newKey };
-  modifyDialog.value = true;
+  openDialog(RegistryValueModal, {
+    componentProps: {
+      row: { name: defaultName, type, data: defaultData, newKey },
+    },
+  }).onOk(async (payload) => {
+    await saveModify(payload as RegistryValue & { base?: "hex" | "dec" });
+  });
   currentPath.value = targetNode.id;
 }
 

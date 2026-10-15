@@ -836,8 +836,7 @@ export default {
     }
 
     function showCheckGraphModal(check) {
-      $q.dialog({
-        component: CheckGraph,
+      openDialog(CheckGraph, {
         componentProps: {
           check: check,
         },

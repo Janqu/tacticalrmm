@@ -902,15 +902,12 @@ export default {
       this.sitePk = null;
     },
     showAlertTemplateAdd(node) {
-      this.$q
-        .dialog({
-          component: AlertTemplateAdd,
-          componentProps: {
-            type: node.children ? "client" : "site",
-            object: node.children ? node.client : node.site,
-          },
-        })
-        .onOk(() => useConfigStore().refreshDashboard());
+      openDialog(AlertTemplateAdd, {
+        componentProps: {
+          type: node.children ? "client" : "site",
+          object: node.children ? node.client : node.site,
+        },
+      }).onOk(() => useConfigStore().refreshDashboard());
     },
     runChecks(node) {
       const target = node.children ? "client" : "site";
