@@ -49,6 +49,7 @@ import { ref, computed, watch, onMounted } from "vue";
 import { useQuasar} from "quasar";
 import { formatTableColumnText, truncateText } from "@/utils/format";
 import { fetchAgentHistory } from "@/api/agents";
+import { openDialog } from "@/composables/dialog";
 
 // ui imports
 import ScriptOutput from "@/components/checks/ScriptOutput.vue";
@@ -150,8 +151,7 @@ export default {
         });
         return;
       }
-      $q.dialog({
-        component: ScriptOutput,
+      openDialog(ScriptOutput, {
         componentProps: {
           scriptInfo: output,
         },

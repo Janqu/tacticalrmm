@@ -174,6 +174,7 @@ import Separator from "@/components/ui/Separator.vue";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import DataTable from "@/components/ui/DataTable.vue";
+import { openDialog } from "@/composables/dialog";
 
 export default {
   name: "AlertsOverview",
@@ -523,8 +524,7 @@ Separator,UiButton, RefreshCw, X },
         results.last_run = alert.resolved_action_run;
       }
 
-      this.$q.dialog({
-        component: ScriptOutput,
+      openDialog(ScriptOutput, {
         componentProps: {
           scriptInfo: results,
         },

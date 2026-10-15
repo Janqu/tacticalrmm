@@ -457,7 +457,7 @@ export default {
           this.getChecks,
         );
       } else {
-        this.$q.dialog({ component, componentProps }).onOk(this.getChecks);
+        openDialog(component, { componentProps }).onOk(this.getChecks);
       }
     },
   },
