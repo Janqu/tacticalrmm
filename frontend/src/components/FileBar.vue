@@ -399,18 +399,13 @@ export default {
       openDialog(PermissionsManager);
     },
     showAuditManager() {
-      this.$q.dialog({
-        component: DialogWrapper,
+      openDialog(DialogWrapper, {
+        maximized: true,
         componentProps: {
           vuecomponent: AuditManager,
           noCard: true,
           componentProps: {
             modal: true,
-          },
-          dialogProps: {
-            maximized: true,
-            ["transition-show"]: "slide-up",
-            ["transition-hide"]: "slide-down",
           },
         },
       });
@@ -447,18 +442,13 @@ export default {
       });
     },
     showDebugLog() {
-      this.$q.dialog({
-        component: DialogWrapper,
+      openDialog(DialogWrapper, {
+        maximized: true,
         componentProps: {
           vuecomponent: DebugLog,
           noCard: true,
           componentProps: {
             modal: true,
-          },
-          dialogProps: {
-            maximized: true,
-            ["transition-show"]: "slide-up",
-            ["transition-hide"]: "slide-down",
           },
         },
       });

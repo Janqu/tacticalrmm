@@ -1,32 +1,37 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <q-card class="q-dialog-plugin" :style="dialogStyle">
-      <q-card-section>
-        <div class="text-h6">{{ title }}</div>
-        <q-btn
-          dense
-          flat
-          size="md"
-          icon="content_copy"
-          @click="copyOutput(message)"
-          ><q-tooltip>Copy to Clipboard</q-tooltip></q-btn
-        >
-      </q-card-section>
+  <Card class="q-dialog-plugin" :style="dialogStyle">
+    <CardHeader class="flex items-center gap-2">
+      <span class="text-base font-semibold tracking-tight">{{ title }}</span>
+      <div class="flex-1 min-w-0" />
+      <UiButton
+        variant="ghost"
+        size="icon"
+        aria-label="Copy to Clipboard"
+        @click="copyOutput(message)"
+      >
+        <ClipboardCopy class="h-4 w-4" />
+      </UiButton>
+    </CardHeader>
 
-      <q-card-section class="q-pt-none">
-        <pre class="q-pa-sm">{{ message }}</pre>
-      </q-card-section>
+    <CardContent>
+      <pre class="q-pa-sm">{{ message }}</pre>
+    </CardContent>
 
-      <q-card-actions align="right">
-        <q-btn label="OK" @click="onOKClick" />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
+    <CardFooter class="justify-end">
+      <UiButton variant="brand" type="button" @click="onOKClick">OK</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup>
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
+import { ClipboardCopy } from "lucide-vue-next";
 import { copyOutput } from "@/utils/helpers";
+import Card from "@/components/ui/Card.vue";
+import CardContent from "@/components/ui/CardContent.vue";
+import CardFooter from "@/components/ui/CardFooter.vue";
+import CardHeader from "@/components/ui/CardHeader.vue";
+import UiButton from "@/components/ui/Button.vue";
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const props = defineProps({
@@ -44,11 +49,10 @@ const props = defineProps({
   },
 });
 
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } =
-  useDialogPluginComponent();
+const { onDialogOK } = useDialogComponent();
 
 function onOKClick() {
   onDialogOK();

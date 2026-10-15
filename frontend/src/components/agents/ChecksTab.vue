@@ -853,8 +853,7 @@ export default {
     }
 
     function showPingInfo(check) {
-      $q.dialog({
-        component: PreDialog,
+      openDialog(PreDialog, {
         componentProps: {
           title: check.readable_desc,
           dialogStyle: "width: 50vw; max-width: 60vw",

@@ -159,8 +159,7 @@ export default {
     }
 
     function showCommandOutput(title, output) {
-      $q.dialog({
-        component: PreDialog,
+      openDialog(PreDialog, {
         componentProps: {
           title: title,
           dialogStyle: "width: 70vw; max-width: 80vw",

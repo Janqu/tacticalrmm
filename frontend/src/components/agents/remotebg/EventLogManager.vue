@@ -80,6 +80,7 @@ import { ref, computed, watch, onMounted } from "vue";
 import { useQuasar } from "quasar";
 import { fetchAgentEventLog } from "@/api/agents";
 import { truncateText } from "@/utils/format";
+import { openDialog } from "@/composables/dialog";
 
 // ui imports
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
@@ -164,8 +165,7 @@ export default {
     }
 
     function showEventMessage(message) {
-      $q.dialog({
-        component: PreDialog,
+      openDialog(PreDialog, {
         componentProps: {
           dialogStyle: "width: 85vw; max-width: 90vw",
           message: message,

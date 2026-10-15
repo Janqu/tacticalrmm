@@ -1,18 +1,17 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="min-width: 75vw; max-heigth: 75vh" class="q-dialog-plugin">
+  <Card style="min-width: 75vw; max-heigth: 75vh" class="q-dialog-plugin">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <ShieldCheck class="h-4 w-4" />
         <span class="text-base font-semibold tracking-tight">
           {{ localRole ? "Editing Role" : "Adding Role" }}
         </span>
         <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
+        <UiButton variant="ghost" size="icon" aria-label="Close" @click="onDialogHide">
           <X class="h-4 w-4" />
         </UiButton>
       </div>
       <Separator />
-      <form ref="form" @submit.prevent="onSubmit">
+      <form @submit.prevent="onSubmit">
         <CardHeader class="row">
           <label class="w-1/2 space-y-1 text-sm">
             <span>Role Name</span>
@@ -439,7 +438,7 @@
           </CardFooter>
         </CardContent>
         <CardFooter class="px-4 py-4 justify-end">
-          <UiButton variant="ghost" type="button" v-close-popup>
+          <UiButton variant="ghost" type="button" @click="onDialogHide">
             Cancel
           </UiButton>
           <UiButton variant="brand" type="submit" :disabled="loading">
@@ -449,13 +448,12 @@
         </CardFooter>
       </form>
     </Card>
-  </q-dialog>
 </template>
 
 <script>
 // composition imports
 import { computed, ref, watch } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { ShieldCheck, X, Loader2 } from "lucide-vue-next";
 import { saveRole, editRole } from "@/api/accounts";
 import { useClientDropdown, useSiteDropdown } from "@/composables/clients";
@@ -478,11 +476,11 @@ export default {
 CardHeader, CardContent, CardFooter, Checkbox, Input,
 Separator,TacticalDropdown, UiButton, ShieldCheck, X, Loader2 },
   name: "RolesForm",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: { role: Object },
   setup(props) {
-    // quasar setup
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // store
     const hosted = computed(() => useConfigStore().hosted);
@@ -626,8 +624,7 @@ Separator,TacticalDropdown, UiButton, ShieldCheck, X, Loader2 },
 
       onSubmit,
 
-      // quasar dialog
-      dialogRef,
+      // dialog plugin
       onDialogHide,
     };
   },

@@ -224,8 +224,7 @@ export default {
     });
 
     function showOutput(details) {
-      $q.dialog({
-        component: PreDialog,
+      openDialog(PreDialog, {
         componentProps: {
           title: "Pending Action Output Details",
           dialogStyle: "width: 75vw; max-width: 85vw; max-height: 65vh;",

@@ -204,7 +204,9 @@ import { checkWebTermPerms, openWebTerminal } from "@/api/core";
 import AlertsIcon from "@/components/AlertsIcon.vue";
 import UserPreferences from "@/components/modals/coresettings/UserPreferences.vue";
 import ResetPass from "@/components/accounts/ResetPass.vue";
+import AreYouSureDialog from "@/components/ui/AreYouSureDialog.vue";
 import { useConfigStore } from "@/stores";
+import { openDialog } from "@/composables/dialog";
 import { AlertTriangle, Server, PowerOff, Monitor, ChevronRight } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 const $q = useQuasar();
@@ -250,17 +252,18 @@ function showUserPreferences() {
 }
 
 function resetPassword() {
-  $q.dialog({
-    component: ResetPass,
+  openDialog(ResetPass, {
   });
 }
 
 function reset2FA() {
-  $q.dialog({
-    title: "Reset 2FA",
-    message: "Are you sure you would like to reset your 2FA token?",
-    cancel: true,
+  openDialog(AreYouSureDialog, {
     persistent: true,
+    componentProps: {
+      title: "Reset 2FA",
+      message: "Are you sure you would like to reset your 2FA token?",
+      okLabel: "Reset",
+    },
   }).onOk(async () => {
     try {
       const ret = await resetTwoFactor();

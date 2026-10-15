@@ -1,42 +1,45 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" v-bind="dialogProps">
-    <q-card
-      v-if="!noCard"
-      class="q-dialog-plugin qdt-dialog-card"
-      :style="{ 'min-width': `${width}vw`, 'max-width': '95vw' }"
-    >
-      <q-card-section v-if="title" class="qdt-dialog-header">
-        <div class="text-h6">{{ title }}</div>
-        <q-space />
-        <q-btn flat round dense icon="close" v-close-popup>
-          <q-tooltip>Close</q-tooltip>
-        </q-btn>
-      </q-card-section>
-      <q-separator v-if="title" />
-      <div class="scroll qdt-dialog-body" :style="{ height: `${height}vh`, 'max-height': '85vh' }">
-        <component
-          :is="vuecomponent"
-          v-bind="{ ...$attrs, ...componentProps }"
-          @close="onDialogOK"
-          @hide="onDialogHide"
-        />
-      </div>
-    </q-card>
-    <component
-      v-else
-      class="q-dialog-plugin"
-      :is="vuecomponent"
-      v-bind="{ ...$attrs, ...componentProps }"
-    />
-  </q-dialog>
+  <Card
+    v-if="!noCard"
+    class="q-dialog-plugin qdt-dialog-card"
+    :style="{ 'min-width': `${width}vw`, 'max-width': '95vw' }"
+  >
+    <div v-if="title" class="qdt-dialog-header">
+      <div class="text-base font-semibold tracking-tight">{{ title }}</div>
+      <div class="flex-1 min-w-0" />
+      <UiButton variant="ghost" size="icon" aria-label="Close" @click="onDialogHide">
+        <X class="h-4 w-4" />
+      </UiButton>
+    </div>
+    <Separator v-if="title" />
+    <div class="scroll qdt-dialog-body" :style="{ height: `${height}vh`, 'max-height': '85vh' }">
+      <component
+        :is="vuecomponent"
+        v-bind="{ ...$attrs, ...componentProps }"
+        @close="onDialogOK"
+        @hide="onDialogHide"
+      />
+    </div>
+  </Card>
+  <component
+    v-else
+    class="q-dialog-plugin"
+    :is="vuecomponent"
+    v-bind="{ ...$attrs, ...componentProps }"
+  />
 </template>
 
 <script>
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
+import { X } from "lucide-vue-next";
+import Card from "@/components/ui/Card.vue";
+import Separator from "@/components/ui/Separator.vue";
+import UiButton from "@/components/ui/Button.vue";
 
 export default {
   name: "DialogWrapper",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
+  components: { Card, Separator, UiButton, X },
   props: {
     vuecomponent: {},
     title: String,
@@ -57,15 +60,12 @@ export default {
   },
   inheritAttrs: false,
   setup() {
-    const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } =
-      useDialogPluginComponent();
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     return {
-      // quasar dialog plugin
-      dialogRef,
+      // dialog plugin
       onDialogHide,
       onDialogOK,
-      onDialogCancel,
     };
   },
 };

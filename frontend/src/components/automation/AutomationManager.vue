@@ -293,6 +293,7 @@ import PolicyExclusions from "@/components/automation/modals/PolicyExclusions.vu
 import PolicyChecksTab from "@/components/automation/PolicyChecksTab.vue";
 import PolicyAutomatedTasksTab from "@/components/automation/PolicyAutomatedTasksTab.vue";
 import { useClientsStore } from "@/stores";
+import { openDialog } from "@/composables/dialog";
 import Card from "@/components/ui/Card.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
@@ -548,23 +549,20 @@ export default {
         });
     },
     showPatchPolicyForm(policy) {
-      this.$q
-        .dialog({
-          component: DialogWrapper,
+      openDialog(DialogWrapper, {
+        componentProps: {
+          title:
+            policy.winupdatepolicy.length > 0
+              ? "Edit Patch Policy"
+              : "Add Patch Policy",
+          vuecomponent: PatchPolicyForm,
           componentProps: {
-            title:
-              policy.winupdatepolicy.length > 0
-                ? "Edit Patch Policy"
-                : "Add Patch Policy",
-            vuecomponent: PatchPolicyForm,
-            componentProps: {
-              policy: policy,
-            },
+            policy: policy,
           },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showPolicyExclusions(policy) {
       this.$q

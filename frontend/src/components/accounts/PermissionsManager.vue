@@ -63,7 +63,7 @@
 // composition imports
 import { ref, onMounted } from "vue";
 import { useQuasar } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import { fetchRoles, removeRole } from "@/api/accounts";
 import { notifySuccess } from "@/utils/notify";
 
@@ -116,8 +116,7 @@ export default {
     const loading = ref(false);
 
     function showEditRoleModal(role) {
-      $q.dialog({
-        component: RolesForm,
+      openDialog(RolesForm, {
         componentProps: {
           role: role,
         },
@@ -125,8 +124,7 @@ export default {
     }
 
     function showAddRoleModal() {
-      $q.dialog({
-        component: RolesForm,
+      openDialog(RolesForm, {
       }).onOk(getRoles);
     }
 
