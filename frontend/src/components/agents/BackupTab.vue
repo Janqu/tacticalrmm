@@ -47,6 +47,13 @@
                     {{ profile.enabled ? "Aktiv" : "Aus" }}
                   </Badge>
                   <Badge v-if="profile.vss_mode === 'required'" variant="info" title="Sicherung aus Schattenkopie">VSS</Badge>
+                  <Badge
+                    v-if="!profile.recovery_ready"
+                    variant="warning"
+                    title="Ohne Notfallschlüssel ist nach einem Geräteverlust keine Wiederherstellung möglich"
+                  >
+                    Kein Schlüssel
+                  </Badge>
                   <Badge v-if="profile.replica_agent" variant="secondary" :title="`Kopie auf ${profile.replica_hostname || profile.replica_agent}`">
                     {{ profile.replica_mode === "lan" ? "LAN" : "Kopie" }}
                   </Badge>
@@ -72,6 +79,9 @@
               <td class="px-3 py-2 text-right">
                 <UiButton variant="ghost" size="icon" aria-label="start backup" :disabled="profileHasActiveRun(profile)" @click="start(profile)">
                   <Play class="h-4 w-4" />
+                </UiButton>
+                <UiButton variant="ghost" size="icon" aria-label="recovery key" @click="keyProfile = profile">
+                  <KeyRound class="h-4 w-4" />
                 </UiButton>
                 <UiButton variant="ghost" size="icon" aria-label="edit profile" @click="openProfile(profile)">
                   <Pencil class="h-4 w-4" />
@@ -141,6 +151,14 @@
     </section>
 
     <BackupRestoreDialog v-if="restoreRun" :key="restoreRun.id" :run="restoreRun" @close="restoreRun = null" />
+
+    <BackupKeyDialog
+      v-if="keyProfile"
+      :key="`key-${keyProfile.id}`"
+      :profile="keyProfile"
+      @saved="load"
+      @close="keyProfile = null"
+    />
 
     <Dialog v-model:open="showEditor" :title="editingProfile ? 'Backup-Profil bearbeiten' : 'Backup-Profil'">
       <form class="space-y-4" @submit.prevent="saveProfile">
@@ -392,7 +410,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { CircleStop, Database, Folder, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
+import { CircleStop, Database, Folder, HardDrive, KeyRound, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
 import {
   browseBackupSource,
   cancelBackupRun,
@@ -413,6 +431,7 @@ import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import UiButton from "@/components/ui/Button.vue";
 import BackupRestoreDialog from "@/components/agents/BackupRestoreDialog.vue";
+import BackupKeyDialog from "@/components/agents/BackupKeyDialog.vue";
 
 const scheduleOptions = [
   { label: "Aus", value: "" },
@@ -429,6 +448,7 @@ const loading = ref(false);
 const profiles = ref([]);
 const runs = ref([]);
 const restoreRun = ref(null);
+const keyProfile = ref(null);
 const showEditor = ref(false);
 const editingProfile = ref(null);
 const editor = ref({});
@@ -797,6 +817,7 @@ watch(selectedAgent, () => {
   profiles.value = [];
   runs.value = [];
   restoreRun.value = null;
+  keyProfile.value = null;
   load();
 });
 onMounted(load);

@@ -43,6 +43,23 @@ Ein hinterlegtes verschlüsseltes Recovery-Paket wird getrennt angezeigt.
 Das Kennwort und eine Kopie des Pakets müssen außerhalb des RMM aufbewahrt
 werden. ZFS-Raw-Streams benötigen zusätzlich die ursprünglichen ZFS-Schlüssel.
 
+## Notfallschlüssel je Profil
+
+Der Schlüsselbereich am Backup-Profil (Schlüsselsymbol in der Profilliste)
+verwaltet die verschlüsselte Schlüsseldatei:
+
+- **Einrichten**: Das Gerät hüllt seinen Backup-Schlüssel in ein Kennwort von
+  mindestens 12 Bytes. Fehlt das Originalgerät, kann ein anderer Agent mit
+  demselben Schlüssel die Datei erstellen.
+- **Anzeigen**: Gibt die hinterlegte Datei zum Kopieren oder Speichern aus.
+- **Kennwort ändern**: Hüllt denselben Schlüssel neu. Bereits ausgelagerte
+  Kopien bleiben mit dem alten Kennwort gültig und müssen ersetzt werden.
+
+Das Kennwort wird nicht gespeichert und kann nicht zurückgesetzt werden. Eine
+neu erzeugte Datei wird nur bis zum Schließen des Fensters angezeigt. Profile
+ohne Schlüsseldatei sind in der Liste mit **Kein Schlüssel** markiert: dort ist
+nach einem Geräteverlust keine Wiederherstellung möglich.
+
 ## Wiederherstellung auf ein anderes Gerät
 
 **Dateien / Restore** erlaubt neben dem Quellgerät jeden Agenten desselben
