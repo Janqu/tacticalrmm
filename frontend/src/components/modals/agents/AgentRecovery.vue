@@ -2,7 +2,7 @@
   <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card style="min-width: 50vw">
       <q-bar>
-        {{ agent.hostname }} Agent recovery
+        {{ agent.hostname }} · Go-Agent neu starten
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
@@ -12,26 +12,16 @@
       </q-bar>
       <q-form @submit="sendRecovery">
         <CardHeader>
-          <div class="q-gutter-sm">
-            <q-radio dense v-model="state.mode" val="mesh" label="Mesh Agent" />
-            <q-radio
-              dense
-              v-model="state.mode"
-              val="tacagent"
-              label="Tactical Agent"
-            />
-          </div>
+          <div class="text-subtitle1">Go-Agent neu starten</div>
         </CardHeader>
-        <CardContent v-if="state.mode === 'mesh'">
-          Fix issues with the Mesh Agent which handles take control and file
-          browser.
+        <CardContent>
+          Startet den installierten Go-Agent-Dienst neu. Der Agent muss dafür
+          online sein; bei einem offline gebliebenen oder fehlenden Agent ist
+          eine manuelle Neuinstallation erforderlich.
         </CardContent>
-        <CardFooter v-else-if="state.mode === 'tacagent'">
-          Fix issues with the Tactical RMM Agent service.
-        </CardFooter>
         <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" :loading="loading" type="submit">Recover</UiButton>
+          <UiButton variant="ghost" v-close-popup>Abbrechen</UiButton>
+          <UiButton variant="ghost" :disabled="loading" type="submit">Go-Agent neu starten</UiButton>
         </CardFooter>
       </q-form>
     </Card>
@@ -44,7 +34,7 @@ import { ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useDialogPluginComponent } from "quasar";
 import { sendAgentRecovery } from "@/api/agents";
-import { notifySuccess } from "@/utils/notify";
+import { notifySuccess, notifyWarning } from "@/utils/notify";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
@@ -69,10 +59,6 @@ export default {
     const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
 
     // agent recovery logic
-    const state = ref({
-      mode: "mesh",
-    });
-
     const loading = ref(false);
 
     async function sendRecovery() {
@@ -80,10 +66,14 @@ export default {
       try {
         const result = await sendAgentRecovery(
           props.agent.agent_id,
-          state.value,
+          { mode: "tacagent" },
         );
-        notifySuccess(result);
-        onDialogOK();
+        if (result?.status === "offline_requires_reinstall") {
+          notifyWarning("Der Go-Agent ist offline und muss manuell neu installiert werden.", 6000);
+        } else {
+          notifySuccess(result);
+          onDialogOK();
+        }
       } catch (e) {
         console.error(e);
       }
@@ -92,7 +82,6 @@ export default {
 
     return {
       // reactive data
-      state,
       loading,
 
       // methods

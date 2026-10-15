@@ -226,14 +226,14 @@
       <q-item-section side>
         <Cross class="h-3 w-3" />
       </q-item-section>
-      <q-item-section>Agent Recovery</q-item-section>
+      <q-item-section>Go-Agent neu starten</q-item-section>
     </q-item>
 
     <q-item clickable v-close-popup @click="pingAgent(agent)">
       <q-item-section side>
         <Trash2 class="h-3 w-3" />
       </q-item-section>
-      <q-item-section>Remove Agent</q-item-section>
+      <q-item-section>Go-Agent deinstallieren</q-item-section>
     </q-item>
 
     <Separator />
@@ -606,8 +606,21 @@ export default {
         const data = await wakeUpWOL(agent.agent_id);
         notifySuccess(data);
       } catch (e) {
-        console.error(e);
+        notifyError(wolFailureMessage(e), 6000);
       }
+    }
+
+    function wolFailureMessage(error) {
+      const detail = error?.response?.data?.detail || error?.response?.data;
+      if (typeof detail !== "string")
+        return "Wake-on-LAN konnte nicht gesendet werden.";
+      if (detail.includes("MAC address") || detail.includes("IPv4 subnet"))
+        return "Netzwerkinventar fehlt oder ist veraltet. Inventar aktualisieren und erneut versuchen.";
+      if (detail.includes("online relay agent"))
+        return "Kein geeigneter Online-Agent am selben Standort verfügbar.";
+      if (detail.includes("not confirmed by a relay agent"))
+        return "Online-Agents wurden kontaktiert, der Versand aber nicht bestätigt.";
+      return "Wake-on-LAN konnte nicht gesendet werden.";
     }
 
     function showRebootLaterModal(agent) {
@@ -703,18 +716,12 @@ export default {
         $q.loading.hide();
         if (data.status === "offline") {
           $q.dialog({
-            title: "Agent offline",
-            message: `${agent.hostname} cannot be contacted.
-                  Would you like to continue with the uninstall?
-                  If so, the agent will need to be manually uninstalled from the computer.`,
-            cancel: { label: "No", color: "negative" },
-            ok: { label: "Yes", color: "positive" },
+            title: "Go-Agent ist offline",
+            message: `${agent.hostname} ist nicht erreichbar. Beim Entfernen wird nur der RMM-Datensatz gelöscht. Der Go-Agent bleibt auf dem Gerät installiert, wird nicht mehr verwaltet und muss manuell deinstalliert werden.`,
+            cancel: { label: "Abbrechen", flat: true },
+            ok: { label: "Nur RMM-Datensatz entfernen", color: "negative" },
             persistent: true,
-          })
-            .onOk(() => deleteAgent(agent))
-            .onCancel(() => {
-              return;
-            });
+          }).onOk(() => deleteAgent(agent, true));
         } else if (data.status === "online") {
           deleteAgent(agent);
         } else {
@@ -726,19 +733,23 @@ export default {
       }
     }
 
-    function deleteAgent(agent) {
+    function deleteAgent(agent, force = false) {
       $q.dialog({
         component: ConfirmYesDialog,
         componentProps: {
           hostname: agent.hostname,
-          actionVerb: "deletion",
-          title: "Confirm Deletion",
-          okLabel: "Uninstall",
+          actionVerb: force
+            ? "forced removal of the RMM record only; the Go-Agent remains installed and unmanaged"
+            : "uninstallation of the native Go-Agent",
+          title: force
+            ? "Nur RMM-Datensatz entfernen"
+            : "Go-Agent deinstallieren",
+          okLabel: force ? "RMM-Datensatz entfernen" : "Deinstallieren",
           okColor: "negative",
         },
       }).onOk(async () => {
         try {
-          const data = await removeAgent(agent.agent_id);
+          const data = await removeAgent(agent.agent_id, force);
           notifySuccess(data);
           refreshDashboard(
             false /* clearTreeSelected */,

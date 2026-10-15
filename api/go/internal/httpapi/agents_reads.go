@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -50,7 +52,10 @@ func agentID(c fiber.Ctx) (string, error) {
 // agentScope is PermissionQuerySet.filter_by_role for rows joined as a (agent)
 // and s (site); it does not check the role's permission flags.
 func agentScope(db *gorm.DB, c fiber.Ctx) *gorm.DB {
-	p := principal(c)
+	return agentScopeFor(db, principal(c))
+}
+
+func agentScopeFor(db *gorm.DB, p *accounts.Principal) *gorm.DB {
 	if p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser) {
 		return db
 	}
@@ -66,7 +71,10 @@ func agentScope(db *gorm.DB, c fiber.Ctx) *gorm.DB {
 // hasPermOnAgent is tacticalrmm.permissions._has_perm_on_agent, including its
 // 404 for unknown agents once the user is neither superuser nor role-less.
 func (s *Server) hasPermOnAgent(c fiber.Ctx, id string) error {
-	p := principal(c)
+	return s.hasPermOnAgentFor(c.Context(), principal(c), id)
+}
+
+func (s *Server) hasPermOnAgentFor(ctx context.Context, p *accounts.Principal, id string) error {
 	if p.User.IsInstallerUser {
 		return errForbidden()
 	}
@@ -76,7 +84,7 @@ func (s *Server) hasPermOnAgent(c fiber.Ctx, id string) error {
 	if p.Role == nil {
 		return errForbidden()
 	}
-	db := s.DB.WithContext(c.Context())
+	db := s.DB.WithContext(ctx)
 	base := func() *gorm.DB {
 		return db.Table("agents_agent a").Joins("JOIN clients_site s ON s.id = a.site_id").Where("a.agent_id = ?", id)
 	}
@@ -88,7 +96,7 @@ func (s *Server) hasPermOnAgent(c fiber.Ctx, id string) error {
 		return agentNotFound()
 	}
 	var allowed int64
-	if err := agentScope(base(), c).Count(&allowed).Error; err != nil {
+	if err := agentScopeFor(base(), p).Count(&allowed).Error; err != nil {
 		return err
 	}
 	if allowed == 0 {
@@ -302,6 +310,9 @@ func agentTableEntry(r *agentListRow, checks map[string]any, now time.Time) fibe
 		"local_ips": localIPs(r.Plat, wmi), "make_model": makeModel(r.Plat, wmi),
 		"physical_disks": physicalDisks(r.Plat, wmi), "custom_fields": r.CustomFields,
 		"serial_number": serialNumber(r.Plat, wmi),
+	}
+	if proxmox := agentProxmox(r.Plat, wmi); proxmox != nil {
+		entry["proxmox"] = proxmox
 	}
 	if r.PolicyID != nil { // ReadOnlyField(source="policy.id") is skipped for a null policy
 		entry["policy"] = *r.PolicyID
