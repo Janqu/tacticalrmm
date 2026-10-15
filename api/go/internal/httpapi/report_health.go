@@ -15,13 +15,13 @@ import (
 
 func healthReportFilters(c fiber.Ctx) (fiber.Map, error) {
 	filters := fiber.Map{"template": "health", "monitoring_type": "all", "patch_days": int64(30),
-		"ram_below_gb": int64(8), "disk_free_below_percent": int64(10), "software_query": ""}
+		"ram_below_gb": int64(8), "disk_free_below_percent": int64(10), "software_query": "", "rpo_hours": int64(24)}
 	problems := validationError{}
 	for _, field := range []struct {
 		name    string
 		choices []string
 	}{
-		{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers"}},
+		{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup"}},
 		{"monitoring_type", []string{"all", "server", "workstation"}},
 	} {
 		if value, present := lastQuery(c, field.name); present && value != "" {
@@ -38,7 +38,7 @@ func healthReportFilters(c fiber.Ctx) (fiber.Map, error) {
 		name string
 		max  int64
 	}{
-		{"patch_days", 365}, {"ram_below_gb", 4096}, {"disk_free_below_percent", 100}, {"site_id", 2147483647},
+		{"patch_days", 365}, {"ram_below_gb", 4096}, {"disk_free_below_percent", 100}, {"rpo_hours", 8760}, {"site_id", 2147483647},
 	} {
 		value, present := lastQuery(c, field.name)
 		if !present {

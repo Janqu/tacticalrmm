@@ -311,6 +311,7 @@ let disposed = false;
 const metricLabels: Record<string, string> = {
   software_installations: "Installationen (Treffer)",
   software_devices: "Geräte mit Softwaretreffern",
+  backup: "Sicherungen und Wiederherstellungspunkte",
   low_ram: "Geräte unter RAM-Grenze",
   low_disk_devices: "Geräte mit knappem Speicher",
   low_disk_volumes: "Laufwerke unter Grenze",

@@ -139,6 +139,8 @@ func compareReportRunRows(current, baseline reportRunRow) (fiber.Map, error) {
 		keys = append(keys, "disk_free_below_percent")
 	case "software":
 		keys = append(keys, "software_query")
+	case "backup":
+		keys = append(keys, "rpo_hours")
 	}
 	for _, key := range keys {
 		if !reflect.DeepEqual(currentConfig[key], baseConfig[key]) {

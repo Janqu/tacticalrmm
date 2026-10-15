@@ -168,12 +168,15 @@
                 · Freier Speicher unter
                 {{ form.configuration.disk_free_below_percent ?? 10 }} %
               </template>
+              <template v-else-if="form.configuration.template === 'backup'">
+                · RPO-Ziel {{ form.configuration.rpo_hours ?? 24 }} Stunden
+              </template>
               <template v-else-if="form.configuration.template === 'software'">
                 · Softwarefilter:
                 {{ form.configuration.software_query || "Alle Programme" }}
               </template>
               <template
-                v-else-if="!['reboots', 'offline'].includes(form.configuration.template)"
+                v-else-if="!['reboots', 'offline', 'backup'].includes(form.configuration.template)"
               >
                 · {{ form.configuration.patch_days }} Tage Patch-Zeitraum
               </template>

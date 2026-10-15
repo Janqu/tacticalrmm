@@ -66,6 +66,14 @@ export const reportTemplates = [
     sections: ["summary", "recommendations", "agents"],
   },
   {
+    value: "backup",
+    label: "Sicherungen",
+    icon: "backup",
+    description:
+      "Wiederherstellungspunkte, RPO-Verstöße und Geräte ohne Backup-Profil.",
+    sections: ["summary", "recommendations", "agents"],
+  },
+  {
     value: "offline",
     label: "Nicht erreichbar",
     icon: "cloud_off",

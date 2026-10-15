@@ -81,10 +81,10 @@ func reportConfigurationOptions(raw json.RawMessage) (map[string]any, error) {
 		return nil, err
 	}
 	options := map[string]any{
-		"ram_below_gb": 8, "disk_free_below_percent": 10, "software_query": "",
+		"ram_below_gb": 8, "disk_free_below_percent": 10, "software_query": "", "rpo_hours": 24,
 		"monitoring_type": "all", "patch_days": 30, "client_id": nil, "site_id": nil,
 	}
-	for _, field := range []string{"template", "ram_below_gb", "disk_free_below_percent", "software_query", "site_id", "monitoring_type", "patch_days", "client_id", "sections"} {
+	for _, field := range []string{"template", "ram_below_gb", "disk_free_below_percent", "software_query", "rpo_hours", "site_id", "monitoring_type", "patch_days", "client_id", "sections"} {
 		if value, present := stored[field]; present {
 			options[field] = value
 		}

@@ -57,6 +57,7 @@ jobs:
           TRMM_SNMP_NOTIFICATIONS_TEST=1 go test -race ./internal/httpapi -run TestSNMPNotificationsPostgres -count=1
           TRMM_SNMP_PROVISION_TEST=1 TRMM_SNMP_PROVISION_TASK_TEST=1 go test -race ./internal/httpapi -run "TestSNMPProvision|TestSNMPDailyRepetitions" -count=1
           TRMM_PUSH_DB_TEST=1 go test -race ./internal/httpapi -run TestPush -count=1
+          TRMM_REPORT_TEST_POSTGRES=1 go test -race ./internal/httpapi -run TestBackupReportProfilesPostgres -count=1
           TRMM_TEST_NATS_URL=nats://127.0.0.1:54222 go test -race ./internal/agentbus -run TestPublishLocalBroker -count=1
       - name: Check Compose configuration
         run: go test -race ./deploy -run '^TestCompose'

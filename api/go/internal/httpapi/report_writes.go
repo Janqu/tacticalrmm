@@ -35,11 +35,11 @@ func validateReportConfiguration(raw json.RawMessage) (map[string]any, error) {
 	if json.Unmarshal(raw, &input) != nil || input == nil {
 		return nil, bad("configuration")
 	}
-	out := map[string]any{"ram_below_gb": int64(8), "disk_free_below_percent": int64(10), "software_query": "", "monitoring_type": "all", "patch_days": int64(30), "client_id": nil}
+	out := map[string]any{"rpo_hours": int64(24), "ram_below_gb": int64(8), "disk_free_below_percent": int64(10), "software_query": "", "monitoring_type": "all", "patch_days": int64(30), "client_id": nil}
 	for _, field := range []struct {
 		name    string
 		choices []string
-	}{{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers"}}, {"monitoring_type", []string{"all", "server", "workstation"}}} {
+	}{{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup"}}, {"monitoring_type", []string{"all", "server", "workstation"}}} {
 		value, ok := input[field.name]
 		if !ok {
 			if field.name == "template" {
@@ -56,7 +56,7 @@ func validateReportConfiguration(raw json.RawMessage) (map[string]any, error) {
 	for _, field := range []struct {
 		name string
 		max  int64
-	}{{"ram_below_gb", 4096}, {"disk_free_below_percent", 100}, {"patch_days", 365}, {"site_id", 2147483647}, {"client_id", 2147483647}} {
+	}{{"ram_below_gb", 4096}, {"disk_free_below_percent", 100}, {"patch_days", 365}, {"rpo_hours", 8760}, {"site_id", 2147483647}, {"client_id", 2147483647}} {
 		raw, ok := input[field.name]
 		if !ok {
 			continue

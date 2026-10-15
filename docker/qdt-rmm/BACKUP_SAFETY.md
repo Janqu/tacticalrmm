@@ -39,6 +39,13 @@ Dies überwacht geplante Starts, nicht die zugesicherte Dauer oder den Erfolg.
 Hinweise werden beim Abruf der Übersicht berechnet; noch keine unabhängige
 E-Mail-/Push-Alarmierung bei geschlossenem Dashboard.
 
+Für die Auswertung je Kunde steht die Berichtsvorlage **Sicherungen**
+(`template: backup`) bereit: Wiederherstellungspunkt und Alter je Profil,
+Verstöße gegen das RPO-Ziel aus `rpo_hours` (Vorgabe 24 Stunden), verpasste
+Zeitpläne, Fehlschläge der letzten sieben Tage, ungeprüfte Sicherungen und
+Geräte ohne aktives Profil. Als Wiederherstellungspunkt gilt nur ein Lauf mit
+Status Erfolg.
+
 Ein hinterlegtes verschlüsseltes Recovery-Paket wird getrennt angezeigt.
 Das Kennwort und eine Kopie des Pakets müssen außerhalb des RMM aufbewahrt
 werden. ZFS-Raw-Streams benötigen zusätzlich die ursprünglichen ZFS-Schlüssel.
