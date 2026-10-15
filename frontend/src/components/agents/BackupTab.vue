@@ -25,27 +25,40 @@
               <th class="px-3 py-2 text-left font-medium">Status</th>
               <th class="px-3 py-2 text-left font-medium">Pfade</th>
               <th class="px-3 py-2 text-left font-medium">Zeitplan</th>
+              <th class="px-3 py-2 text-left font-medium">Nächster Lauf</th>
               <th class="px-3 py-2 text-left font-medium">Letzter Lauf</th>
               <th class="px-3 py-2 text-right font-medium"></th>
             </tr>
           </thead>
           <tbody class="divide-y">
             <tr v-if="!profiles.length">
-              <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
+              <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">
                 Keine Backup-Profile
               </td>
             </tr>
             <tr v-for="profile in profiles" :key="profile.id" class="hover:bg-muted/35">
-              <td class="px-3 py-2 font-medium">{{ profile.name }}</td>
+              <td class="px-3 py-2 font-medium">
+                <div>{{ profile.name }}</div>
+                <div v-if="profile.storage_name" class="text-xs font-normal text-muted-foreground">{{ profile.storage_name }}</div>
+              </td>
               <td class="px-3 py-2">
-                <Badge :variant="profile.enabled ? 'success' : 'secondary'">
-                  {{ profile.enabled ? "Aktiv" : "Aus" }}
-                </Badge>
+                <div class="flex flex-wrap items-center gap-1">
+                  <Badge :variant="profile.enabled ? 'success' : 'secondary'">
+                    {{ profile.enabled ? "Aktiv" : "Aus" }}
+                  </Badge>
+                  <Badge v-if="profile.vss_mode === 'required'" variant="info" title="Sicherung aus Schattenkopie">VSS</Badge>
+                  <Badge v-if="profile.replica_agent" variant="secondary" :title="`Kopie auf ${profile.replica_hostname || profile.replica_agent}`">
+                    {{ profile.replica_mode === "lan" ? "LAN" : "Kopie" }}
+                  </Badge>
+                </div>
               </td>
               <td class="max-w-[360px] truncate px-3 py-2 text-muted-foreground">
                 {{ (profile.paths || []).join(", ") }}
               </td>
               <td class="px-3 py-2">{{ formatSchedule(profile.schedule) }}</td>
+              <td class="px-3 py-2 text-xs text-muted-foreground">
+                {{ profile.enabled && profile.next_run_at ? formatDate(profile.next_run_at) : "–" }}
+              </td>
               <td class="px-3 py-2">
                 <div v-if="lastRun(profile)" class="flex items-center gap-2">
                   <Badge :variant="statusVariant(lastRun(profile).status)" class="gap-1">
@@ -116,6 +129,9 @@
               <td class="px-3 py-2 text-right">
                 <UiButton v-if="run.status === 'success'" variant="ghost" size="sm" @click="restoreRun = run">
                   <RotateCcw class="h-4 w-4" />Dateien / Restore
+                </UiButton>
+                <UiButton v-else-if="isActiveRun(run)" variant="ghost" size="sm" @click="cancelRun(run)">
+                  <CircleStop class="h-4 w-4" />Abbrechen
                 </UiButton>
               </td>
             </tr>
@@ -231,29 +247,139 @@
           <textarea v-model="editor.excludes" class="min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring" placeholder="*.tmp"></textarea>
         </label>
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label class="space-y-1 text-sm">
-            <span>Zeitplan</span>
-            <select v-model="editor.schedule_mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-              <option v-for="option in scheduleOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </label>
-          <label v-if="editor.schedule_mode === 'daily'" class="space-y-1 text-sm">
-            <span>Uhrzeit</span>
-            <Input v-model="editor.schedule_time" type="time" />
-          </label>
-        </div>
+        <fieldset class="space-y-3 rounded-md border p-3">
+          <legend class="px-1 text-sm font-medium">Zeitplan</legend>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="space-y-1 text-sm">
+              <span>Intervall</span>
+              <select v-model="editor.schedule_kind" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                <option v-for="option in scheduleOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <label v-if="editor.schedule_kind && editor.schedule_kind !== 'hourly'" class="space-y-1 text-sm">
+              <span>Uhrzeit</span>
+              <Input v-model="editor.schedule_time" type="time" required />
+            </label>
+          </div>
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label class="space-y-1 text-sm">
-            <span>Retention Tage</span>
-            <Input v-model="editor.retention_days" type="number" min="1" />
+          <label v-if="editor.schedule_kind && editor.schedule_kind !== 'hourly'" class="space-y-1 text-sm">
+            <span>Zeitzone</span>
+            <select v-model="editor.schedule_timezone" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option v-for="zone in timezoneOptions" :key="zone" :value="zone">{{ zone }}</option>
+            </select>
+            <span class="block text-xs text-muted-foreground">Sommer- und Winterzeit folgen dieser Zone; gespeichert und angezeigt wird der Lauf in UTC.</span>
           </label>
-          <label class="space-y-1 text-sm">
-            <span>Chunk Bytes (1-10 MiB)</span>
-            <Input v-model="editor.chunk_bytes" type="number" min="1048576" max="10485760" />
+
+          <div v-if="editor.schedule_kind === 'weekly'" class="space-y-1 text-sm">
+            <span class="font-medium">Wochentage</span>
+            <div class="flex flex-wrap gap-2">
+              <label v-for="day in weekdayOptions" :key="day.value" class="flex min-h-11 items-center gap-2 rounded-md border px-3">
+                <input v-model="editor.schedule_weekdays" type="checkbox" :value="day.value" class="h-4 w-4 rounded border-input" />
+                {{ day.label }}
+              </label>
+            </div>
+          </div>
+
+          <div v-if="editor.schedule_kind === 'monthly'" class="grid gap-3 sm:grid-cols-2">
+            <label class="space-y-1 text-sm">
+              <span>Monatstag</span>
+              <Input v-model="editor.schedule_month_day" type="number" min="1" max="31" :disabled="editor.schedule_month_last" />
+            </label>
+            <label class="flex items-center gap-2 pt-6 text-sm">
+              <input v-model="editor.schedule_month_last" type="checkbox" class="h-4 w-4 rounded border-input" />
+              Letzter Tag des Monats
+            </label>
+          </div>
+          <p v-if="editor.schedule_kind === 'monthly'" class="text-xs text-muted-foreground">
+            Kürzere Monate laufen am letzten Tag, wenn der gewählte Tag fehlt.
+          </p>
+        </fieldset>
+
+        <fieldset class="space-y-3 rounded-md border p-3">
+          <legend class="px-1 text-sm font-medium">Schattenkopie und Ziel</legend>
+          <label class="flex items-start gap-2 text-sm">
+            <input
+              :checked="editor.vss_mode === 'required'"
+              type="checkbox"
+              class="mt-1 h-4 w-4 rounded border-input"
+              @change="editor.vss_mode = $event.target.checked ? 'required' : 'off'"
+            />
+            <span>
+              Aus Schattenkopie sichern (VSS)
+              <span class="block text-xs text-muted-foreground">
+                Nur Windows und nur lokale Laufwerkspfade. Offene Dateien werden konsistent gelesen; kann der Agent keine
+                Schattenkopie anlegen, bricht der Lauf ab statt auf Live-Dateien auszuweichen. Native Exporte brauchen das nicht.
+              </span>
+            </span>
           </label>
-        </div>
+
+          <label class="space-y-1 text-sm">
+            <span>Speicherziel</span>
+            <select v-model="editor.storage" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option :value="null">Standard (Serverspeicher)</option>
+              <option v-for="storage in storages" :key="storage.id" :value="storage.id">{{ storage.name }}</option>
+            </select>
+            <span v-if="!storages.length" class="block text-xs text-muted-foreground">
+              Keine benannten Ziele verfügbar oder keine Berechtigung für die Speicherverwaltung.
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset class="space-y-3 rounded-md border p-3">
+          <legend class="px-1 text-sm font-medium">Zweitkopie</legend>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="space-y-1 text-sm">
+              <span>Kopie auf Gerät</span>
+              <select v-model="editor.replica_agent" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                <option value="">Keine Zweitkopie</option>
+                <option v-for="candidate in replicaAgents" :key="candidate.agent_id" :value="candidate.agent_id">
+                  {{ candidate.hostname }}
+                </option>
+              </select>
+            </label>
+            <label v-if="editor.replica_agent" class="space-y-1 text-sm">
+              <span>Übertragung</span>
+              <select v-model="editor.replica_mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                <option value="server">Über den Server</option>
+                <option value="lan">Direkt im LAN</option>
+              </select>
+            </label>
+          </div>
+          <label v-if="editor.replica_agent" class="space-y-1 text-sm">
+            <span>Zielpfad auf dem Gerät</span>
+            <Input v-model="editor.replica_path" placeholder="D:\\Backups" />
+          </label>
+          <p v-if="editor.replica_agent && !replicaAgents.length" class="text-xs text-muted-foreground">
+            Gespeichertes Zielgerät bleibt erhalten; die Auswahlliste benötigt Rechte zur Standortverwaltung.
+          </p>
+        </fieldset>
+
+        <fieldset class="space-y-3 rounded-md border p-3">
+          <legend class="px-1 text-sm font-medium">Aufbewahrung</legend>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="space-y-1 text-sm">
+              <span>Regel</span>
+              <select v-model="editor.retention_mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                <option value="days">Nach Tagen</option>
+                <option value="versions">Nach Sicherungsständen</option>
+              </select>
+            </label>
+            <label v-if="editor.retention_mode === 'versions'" class="space-y-1 text-sm">
+              <span>Stände behalten (1-10000)</span>
+              <Input v-model="editor.retention_versions" type="number" min="1" max="10000" />
+            </label>
+            <label v-else class="space-y-1 text-sm">
+              <span>Tage behalten</span>
+              <Input v-model="editor.retention_days" type="number" min="1" max="3650" />
+            </label>
+          </div>
+          <label class="space-y-1 text-sm">
+            <span>Chunk Bytes (0,25-10 MiB)</span>
+            <Input v-model="editor.chunk_bytes" type="number" min="262144" max="10485760" />
+          </label>
+        </fieldset>
+
+        <p v-if="editorError" role="alert" class="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{{ editorError }}</p>
 
         <div class="flex justify-end gap-2 pt-2">
           <UiButton variant="ghost" type="button" @click="showEditor = false">Abbrechen</UiButton>
@@ -266,13 +392,16 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { Database, Folder, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
+import { CircleStop, Database, Folder, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
 import {
   browseBackupSource,
+  cancelBackupRun,
   editBackupProfile,
   fetchBackupProfiles,
   fetchBackupRuns,
+  fetchBackupReplicaAgents,
   fetchBackupSources,
+  fetchBackupStorages,
   removeBackupProfile,
   saveBackupProfile,
   startBackupProfile,
@@ -289,6 +418,8 @@ const scheduleOptions = [
   { label: "Aus", value: "" },
   { label: "Stündlich", value: "hourly" },
   { label: "Täglich", value: "daily" },
+  { label: "Wöchentlich", value: "weekly" },
+  { label: "Monatlich", value: "monthly" },
 ];
 
 const selectedAgent = computed(() => useClientsStore().selectedRow);
@@ -317,6 +448,29 @@ let sourceRequest = 0;
 let loadRequest = 0;
 const browsePathValue = ref("");
 const browseEntries = ref([]);
+const storages = ref([]);
+const replicaAgents = ref([]);
+const editorError = ref("");
+const weekdayOptions = [
+  { value: 1, label: "Mo" },
+  { value: 2, label: "Di" },
+  { value: 3, label: "Mi" },
+  { value: 4, label: "Do" },
+  { value: 5, label: "Fr" },
+  { value: 6, label: "Sa" },
+  { value: 7, label: "So" },
+];
+// The current value stays selectable even when the browser lists no zones.
+const timezoneOptions = computed(() => {
+  let zones = [];
+  try {
+    zones = Intl.supportedValuesOf("timeZone");
+  } catch {
+    zones = ["UTC", "Europe/Berlin", "Europe/Vienna", "Europe/Zurich"];
+  }
+  const current = editor.value.schedule_timezone;
+  return Array.from(new Set([...(current ? [current] : []), "UTC", localTimezone(), ...zones]));
+});
 const parentPath = computed(() => backupParentPath(browsePathValue.value));
 let pollTimer = 0;
 
@@ -354,14 +508,41 @@ function openProfile(profile = null) {
     paths: paths.join("\n"),
     excludes: (profile?.excludes || []).join("\n"),
     ...parseSchedule(profile?.schedule || ""),
+    retention_mode: profile?.retention_mode || "days",
     retention_days: profile?.retention_days || 30,
+    retention_versions: profile?.retention_versions || 30,
     chunk_bytes: profile?.chunk_bytes || 8 * 1024 * 1024,
+    vss_mode: profile?.vss_mode || "off",
+    storage: profile?.storage ?? null,
+    replica_agent: profile?.replica_agent || "",
+    replica_path: profile?.replica_path || "",
+    replica_mode: profile?.replica_mode || "server",
   };
+  editorError.value = "";
+  loadEditorOptions();
   selectedSources.value = [...paths];
   sources.value = [];
   browsePathValue.value = "";
   browseEntries.value = [];
   showEditor.value = true;
+}
+
+// Storages need core-settings rights, replica agents site rights: a role
+// without them keeps the stored value instead of losing the editor.
+async function loadEditorOptions() {
+  const [storageResult, replicaResult] = await Promise.allSettled([
+    fetchBackupStorages(),
+    fetchBackupReplicaAgents(),
+  ]);
+  storages.value = storageResult.status === "fulfilled" && Array.isArray(storageResult.value) ? storageResult.value : [];
+  replicaAgents.value = replicaResult.status === "fulfilled" && Array.isArray(replicaResult.value) ? replicaResult.value : [];
+}
+
+async function cancelRun(run) {
+  if (!isActiveRun(run)) return;
+  await cancelBackupRun(run.id);
+  notifySuccess("Abbruch angefordert");
+  await load();
 }
 
 async function loadSources() {
@@ -409,6 +590,9 @@ function addPath(path) {
 }
 
 async function saveProfile() {
+  const problem = scheduleProblem(editor.value);
+  editorError.value = problem;
+  if (problem) return;
   const profile = editingProfile.value;
   const agent = selectedAgent.value;
   const draft = editor.value;
@@ -419,8 +603,15 @@ async function saveProfile() {
     paths: lines(editor.value.paths),
     excludes: lines(editor.value.excludes),
     schedule: buildSchedule(editor.value),
+    retention_mode: editor.value.retention_mode || "days",
     retention_days: Number(editor.value.retention_days || 30),
+    retention_versions: Number(editor.value.retention_versions || 30),
     chunk_bytes: Number(editor.value.chunk_bytes || 8 * 1024 * 1024),
+    vss_mode: editor.value.vss_mode === "required" ? "required" : "off",
+    storage: editor.value.storage || null,
+    replica_agent: editor.value.replica_agent || "",
+    replica_path: editor.value.replica_path || "",
+    replica_mode: editor.value.replica_mode || "server",
     expected_version: profile?.version,
   };
   if (profile) await editBackupProfile(profile.id, payload);
@@ -450,24 +641,87 @@ function lines(value) {
   return String(value || "").split("\n").map((x) => x.trim()).filter(Boolean);
 }
 
+function localTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+// Legacy profiles were stored as plain strings and are interpreted as UTC by
+// the API. They keep UTC on edit, so opening an old profile never shifts the
+// hour it already runs at.
 function parseSchedule(schedule) {
-  if (schedule === "hourly") return { schedule_mode: "hourly", schedule_time: "02:00" };
-  if (schedule.startsWith("daily ")) return { schedule_mode: "daily", schedule_time: schedule.slice(6) || "02:00" };
-  if (/^\d\d:\d\d$/.test(schedule)) return { schedule_mode: "daily", schedule_time: schedule };
-  return { schedule_mode: "", schedule_time: "02:00" };
+  const value = String(schedule || "").trim();
+  const base = { schedule_kind: "", schedule_time: "02:00", schedule_timezone: localTimezone(), schedule_weekdays: [], schedule_month_day: 1, schedule_month_last: false };
+  if (!value) return base;
+  if (value.startsWith("{")) {
+    let calendar;
+    try {
+      calendar = JSON.parse(value);
+    } catch {
+      return base;
+    }
+    const day = Number(calendar.month_day);
+    return {
+      schedule_kind: ["hourly", "daily", "weekly", "monthly"].includes(calendar.kind) ? calendar.kind : "",
+      schedule_time: /^\d\d:\d\d$/.test(calendar.time || "") ? calendar.time : "02:00",
+      schedule_timezone: calendar.timezone || "UTC",
+      schedule_weekdays: Array.isArray(calendar.weekdays) ? calendar.weekdays.filter((entry) => Number(entry) >= 1 && Number(entry) <= 7).map(Number) : [],
+      schedule_month_day: Number.isFinite(day) && day > 0 ? Math.min(day, 31) : 1,
+      schedule_month_last: day === 0,
+    };
+  }
+  if (value === "hourly") return { ...base, schedule_kind: "hourly", schedule_timezone: "UTC" };
+  if (value.startsWith("daily ")) return { ...base, schedule_kind: "daily", schedule_time: value.slice(6) || "02:00", schedule_timezone: "UTC" };
+  if (/^\d\d:\d\d$/.test(value)) return { ...base, schedule_kind: "daily", schedule_time: value, schedule_timezone: "UTC" };
+  return base;
 }
 
 function buildSchedule(value) {
-  if (value.schedule_mode === "hourly") return "hourly";
-  if (value.schedule_mode === "daily") return `daily ${value.schedule_time || "02:00"}`;
-  return "";
+  const kind = value.schedule_kind;
+  if (!kind) return "";
+  const calendar = { kind, time: kind === "hourly" ? "00:00" : value.schedule_time || "02:00", timezone: value.schedule_timezone || "UTC" };
+  if (kind === "weekly") {
+    calendar.weekdays = Array.from(new Set((value.schedule_weekdays || []).map(Number))).filter((day) => day >= 1 && day <= 7).sort((a, b) => a - b);
+  }
+  if (kind === "monthly") {
+    // 0 means the last day of the month, whatever its length.
+    calendar.month_day = value.schedule_month_last ? 0 : Number(value.schedule_month_day || 1);
+  }
+  return JSON.stringify(calendar);
 }
 
 function formatSchedule(schedule) {
-  if (!schedule) return "Aus";
-  if (schedule === "hourly") return "Stündlich";
-  if (schedule.startsWith("daily ")) return `Täglich ${schedule.slice(6)}`;
-  return schedule;
+  const value = String(schedule || "").trim();
+  if (!value) return "Aus";
+  if (!value.startsWith("{")) {
+    if (value === "hourly") return "Stündlich";
+    if (value.startsWith("daily ")) return `Täglich ${value.slice(6)} · UTC`;
+    if (/^\d\d:\d\d$/.test(value)) return `Täglich ${value} · UTC`;
+    return value;
+  }
+  const parsed = parseSchedule(value);
+  const names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+  if (parsed.schedule_kind === "hourly") return "Stündlich";
+  if (!parsed.schedule_kind) return "Aus";
+  let label = `Täglich ${parsed.schedule_time}`;
+  if (parsed.schedule_kind === "weekly") {
+    const days = parsed.schedule_weekdays.map((day) => names[day - 1]).join(", ");
+    label = `${days || "Kein Tag"} ${parsed.schedule_time}`;
+  }
+  if (parsed.schedule_kind === "monthly") {
+    label = `Monatlich ${parsed.schedule_month_last ? "am letzten Tag" : `am ${parsed.schedule_month_day}.`} ${parsed.schedule_time}`;
+  }
+  return `${label} · ${parsed.schedule_timezone}`;
+}
+
+function scheduleProblem(value) {
+  if (value.schedule_kind === "weekly" && !(value.schedule_weekdays || []).length) {
+    return "Mindestens einen Wochentag auswählen.";
+  }
+  return "";
 }
 
 function bytes(value) {

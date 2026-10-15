@@ -1,5 +1,8 @@
 # VSS-Schattenkopien für Dateisicherungen
 
+Im Backup-Profil unter **Schattenkopie und Ziel** aktivieren („Aus Schattenkopie
+sichern (VSS)“).
+
 Ein Backup-Profil mit `vss_mode: required` sichert aus einer Volumeschattenkopie
 statt aus den Live-Dateien. Offene Dateien werden damit konsistent gelesen. Es
 gibt **keinen Rückfall auf Live-Dateien**: kann der Agent keine Schattenkopie

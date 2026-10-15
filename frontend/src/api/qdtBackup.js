@@ -57,6 +57,21 @@ export async function removeBackupProfile(id) {
   return data;
 }
 
+export async function fetchBackupStorages() {
+  const { data } = await axios.get(`${baseUrl}/storages/`);
+  return data;
+}
+
+export async function fetchBackupReplicaAgents() {
+  const { data } = await axios.get(`${baseUrl}/replica-agents/`);
+  return data;
+}
+
+export async function cancelBackupRun(id) {
+  const { data } = await axios.post(`${baseUrl}/runs/${id}/cancel/`);
+  return data;
+}
+
 export async function fetchBackupRuns(params = {}) {
   const { data } = await axios.get(`${baseUrl}/runs/`, { params });
   return data;
