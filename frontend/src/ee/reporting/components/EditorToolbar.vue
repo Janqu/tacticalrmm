@@ -240,6 +240,7 @@ import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar } from "quasar";
 import * as monaco from "monaco-editor";
 import { parse, stringify } from "yaml";
+import { openDialog } from "@/composables/dialog";
 
 // ui import
 import ReportDataQueryForm from "./ReportDataQueryForm.vue";
@@ -365,8 +366,8 @@ function openQueryAddDialog() {
 }
 
 function insertDataQuery() {
-  $q.dialog({
-    component: DataQuerySelect,
+  openDialog(DataQuerySelect, {
+    width: "400px",
   }).onOk((dataQuery: ReportDataQuery) => {
     _saveDataSourcesInTemplate(dataQuery);
     notifySuccess(`${dataQuery.name} was saved successfully in template`);
@@ -381,8 +382,8 @@ function editDataQuery() {
     return;
   }
 
-  $q.dialog({
-    component: DataQuerySelect,
+  openDialog(DataQuerySelect, {
+    width: "400px",
     componentProps: {
       dataSources,
     },
@@ -429,8 +430,8 @@ function insertLink() {
 }
 
 function insertImage() {
-  $q.dialog({
-    component: ReportAssetSelect,
+  openDialog(ReportAssetSelect, {
+    width: "400px",
     componentProps: {
       templateType: props.templateType,
     },
@@ -458,8 +459,8 @@ function insertHr() {
 }
 
 function openTableMaker() {
-  $q.dialog({
-    component: ReportTableMaker,
+  openDialog(ReportTableMaker, {
+    width: "80vw",
   }).onOk((table) => {
     insert(table, true);
     _editor.focus();

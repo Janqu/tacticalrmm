@@ -24,7 +24,15 @@ function mount(api = {}) {
     defineEmits() {},
     onMounted() {},
     onBeforeUnmount() {},
-    useDialogPluginComponent: Object.assign(() => ({}), { emits: [] }),
+    // The dialog shell moved from Quasar's plugin to the own host, which hands
+    // back the same four names.
+    useDialogComponent: () => ({
+      dialogRef: { value: null },
+      onDialogHide() {},
+      onDialogOK() {},
+      onDialogCancel() {},
+    }),
+    openDialog: () => ({ onOk() { return this; }, onDismiss() { return this; }, hide() {} }),
     useQuasar: () => ({}),
     notifySuccess() {},
     fetchMDMOptions: async () => ({ sites: [], can_manage: false }),

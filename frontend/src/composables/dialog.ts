@@ -7,8 +7,11 @@ import { inject, markRaw, ref, type Component, type InjectionKey } from "vue";
 
 export interface DialogOptions {
   componentProps?: Record<string, unknown>;
-  // Quasar's persistent: neither a backdrop click nor Escape closes it.
+  // Quasar's persistent: a click outside does not close it. Escape still does,
+  // unless noEscapeDismiss is set as well — the two were separate props there,
+  // and two dialogs relied on exactly that combination.
   persistent?: boolean;
+  noEscapeDismiss?: boolean;
   maximized?: boolean;
   width?: string;
   height?: string;
@@ -25,6 +28,7 @@ export interface OpenDialog {
   component: Component;
   props: Record<string, unknown>;
   persistent: boolean;
+  noEscapeDismiss: boolean;
   maximized: boolean;
   width?: string;
   height?: string;
@@ -53,6 +57,7 @@ export function openDialog(
     component: markRaw(component),
     props: options.componentProps ?? {},
     persistent: options.persistent ?? false,
+    noEscapeDismiss: options.noEscapeDismiss ?? false,
     maximized: options.maximized ?? false,
     width: options.width,
     height: options.height,

@@ -19,8 +19,14 @@ function onOpenChange(open: boolean) {
   if (!open) dismissDialog(props.dialog.id);
 }
 
-function blockWhenPersistent(event: Event) {
+// Clicking outside and pressing Escape are separate decisions, as they were in
+// Quasar: persistent only holds the dialog against a click outside.
+function blockOutside(event: Event) {
   if (props.dialog.persistent) event.preventDefault();
+}
+
+function blockEscape(event: Event) {
+  if (props.dialog.noEscapeDismiss) event.preventDefault();
 }
 </script>
 
@@ -40,9 +46,9 @@ function blockWhenPersistent(event: Event) {
             ? undefined
             : { width: dialog.width || undefined, height: dialog.height || undefined }
         "
-        @escape-key-down="blockWhenPersistent"
-        @pointer-down-outside="blockWhenPersistent"
-        @interact-outside="blockWhenPersistent"
+        @escape-key-down="blockEscape"
+        @pointer-down-outside="blockOutside"
+        @interact-outside="blockOutside"
       >
         <!-- The mounted component keeps emitting what it emitted under Quasar:
              ok, close and hide all end up resolving or dismissing this entry. -->

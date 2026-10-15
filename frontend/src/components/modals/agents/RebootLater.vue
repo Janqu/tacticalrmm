@@ -1,39 +1,38 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="dialog-plugin" style="min-width: 30vw">
-      <q-bar>
-        Schedule reboot on {{ agent.hostname }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <CardContent>
-        <q-input
-          type="datetime-local"
-          dense
-          label="Reboot time"
-          stack-label
-          filled
-          v-model="state.datetime"
-          hint="Uses the agent's local time zone"
-        />
-      </CardContent>
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="scheduleReboot">Schedule Reboot</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+  <Card class="dialog-plugin" style="min-width: 30vw">
+    <q-bar>
+      Schedule reboot on {{ agent.hostname }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <CardContent>
+      <q-input
+        type="datetime-local"
+        dense
+        label="Reboot time"
+        stack-label
+        filled
+        v-model="state.datetime"
+        hint="Uses the agent's local time zone"
+      />
+    </CardContent>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="scheduleReboot">Schedule Reboot</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, date } from "quasar";
+import { useQuasar, date } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { scheduleAgentReboot } from "@/api/agents";
 import { formatDateInputField } from "@/utils/format";
 import Card from "@/components/ui/Card.vue";
@@ -50,13 +49,13 @@ export default {
  CardContent, CardFooter,
  Card, Tooltip },
   name: "RebootLater",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     agent: !Object,
   },
   setup(props) {
-    // setup quasar dialog plugin
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog host
+    const { onDialogHide, onDialogOK } = useDialogComponent();
     const $q = useQuasar();
 
     // setup reboot later logic
@@ -92,8 +91,7 @@ export default {
       // methods
       scheduleReboot,
 
-      // quasar dialog
-      dialogRef,
+      // dialog host
       onDialogHide,
     };
   },

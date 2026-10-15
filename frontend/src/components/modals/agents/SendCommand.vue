@@ -1,20 +1,14 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    @hide="onDialogHide"
-    persistent
-    @keydown.esc="onDialogHide"
-  >
-    <Card class="q-dialog-plugin" :style="{ 'min-width': ret || streamOutput ? '70vw' : '40vw' }">
-      <q-bar>
-        Send command on {{ agent.hostname }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card class="q-dialog-plugin" :style="{ 'min-width': ret || streamOutput ? '70vw' : '40vw' }">
+    <q-bar>
+      Send command on {{ agent.hostname }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
       <q-form @submit="submit">
         <CardHeader>
           <p>Shell</p>
@@ -96,7 +90,7 @@
         <CardFooter class="justify-between">
           <q-toggle v-model="useStreaming" label="Stream Output" />
           <div>
-            <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
+            <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
             <UiButton variant="ghost" :loading="loading" type="submit">Send</UiButton>
           </div>
         </CardFooter>
@@ -120,15 +114,14 @@
           />
         </CardFooter>
       </q-form>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, nextTick } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { sendAgentCommand } from "@/api/agents";
 import { cmdPlaceholder } from "@/composables/agents";
 import { runAsUserToolTip } from "@/constants/constants";
@@ -157,12 +150,12 @@ export default {
     CommandStream,
   
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     agent: !Object,
   },
   setup(props) {
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    const { onDialogHide } = useDialogComponent();
 
     const state = ref({
       shell: props.agent.plat === "windows" ? "cmd" : "/bin/bash",
@@ -208,7 +201,6 @@ export default {
 
     return {
       // reactive data
-      dialogRef,
       onDialogHide,
       state,
       loading,

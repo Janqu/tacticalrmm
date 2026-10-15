@@ -5,72 +5,71 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 400px">
-      <q-bar>
-        Report Asset Select
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card>
+    <q-bar>
+      Report Asset Select
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-      <CardHeader class="q-gutter-sm">
-        <q-radio dense v-model="imageType" val="link" label="Link" />
-        <q-radio dense v-model="imageType" val="asset" label="Report Asset" />
-      </CardHeader>
+    <CardHeader class="q-gutter-sm">
+      <q-radio dense v-model="imageType" val="link" label="Link" />
+      <q-radio dense v-model="imageType" val="asset" label="Report Asset" />
+    </CardHeader>
 
-      <CardContent v-if="imageType === 'link'">
-        <q-input
-          v-model="linkText"
-          label="Text"
-          dense
-          outlined
-          class="q-pb-sm"
-        />
-        <q-input v-model="linkUrl" label="Url" dense outlined class="q-pb-sm" />
-        <q-input v-model="output" label="Output" readonly dense />
-      </CardContent>
-      <CardContent v-if="imageType === 'asset'" style="max-height: 50vh" class="scroll">
-        <div v-if="tree.length === 0">
-          No Report Assets found. Go to Reporting Manager and use the Report
-          Assets button to upload
-        </div>
-        <q-tree
-          v-else
-          ref="qtree"
-          :nodes="tree"
-          v-model:selected="selected"
-          node-key="path"
-          label-key="name"
-          dense
-          default-expand-all
-        />
-      </CardContent>
-      <CardFooter v-if="imageType === 'asset'">
-        <q-input
-          v-model="output"
-          label="Selected"
-          readonly
-          dense
-          class="q-pb-sm"
-        />
-      </CardFooter>
-      <CardFooter>
-        <q-space />
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" @click="onDialogOK(output)">Select</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardContent v-if="imageType === 'link'">
+      <q-input
+        v-model="linkText"
+        label="Text"
+        dense
+        outlined
+        class="q-pb-sm"
+      />
+      <q-input v-model="linkUrl" label="Url" dense outlined class="q-pb-sm" />
+      <q-input v-model="output" label="Output" readonly dense />
+    </CardContent>
+    <CardContent v-if="imageType === 'asset'" style="max-height: 50vh" class="scroll">
+      <div v-if="tree.length === 0">
+        No Report Assets found. Go to Reporting Manager and use the Report
+        Assets button to upload
+      </div>
+      <q-tree
+        v-else
+        ref="qtree"
+        :nodes="tree"
+        v-model:selected="selected"
+        node-key="path"
+        label-key="name"
+        dense
+        default-expand-all
+      />
+    </CardContent>
+    <CardFooter v-if="imageType === 'asset'">
+      <q-input
+        v-model="output"
+        label="Selected"
+        readonly
+        dense
+        class="q-pb-sm"
+      />
+    </CardFooter>
+    <CardFooter>
+      <q-space />
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" @click="onDialogOK(output)">Select</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { type QTree, type QTreeNode, useDialogPluginComponent } from "quasar";
+import { type QTree, type QTreeNode } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { fetchAllReportAssets } from "../api/reporting";
 
 import { ReportTemplateType } from "../types/reporting";
@@ -84,10 +83,10 @@ import UiButton from "@/components/ui/Button.vue";
 const props = defineProps<{ templateType: ReportTemplateType }>();
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog host setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const tree = ref([] as QTreeNode<unknown>[]);
 

@@ -515,8 +515,8 @@ export default {
     }
 
     function showSendCommand(agent) {
-      $q.dialog({
-        component: SendCommand,
+      openDialog(SendCommand, {
+        persistent: true,
         componentProps: {
           agent: agent,
         },
@@ -524,8 +524,8 @@ export default {
     }
 
     function showRunScript(agent, script = undefined) {
-      $q.dialog({
-        component: RunScript,
+      openDialog(RunScript, {
+        persistent: true,
         componentProps: {
           agent,
           script,
@@ -625,8 +625,7 @@ export default {
     }
 
     function showRebootLaterModal(agent) {
-      $q.dialog({
-        component: RebootLater,
+      openDialog(RebootLater, {
         componentProps: {
           agent: agent,
         },
@@ -702,8 +701,7 @@ export default {
     }
 
     function showAgentRecovery(agent) {
-      $q.dialog({
-        component: AgentRecovery,
+      openDialog(AgentRecovery, {
         componentProps: {
           agent: agent,
         },

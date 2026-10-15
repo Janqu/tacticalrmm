@@ -5,38 +5,36 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 400px">
-      <q-bar>
-        Data Query Select
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <CardContent>
-        <tactical-dropdown
-          v-model="selectedQuery"
-          :options="queryOptions"
-          label="Data Queries"
-          outlined
-        />
-      </CardContent>
-      <CardFooter>
-        <q-space />
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="submit">Select</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+  <Card>
+    <q-bar>
+      Data Query Select
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <CardContent>
+      <tactical-dropdown
+        v-model="selectedQuery"
+        :options="queryOptions"
+        label="Data Queries"
+        outlined
+      />
+    </CardContent>
+    <CardFooter>
+      <q-space />
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="submit">Select</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, computed, onMounted } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSharedReportDataQueries } from "../api/reporting";
 import { notifyError } from "@/utils/notify";
 
@@ -49,13 +47,13 @@ import CardFooter from "@/components/ui/CardFooter.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const props = defineProps<{ dataSources?: any }>();
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog host setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const { reportDataQueries, getReportDataQueries } = useSharedReportDataQueries;
 

@@ -1,12 +1,8 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    @hide="onDialogHide"
-    persistent
-    @keydown.esc="onDialogHide"
-    :maximized="maximized"
+  <Card
+    class="dialog-plugin"
+    :style="maximized ? 'width: 96vw; height: 94vh' : 'min-width: 60vw'"
   >
-    <Card class="dialog-plugin" style="min-width: 60vw">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <Terminal class="h-4 w-4" />
         <span class="text-base font-semibold tracking-tight">
@@ -31,7 +27,7 @@
         >
           <Maximize2 class="h-4 w-4" />
         </UiButton>
-        <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
+        <UiButton variant="ghost" size="icon" aria-label="Close" @click="onDialogHide">
           <X class="h-4 w-4" />
         </UiButton>
       </div>
@@ -170,7 +166,7 @@
           />
         </CardContent>
         <CardFooter class="px-4 py-4 justify-end">
-          <UiButton variant="ghost" type="button" v-close-popup>
+          <UiButton variant="ghost" type="button" @click="onDialogHide">
             Cancel
           </UiButton>
           <UiButton variant="brand" type="submit" :disabled="loading">
@@ -214,14 +210,14 @@
           </CardFooter>
         </CardContent>
       </q-form>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { computed, ref, watch } from "vue";
-import { useDialogPluginComponent, openURL } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
+import { openURL } from "quasar";
 import { Terminal, X, Minimize2, Maximize2, Loader2 } from "lucide-vue-next";
 import { useScriptDropdown } from "@/composables/scripts";
 import { useCustomFieldDropdown } from "@/composables/core";
@@ -258,7 +254,7 @@ const outputOptions = [
 ];
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // props
 const props = defineProps<{
@@ -266,8 +262,8 @@ const props = defineProps<{
   script?: number;
 }>();
 
-// setup quasar dialog plugin
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+// setup dialog host
+const { onDialogHide } = useDialogComponent();
 
 // setup dropdowns
 const {

@@ -5,49 +5,47 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 80vw">
-      <q-bar>
-        Insert Table
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <CardHeader>
-        <q-option-group
-          v-model="tableType"
-          :options="tableTypeOptions"
-          dense
-          inline
-        />
-      </CardHeader>
-      <CardContent v-if="tableType === 'variables'">
-        <q-select
-          v-model="source"
-          :options="arrayOptions"
-          outlined
-          dense
-          label="Data Source"
-        />
-      </CardContent>
-      <CardFooter style="max-height: 60vh" class="scroll">
-        <q-input v-model="output" filled type="textarea" autogrow />
-      </CardFooter>
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
-        <UiButton variant="ghost" @click="insert">Insert</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+  <Card>
+    <q-bar>
+      Insert Table
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <CardHeader>
+      <q-option-group
+        v-model="tableType"
+        :options="tableTypeOptions"
+        dense
+        inline
+      />
+    </CardHeader>
+    <CardContent v-if="tableType === 'variables'">
+      <q-select
+        v-model="source"
+        :options="arrayOptions"
+        outlined
+        dense
+        label="Data Source"
+      />
+    </CardContent>
+    <CardFooter style="max-height: 60vh" class="scroll">
+      <q-input v-model="output" filled type="textarea" autogrow />
+    </CardFooter>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" @click="insert">Insert</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSharedReportTemplates } from "../api/reporting";
 import { capitalize } from "@/utils/format";
 import Card from "@/components/ui/Card.vue";
@@ -57,12 +55,12 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 const { variableAnalysis } = useSharedReportTemplates;
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog host setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const tableTypeOptions = [
   { value: "blank", label: "Blank" },
