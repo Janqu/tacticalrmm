@@ -84,8 +84,7 @@
 // composition imports
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import { fetchClients, removeClient } from "@/api/clients";
 import { notifySuccess } from "@/utils/notify";
 
@@ -94,6 +93,7 @@ import ClientsForm from "@/components/clients/ClientsForm.vue";
 import SitesForm from "@/components/clients/SitesForm.vue";
 import DeleteClient from "@/components/clients/DeleteClient.vue";
 import SitesTable from "@/components/clients/SitesTable.vue";
+import AreYouSureDialog from "@/components/ui/AreYouSureDialog.vue";
 import Card from "@/components/ui/Card.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import { Pencil, Trash2, Plus } from "lucide-vue-next"
@@ -122,12 +122,12 @@ export default {
     Trash2,
 
     Pencil,
+    AreYouSureDialog,
     Card, Tooltip },
   name: "ClientsManager",
   emits: ["ok", "hide"],
   setup() {
-    // setup quasar dialog
-    const $q = useQuasar();
+    // setup dialog
     const { onDialogHide } = useDialogComponent();
 
     // clients manager logic
@@ -143,8 +143,7 @@ export default {
     function showClientDeleteModal(client) {
       // agents are still assigned to client. Need to open modal to select which site to move to
       if (client.agent_count > 0) {
-        $q.dialog({
-          component: DeleteClient,
+        openDialog(DeleteClient, {
           componentProps: {
             object: client,
             type: "client",
@@ -153,11 +152,12 @@ export default {
 
         // can delete the client since there are no agents
       } else {
-        $q.dialog({
-          title: "Are you sure?",
-          message: `Delete client: ${client.name}.`,
-          cancel: true,
-          ok: { label: "Delete", color: "negative" },
+        openDialog(AreYouSureDialog, {
+          componentProps: {
+            title: "Are you sure?",
+            message: `Delete client: ${client.name}.`,
+            okLabel: "Delete",
+          },
         }).onOk(async () => {
           loading.value = true;
           try {
@@ -173,8 +173,7 @@ export default {
     }
 
     function showEditClient(client) {
-      $q.dialog({
-        component: ClientsForm,
+      openDialog(ClientsForm, {
         componentProps: {
           client: client,
         },
@@ -182,14 +181,12 @@ export default {
     }
 
     function showAddClient() {
-      $q.dialog({
-        component: ClientsForm,
+      openDialog(ClientsForm, {
       }).onOk(getClients);
     }
 
     function showAddSite(client) {
-      $q.dialog({
-        component: SitesForm,
+      openDialog(SitesForm, {
         componentProps: {
           client: client.id,
         },
@@ -197,8 +194,7 @@ export default {
     }
 
     function showSitesTable(client) {
-      $q.dialog({
-        component: SitesTable,
+      openDialog(SitesTable, {
         componentProps: {
           client: client,
         },

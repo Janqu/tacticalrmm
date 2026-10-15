@@ -1,54 +1,52 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 40vw">
-      <q-bar>
-        {{ !!client ? `Editing ${client.name}` : "Adding Client" }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <q-form @submit="submit">
-        <CardHeader>
-          <q-input
-            outlined
-            dense
-            v-model="state.name"
-            label="Name"
-            :rules="[(val) => (val && val.length > 0) || '*Required']"
-          />
-        </CardHeader>
-        <CardContent v-if="!client">
-          <q-input
-            :rules="[(val) => !!val || '*Required']"
-            outlined
-            dense
-            v-model="site.name"
-            label="Default first site"
-          />
-        </CardContent>
+  <Card class="q-dialog-plugin" style="width: 40vw">
+    <q-bar>
+      {{ !!client ? `Editing ${client.name}` : "Adding Client" }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <form @submit.prevent="submit">
+      <CardHeader>
+        <q-input
+          outlined
+          dense
+          v-model="state.name"
+          label="Name"
+          :rules="[(val) => (val && val.length > 0) || '*Required']"
+        />
+      </CardHeader>
+      <CardContent v-if="!client">
+        <q-input
+          :rules="[(val) => !!val || '*Required']"
+          outlined
+          dense
+          v-model="site.name"
+          label="Default first site"
+        />
+      </CardContent>
 
-        <div class="q-pl-sm text-h6" v-if="customFields.length > 0">
-          Custom Fields
-        </div>
-        <CardFooter v-for="field in customFields" :key="field.id">
-          <CustomField v-model="custom_fields[field.name]" :field="field" />
-        </CardFooter>
-        <CardFooter class="justify-end">
-          <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-          <UiButton variant="ghost" :loading="loading" type="submit">Save</UiButton>
-        </CardFooter>
-      </q-form>
-    </Card>
-  </q-dialog>
+      <div class="q-pl-sm text-h6" v-if="customFields.length > 0">
+        Custom Fields
+      </div>
+      <CardFooter v-for="field in customFields" :key="field.id">
+        <CustomField v-model="custom_fields[field.name]" :field="field" />
+      </CardFooter>
+      <CardFooter class="justify-end">
+        <UiButton variant="ghost" type="button" @click="onDialogHide">Cancel</UiButton>
+        <UiButton variant="ghost" :loading="loading" type="submit">Save</UiButton>
+      </CardFooter>
+    </form>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, onMounted } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { fetchClient, saveClient, editClient } from "@/api/clients";
 import { fetchCustomFields } from "@/api/core";
 import { formatCustomFields } from "@/utils/format";
@@ -65,7 +63,7 @@ import UiButton from "@/components/ui/Button.vue";
 
 export default {
   name: "ClientsForm",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   components: {
 
 
@@ -83,8 +81,8 @@ export default {
     client: Object,
   },
   setup(props) {
-    // setup quasar dialog
-    const { dialogRef, onDialogOK, onDialogHide } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogOK, onDialogHide } = useDialogComponent();
 
     // clients form logic
     const state = !!props.client
@@ -157,8 +155,7 @@ export default {
       // methods
       submit,
 
-      // quasar dialog
-      dialogRef,
+      // dialog plugin
       onDialogHide,
     };
   },

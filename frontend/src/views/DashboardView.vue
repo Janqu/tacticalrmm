@@ -445,6 +445,8 @@ import IntegrationsContextMenu from "@/components/ui/IntegrationsContextMenu.vue
 import Tooltip from "@/components/ui/Tooltip.vue";
 
 import { removeClient, removeSite } from "@/api/clients";
+import { openDialog } from "@/composables/dialog";
+import AreYouSureDialog from "@/components/ui/AreYouSureDialog.vue";
 import { useClientsStore, useAgentsStore, useDashboardStore, useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
@@ -629,7 +631,8 @@ export default {
     SubTableTabs,
     InstallAgent,
     IntegrationsContextMenu,
-  
+    AreYouSureDialog,
+
     Tooltip,},
   // allow child components to refresh table
   provide() {
@@ -837,14 +840,11 @@ export default {
         .onOk(() => useClientsStore().loadTree());
     },
     showAddSiteModal(node) {
-      this.$q
-        .dialog({
-          component: SitesForm,
-          componentProps: {
-            client: node.id,
-          },
-        })
-        .onOk(() => useClientsStore().loadTree());
+      openDialog(SitesForm, {
+        componentProps: {
+          client: node.id,
+        },
+      }).onOk(() => useClientsStore().loadTree());
     },
     showEditModal(node) {
       let props = {};
@@ -854,50 +854,43 @@ export default {
         props.site = { id: node.id, name: node.label, client: node.client };
       }
 
-      this.$q
-        .dialog({
-          component: node.children ? ClientsForm : SitesForm,
-          componentProps: node.children
-            ? { client: node.client }
-            : { site: node.site },
-        })
-        .onOk(() => useClientsStore().loadTree());
+      openDialog(node.children ? ClientsForm : SitesForm, {
+        componentProps: node.children
+          ? { client: node.client }
+          : { site: node.site },
+      }).onOk(() => useClientsStore().loadTree());
     },
     showDeleteModal(node) {
       if (
         (node.children && node.client.agent_count > 0) ||
         (!node.children && node.site.agent_count > 0)
       ) {
-        this.$q
-          .dialog({
-            component: DeleteClient,
-            componentProps: {
-              object: node.children ? node.client : node.site,
-              type: node.children ? "client" : "site",
-            },
-          })
-          .onOk(this.clearTreeSelected);
+        openDialog(DeleteClient, {
+          componentProps: {
+            object: node.children ? node.client : node.site,
+            type: node.children ? "client" : "site",
+          },
+        }).onOk(this.clearTreeSelected);
       } else {
-        this.$q
-          .dialog({
+        openDialog(AreYouSureDialog, {
+          componentProps: {
             title: "Are you sure?",
             message: `Delete ${node.children ? "client" : "site"}: ${node.label}.`,
-            cancel: true,
-            ok: { label: "Delete", color: "negative" },
-          })
-          .onOk(async () => {
-            this.$q.loading.show();
-            try {
-              const result = node.children
-                ? await removeClient(node.id)
-                : await removeSite(node.id);
-              this.notifySuccess(result);
-              this.clearTreeSelected();
-            } catch (e) {
-              console.error(e);
-            }
-            this.$q.loading.hide();
-          });
+            okLabel: "Delete",
+          },
+        }).onOk(async () => {
+          this.$q.loading.show();
+          try {
+            const result = node.children
+              ? await removeClient(node.id)
+              : await removeSite(node.id);
+            this.notifySuccess(result);
+            this.clearTreeSelected();
+          } catch (e) {
+            console.error(e);
+          }
+          this.$q.loading.hide();
+        });
       }
     },
     showInstallAgent(node) {

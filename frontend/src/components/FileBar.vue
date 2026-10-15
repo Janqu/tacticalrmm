@@ -388,18 +388,12 @@ export default {
       );
     },
     showAddClientModal() {
-      this.$q
-        .dialog({
-          component: ClientsForm,
-        })
-        .onOk(() => useClientsStore().loadTree());
+      openDialog(ClientsForm, {
+      }).onOk(() => useClientsStore().loadTree());
     },
     showAddSiteModal() {
-      this.$q
-        .dialog({
-          component: SitesForm,
-        })
-        .onOk(() => useClientsStore().loadTree());
+      openDialog(SitesForm, {
+      }).onOk(() => useClientsStore().loadTree());
     },
     showPermissionsManager() {
       openDialog(PermissionsManager);

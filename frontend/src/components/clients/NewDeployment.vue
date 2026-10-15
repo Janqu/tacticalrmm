@@ -1,77 +1,75 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 40vw">
-      <q-bar>
-        Add Deployment
-        <q-space />
-        <Tooltip>
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <CardHeader>
-        <tactical-dropdown
-          :rules="[(val) => !!val || '*Required']"
-          outlined
-          label="Site"
-          v-model="state.site"
-          :options="siteOptions"
-          mapOptions
-          filterable
-        />
-      </CardHeader>
-      <CardContent>
-        <div class="q-pl-sm">Agent Type</div>
-        <q-radio
-          v-model="state.agenttype"
-          val="server"
-          label="Server"
-          @update:model-value="power = false"
-        />
-        <q-radio
-          v-model="state.agenttype"
-          val="workstation"
-          label="Workstation"
-        />
-      </CardContent>
-      <CardContent>
-        <q-input
-          type="datetime-local"
-          dense
-          label="Expiry"
-          stack-label
-          filled
-          v-model="state.expires"
-        />
-      </CardContent>
-      <CardContent class="q-gutter-sm">
-        <q-checkbox v-model="state.rdp" dense label="Enable RDP" />
-        <q-checkbox v-model="state.ping" dense label="Enable Ping" />
-        <q-checkbox
-          v-model="state.power"
-          dense
-          v-show="state.agenttype === 'workstation'"
-          label="Disable sleep/hibernate"
-        />
-      </CardContent>
-      <CardFooter>
-        <div class="q-pl-sm">Arch</div>
-        <q-radio v-model="state.goarch" :val="GOARCH_AMD64" label="64 bit" />
-        <q-radio v-model="state.goarch" :val="GOARCH_i386" label="32 bit" />
-      </CardFooter>
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" @click="submit">Create</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+  <Card style="width: 40vw">
+    <q-bar>
+      Add Deployment
+      <q-space />
+      <Tooltip>
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <CardHeader>
+      <tactical-dropdown
+        :rules="[(val) => !!val || '*Required']"
+        outlined
+        label="Site"
+        v-model="state.site"
+        :options="siteOptions"
+        mapOptions
+        filterable
+      />
+    </CardHeader>
+    <CardContent>
+      <div class="q-pl-sm">Agent Type</div>
+      <q-radio
+        v-model="state.agenttype"
+        val="server"
+        label="Server"
+        @update:model-value="power = false"
+      />
+      <q-radio
+        v-model="state.agenttype"
+        val="workstation"
+        label="Workstation"
+      />
+    </CardContent>
+    <CardContent>
+      <q-input
+        type="datetime-local"
+        dense
+        label="Expiry"
+        stack-label
+        filled
+        v-model="state.expires"
+      />
+    </CardContent>
+    <CardContent class="q-gutter-sm">
+      <q-checkbox v-model="state.rdp" dense label="Enable RDP" />
+      <q-checkbox v-model="state.ping" dense label="Enable Ping" />
+      <q-checkbox
+        v-model="state.power"
+        dense
+        v-show="state.agenttype === 'workstation'"
+        label="Disable sleep/hibernate"
+      />
+    </CardContent>
+    <CardFooter>
+      <div class="q-pl-sm">Arch</div>
+      <q-radio v-model="state.goarch" :val="GOARCH_AMD64" label="64 bit" />
+      <q-radio v-model="state.goarch" :val="GOARCH_i386" label="32 bit" />
+    </CardFooter>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" type="button" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" @click="submit">Create</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref } from "vue";
-import { useDialogPluginComponent, date } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSiteDropdown } from "@/composables/clients";
 import { saveDeployment } from "@/api/clients";
 import { notifySuccess } from "@/utils/notify";
@@ -104,10 +102,10 @@ export default {
     TacticalDropdown,
   
     Tooltip,},
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   setup() {
-    // setup quasar dialog
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // setup site dropdown
     const { siteOptions } = useSiteDropdown(true);
@@ -115,7 +113,7 @@ export default {
     // add deployment logic
     const state = ref({
       site: null,
-      expires: formatDateInputField(date.addToDate(Date.now(), { days: 30 })),
+      expires: formatDateInputField(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
       agenttype: "server",
       power: false,
       rdp: false,
@@ -154,8 +152,7 @@ export default {
       // methods
       submit,
 
-      // quasar dialog
-      dialogRef,
+      // dialog plugin
       onDialogHide,
 
       // constants

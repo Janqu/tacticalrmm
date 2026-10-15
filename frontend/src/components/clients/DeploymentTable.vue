@@ -61,7 +61,7 @@
 import { ref, computed, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar, copyToClipboard } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import { fetchDeployments, removeDeployment } from "@/api/clients";
 import { notifySuccess } from "@/utils/notify";
 import { getBaseUrl } from "@/boot/axios";
@@ -175,8 +175,7 @@ export default {
     }
 
     function showAddDeployment() {
-      $q.dialog({
-        component: NewDeployment,
+      openDialog(NewDeployment, {
       }).onOk(getDeployments);
     }
 
