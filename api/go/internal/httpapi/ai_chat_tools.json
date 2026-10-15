@@ -1,0 +1,1506 @@
+[
+  {
+    "name": "list_clients",
+    "description": "List clients and their sites, with agent counts and failing check counts.\n\nUse this to turn a company or location name into the client_id / site_id that\nlist_agents and list_alerts take.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_alerts",
+    "description": "List alerts newest first, by default only unresolved and unsnoozed ones.\n\nThe quickest way to find out what is currently broken, across the whole fleet or\nfor one client. severity entries are \"info\", \"warning\" or \"error\".",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 365
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "client_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "include_resolved": {
+          "type": "boolean",
+          "default": false
+        },
+        "limit": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_snmp_devices",
+    "description": "List SNMP devices (printers, UPS, switches) with their status and last contact.\n\nThese have no agent; an agent at the same site polls them. last_error tells you\nwhy a device is not answering.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_snmp_readings",
+    "description": "Read the measurement history of an SNMP device, for trends like toner over time.\n\nOmit metric to get every metric the device reports.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "metric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "days": {
+          "type": "integer",
+          "default": 7,
+          "minimum": 1,
+          "maximum": 365
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_agents",
+    "description": "List managed devices with a summary of each.\n\nmonitoring_type is \"server\" or \"workstation\". search matches a substring of the\nhostname, case insensitively. Returns agent_id, which every other tool needs.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "site_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "monitoring_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_agent",
+    "description": "Get hardware, OS and network detail for one device.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ping_agent",
+    "description": "Check whether a device is currently reachable. Cheap; use before long commands.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_processes",
+    "description": "List running processes on a device, heaviest CPU consumers first.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "limit": {
+          "type": "integer",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_services",
+    "description": "List Windows services on a device with their current state.\n\nA Windows server has several hundred services, so filter rather than listing them\nall. status is \"running\" or \"stopped\"; search matches the service or display name.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_checks",
+    "description": "List the monitoring checks on a device and whether they currently pass.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_event_log",
+    "description": "Read a Windows event log from a device, newest entries first.\n\nlog_type is \"Application\", \"System\" or \"Security\". event_type filters on \"error\",\n\"warning\" or \"information\", and is usually what you want. Keep days small; the\nSecurity log is huge and can take minutes to collect.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "log_type": {
+          "type": "string",
+          "default": "Application",
+          "pattern": "^[^/\\\\?#\\x00-\\x1f]+$"
+        },
+        "days": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 365
+        },
+        "event_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_software",
+    "description": "List software installed on a device.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_windows_updates",
+    "description": "List Windows updates known for a device, including pending ones.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_pending_actions",
+    "description": "List actions queued for a device that have not completed yet.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_agent_history",
+    "description": "Show recent commands and scripts run on a device, newest first.\n\nUseful for finding out what has already been tried before acting.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "limit": {
+          "type": "integer",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_scripts",
+    "description": "List saved scripts available to run. Returns the id that run_script needs.\n\nsearch matches a substring of the name or description, case insensitively.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_script",
+    "description": "Read one saved script, including its script_body.\n\nlist_scripts leaves the body out. Fetch it here before editing a script with\nsave_script, so the update keeps what it is not meant to change.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "script_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_automation_policies",
+    "description": "Automation Manager: list policies, activation, enforcement and patch settings.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_automation_policy",
+    "description": "Read a policy with its checks, scheduled tasks and affected assignments.\n\nRead this before editing: policy changes can affect many agents.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "policy_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_automation_overview",
+    "description": "Show server/workstation policy assignments for clients and sites.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_automation_policy",
+    "description": "Create or partially update an Automation Manager policy.\n\ndata fields: name, desc, active, enforced, alert_template (ID or null),\nexcluded_agents/sites/clients (lists of database IDs). Creating requires name;\noptional copyId copies checks and tasks from another policy. Existing fields\nomitted from data stay unchanged. Read get_automation_policy before editing.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_automation_policy",
+    "description": "Delete a policy and its policy checks/tasks. Inspect related assignments first.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "policy_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_automation_item",
+    "description": "Read a check/task definition, or its per-agent policy results with status=true.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "check",
+            "task"
+          ]
+        },
+        "item_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "kind",
+        "item_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_automation_item",
+    "description": "Create or partially update a policy check or scheduled task.\n\nRead get_automation_item first when editing. Creation needs policy (ID).\nChecks need check_type and type-specific fields (e.g. disk/threshold).\nTasks need name, task_type and actions: [{type: \"script\", script: ID,\nscript_args: [], timeout: 90}] or [{type: \"cmd\", command: \"whoami\",\nshell: \"powershell\", timeout: 90}]. Scheduled types also need run_time_date\nand interval fields. Include task_type when changing scheduling fields;\notherwise the API ignores them. Use enabled=false to disable a task.\nThe backend validates fields; a policy change propagates to its agents.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "check",
+            "task"
+          ]
+        },
+        "data": {
+          "type": "object"
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_automation_item",
+    "description": "Delete a check/task, including its deployment through the policy.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "check",
+            "task"
+          ]
+        },
+        "item_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "item_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_automation_task",
+    "description": "Run a saved task on one explicitly selected agent; does not run fleet-wide.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "task_id",
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_alert_templates",
+    "description": "Alerts Manager: list notification templates and their settings.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_alert_template",
+    "description": "Read all template fields and its policy/client/site assignments before editing.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "template_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_alert_template",
+    "description": "Create or partially update an Alerts Manager template.\n\nCreation requires name. Use field names returned by get_alert_template;\ndata may include matrix_channels (channel IDs), email/SMS settings and\ncheck/task/agent notification rules. Omitted fields stay unchanged, null\nexplicitly clears nullable fields. Changes affect every assigned resource.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "template_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_alert_template",
+    "description": "Delete an alert template. Inspect its related assignments first.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "template_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_alert",
+    "description": "Read one alert's full details, status and timestamps.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "alert_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "alert_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_alert",
+    "description": "Resolve, snooze or unsnooze an alert. Snoozing requires positive snooze_days.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "alert_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "resolve",
+            "snooze",
+            "unsnooze"
+          ]
+        },
+        "snooze_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "alert_id",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_command",
+    "description": "Run a shell command on a device and return its output.\n\nshell must match the platform: \"powershell\" or \"cmd\" on Windows, \"bash\" on Linux\nand macOS. Check the agent's \"plat\" field first. timeout is in seconds.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "command": {
+          "type": "string"
+        },
+        "shell": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 300
+        },
+        "run_as_user": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "agent_id",
+        "command",
+        "shell"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_script",
+    "description": "Run a saved script on a device and wait for the result.\n\nGet script_id from list_scripts. env_vars entries are \"KEY=VALUE\" strings.\nReturns stdout, stderr, retcode and execution_time.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "script_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "env_vars": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timeout": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 300
+        },
+        "run_as_user": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "agent_id",
+        "script_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_script_code",
+    "description": "Run ad-hoc script code on a device without saving it as a script.\n\nPrefer this over run_command whenever the logic needs more than one line. shell is\n\"powershell\", \"cmd\", \"python\", \"shell\" (posix sh), \"nushell\" or \"deno\" — note these\nnames differ from run_command's, which uses \"bash\" rather than \"shell\".\nReturns stdout, stderr, retcode and execution_time.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "code": {
+          "type": "string"
+        },
+        "shell": {
+          "type": "string",
+          "default": "powershell"
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "env_vars": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timeout": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 300
+        },
+        "run_as_user": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "agent_id",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_script",
+    "description": "Save a script to the script library: creates one, or updates it with script_id.\n\nUse this for logic that has to be run again later or on many devices; run_script_code\nstays the right tool for a one-off. Creating needs name, script_body and shell.\nUpdating merges only the fields passed here into the existing script, so read it with\nget_script first and resend anything that must survive; community (built in) scripts\naccept no change but favorite and hidden.\n\nshell is \"powershell\", \"cmd\", \"python\", \"shell\" (posix sh), \"nushell\" or \"deno\".\nargs are the default arguments run_script passes, env_vars entries are \"KEY=VALUE\"\nstrings, and run_as_user runs the script as the logged on user instead of the\nagent's system account. supported_platforms limits it to e.g. [\"windows\"];\nleft empty the script offers itself on every platform.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "script_body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "script_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "default_timeout": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "env_vars": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "supported_platforms": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run_as_user": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "syntax": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "favorite": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "hidden": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_snmp_device",
+    "description": "Register an SNMP device (printer, UPS, switch) at a site.\n\ndevice_type is \"printer\", \"ups\", \"switch\", \"firewall\", \"nas\", \"server\" or \"other\". Get\nsite_id from list_clients. Run discover_snmp_device first and base metric_map on\nits suggestion rather than inventing OIDs; leaving metric_map empty falls back to\na generic profile that works but may miss vendor specific supplies.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "site_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "device_type": {
+          "type": "string",
+          "default": "printer"
+        },
+        "community": {
+          "type": "string",
+          "default": "public"
+        },
+        "port": {
+          "type": "integer",
+          "default": 161,
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "metric_map": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "site_id",
+        "name",
+        "ip"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_snmp_device",
+    "description": "Change an SNMP device. Only the fields you pass are touched.\n\nMainly for correcting a metric_map after discovery. Note that metric_map is\nreplaced wholesale, not merged, so send the complete map.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "device_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "community": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "offline_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "minimum": 1
+        },
+        "metric_map": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "discover_snmp_device",
+    "description": "Walk an SNMP device from a probe agent and report what it actually exposes.\n\nRun this before create_snmp_device for any model you have not seen. agent_id must\nbe an online agent on the same network as the device. Returns the decoded supplies\nwith their colorant and fill level, a suggested metric_map, and the raw OIDs.\n\nTreat the suggestion as a starting point: check that each supply's percentage is\nplausible against what the device's own display shows before relying on it.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "community": {
+          "type": "string",
+          "default": "public"
+        },
+        "port": {
+          "type": "integer",
+          "default": 161,
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "agent_id",
+        "ip"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scan_snmp_subnet",
+    "description": "Sweep a subnet from a probe agent for SNMP-speaking devices, up to a /22.\n\nEach responder comes back with its IP and sysDescr/sysName; HPE iLO and Dell\niDRAC management cards are recognized automatically and get \"device_type\":\n\"server\" plus a \"vendor\" hint (\"ilo\" or \"idrac\") so they can be registered\nstraight away. Use create_snmp_device for the ones worth monitoring, and for\na recognized vendor pass its metric_map from list_snmp_device_presets rather\nthan inventing OIDs; for anything else run discover_snmp_device first.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "cidr": {
+          "type": "string"
+        },
+        "community": {
+          "type": "string",
+          "default": "public"
+        },
+        "port": {
+          "type": "integer",
+          "default": 161,
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "agent_id",
+        "cidr"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_snmp_device_presets",
+    "description": "List saved metric_map/thresholds presets, optionally filtered by device_type.\n\nA preset was saved from a device that was already discovered, so it can be\napplied to every later device of the same model without guessing OIDs again -\nthe escape hatch for vendors (QNAP, firewalls) whose MIB varies too much per\nmodel for a safe built-in default.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "kill_process",
+    "description": "Terminate a process on a device by its pid.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "agent_id",
+        "pid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "control_service",
+    "description": "Start, stop or restart a Windows service on a device.\n\naction is \"start\", \"stop\" or \"restart\". service_name is the short name from\nlist_services, not the display name.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "service_name": {
+          "type": "string",
+          "pattern": "^[^/\\\\?#\\x00-\\x1f]+$"
+        },
+        "action": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "service_name",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_checks",
+    "description": "Force all monitoring checks on a device to run now.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "reboot_agent",
+    "description": "Reboot a device immediately. Confirm with the user before calling this.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

@@ -1,0 +1,19 @@
+[
+  "\\bformat\\s+[a-z]:",
+  "\\bmkfs(\\.\\w+)?\\b",
+  "\\bdiskpart\\b",
+  "\\bclear-disk\\b",
+  "\\bremove-partition\\b",
+  "\\bdd\\s+.*\\bif=/dev/(zero|random|urandom)\\b.*\\bof=/dev/",
+  "\\bwipefs\\b",
+  "\\bsdelete\\b",
+  "\\bshred\\b.*/dev/",
+  "\\brm\\s+(-[a-z]*\\s+)*-[a-z]*r[a-z]*f?[a-z]*\\s+(--no-preserve-root\\s+)?(/|/\\*|~|~/\\*)(\\s|$)",
+  "\\bremove-item\\b.*-recurse\\b.*-force\\b.*[a-z]:\\\\\\s*(\\*)?\\s*($|-)",
+  "\\bdel\\s+(/[a-z]\\s+)*[a-z]:\\\\\\\\?\\*",
+  "\\brmdir\\s+/s\\s+/q\\s+[a-z]:\\\\",
+  "\\bvssadmin\\b.*\\bdelete\\b.*\\bshadows\\b",
+  "\\bwbadmin\\b.*\\bdelete\\b.*\\b(catalog|backup)\\b",
+  "\\bbcdedit\\b.*\\brecoveryenabled\\b.*\\bno\\b",
+  "\\bcipher\\b\\s+/w\\b"
+]

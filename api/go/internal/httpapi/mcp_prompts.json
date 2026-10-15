@@ -1,0 +1,58 @@
+[
+  {
+    "name": "triage_device",
+    "title": "Triage a device",
+    "description": "First pass over a device that is reported as misbehaving.",
+    "arguments": [
+      {
+        "name": "hostname",
+        "required": true
+      }
+    ],
+    "body": "Work in this order, and stop early once you have a clear cause:\n1. list_agents to resolve the hostname to an agent_id, then ping_agent. If it is offline, say so and stop: nothing below will reach it.\n2. get_agent for OS, uptime, disk space and pending reboot. Note the 'plat' field, it decides which shell any command has to use.\n3. list_alerts and list_checks for what is already flagged.\n4. get_event_log with event_type='error' over the last day, first Application then System.\n5. list_processes, and list_services if a service looks involved.\n6. get_agent_history to see what has already been tried.\n\nThen report the most likely cause, the evidence for it, and a concrete suggested fix. Do not run commands, restart services, kill processes or reboot anything without asking first."
+  },
+  {
+    "name": "register_snmp_device",
+    "title": "Register an SNMP device",
+    "description": "Discover a printer or other SNMP device and register it with a sensible map.",
+    "arguments": [
+      {
+        "name": "ip",
+        "required": true
+      },
+      {
+        "name": "site_hint",
+        "required": false
+      }
+    ],
+    "body": "1. list_clients to find the client and the site_id, and list_agents to pick an online agent at that site to act as the probe. Without one on the same network the device cannot be reached at all, so stop and say so.\n2. discover_snmp_device with that agent and the ip. If it returns nothing, the community string or the ip is wrong; ask rather than guessing.\n3. Read the result. Identify the model from sys_descr. For each entry under 'supplies', decide whether it is a real consumable worth tracking: a level of -1, -2 or -3 is a sentinel meaning unknown or unlimited, not a value.\n4. Propose a metric_map based on suggested_metric_map. Prefer the colorant based names (supply.black, supply.cyan) because they are comparable across vendors; only fall back to the description when no colorant is reported. Do not invent OIDs that are not in the dump.\n5. Show the user the proposed name, type, site and metric_map and let them confirm before you call create_snmp_device.\n\nThen tell them to compare the first reported fill levels against the device's own display, because a plausible looking but wrong OID mapping produces numbers that are quietly meaningless."
+  },
+  {
+    "name": "find_management_cards",
+    "title": "Find iLO/iDRAC management cards",
+    "description": "Sweep a subnet for HPE iLO and Dell iDRAC cards and offer to register them.",
+    "arguments": [
+      {
+        "name": "cidr",
+        "required": false
+      },
+      {
+        "name": "site_hint",
+        "required": false
+      }
+    ],
+    "body": "1. list_clients to find the client and site_id, and list_agents to pick an online agent at that site (same network as the cards) to scan from.\n2. scan_snmp_subnet with that agent and the CIDR (ask for one if missing; max /22). Community defaults to \"public\" - ask if that is wrong for this network rather than guessing.\n3. Group the responders by \"vendor\": \"ilo\" and \"idrac\" are the management cards; everything else just answered SNMP for some other reason and is not part of this task unless the user asks about it too.\n4. list_snmp_device_presets(device_type=\"server\") and show which of the found cards already have a matching preset (there always is one for ilo and idrac - it ships built in) versus which have none.\n5. Show the user the list (ip, sys_descr, vendor) and let them pick which to register before calling create_snmp_device for each - do not register anything without confirmation, and never invent a metric_map yourself."
+  },
+  {
+    "name": "fleet_health",
+    "title": "Fleet health summary",
+    "description": "What needs attention right now, across the fleet or one client.",
+    "arguments": [
+      {
+        "name": "client_name",
+        "required": false
+      }
+    ],
+    "body": "Use list_alerts for unresolved alerts, then list_agents to spot devices that are offline, overdue or pending a reboot.\n\nGroup the findings by how urgent they are, name the affected hostnames, and point out anything that looks like one underlying cause hitting several devices. Read only: do not change anything."
+  }
+]
