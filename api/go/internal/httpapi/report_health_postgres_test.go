@@ -18,7 +18,8 @@ import (
 
 // Opt-in only; the address and database are deliberately fixed to the local
 // disposable test container. All fixtures live in a transaction-local schema.
-func TestHealthReportPostgres(t *testing.T) {
+func healthReportTestDB(t testing.TB) *gorm.DB {
+	t.Helper()
 	if os.Getenv("TRMM_REPORT_TEST_POSTGRES") != "1" {
 		t.Skip("set TRMM_REPORT_TEST_POSTGRES=1 for local test container")
 	}
@@ -30,18 +31,18 @@ func TestHealthReportPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { conn.Close() })
 	tx := db.Begin()
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
-	defer tx.Rollback()
+	t.Cleanup(func() { tx.Rollback() })
 	schema := fmt.Sprintf("health_report_test_%d", time.Now().UnixNano())
 	for _, statement := range []string{
 		"CREATE SCHEMA " + schema, "SET LOCAL search_path TO " + schema,
 		`CREATE TABLE clients_client (id bigint PRIMARY KEY,name text,server_policy_id bigint,workstation_policy_id bigint,block_policy_inheritance bool DEFAULT false)`,
 		`CREATE TABLE clients_site (id bigint PRIMARY KEY,name text,client_id bigint,server_policy_id bigint,workstation_policy_id bigint,block_policy_inheritance bool DEFAULT false)`,
-		`CREATE TABLE agents_agent (id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint,monitoring_type text,operating_system text,last_seen timestamptz,needs_reboot bool,offline_time bigint,overdue_time bigint,plat text,policy_id bigint,block_policy_inheritance bool DEFAULT false)`,
+		`CREATE TABLE agents_agent (id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint,monitoring_type text,operating_system text,total_ram bigint,disks jsonb,last_seen timestamptz,needs_reboot bool,offline_time bigint,overdue_time bigint,plat text,policy_id bigint,block_policy_inheritance bool DEFAULT false)`,
 		`CREATE TABLE accounts_role_can_view_clients (role_id bigint,client_id bigint)`,
 		`CREATE TABLE accounts_role_can_view_sites (role_id bigint,site_id bigint)`,
 		`CREATE TABLE core_coresettings (id bigint,server_policy_id bigint,workstation_policy_id bigint)`,
@@ -70,6 +71,11 @@ func TestHealthReportPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return tx
+}
+
+func TestHealthReportPostgres(t *testing.T) {
+	tx := healthReportTestDB(t)
 	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	p := &accounts.Principal{User: accounts.User{ID: 9}, Role: &accounts.Role{ID: 7, CanViewReports: true}}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})

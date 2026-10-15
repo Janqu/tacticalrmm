@@ -3,7 +3,8 @@ package httpapi
 import "strings"
 
 func largeUpload(method, path string) bool {
-	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path)
+	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) ||
+		method == "POST" && path == "/reporting/assets/upload/"
 }
 
 func inventoryLargeUpload(method, path string) bool {
