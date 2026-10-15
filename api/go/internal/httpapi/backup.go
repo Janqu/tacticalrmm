@@ -119,6 +119,8 @@ func (s *Server) registerBackupRoutes(app *fiber.App) {
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/s3/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.backupS3Settings)
 	app.Put("/qdt_backup/s3/", s.authenticate, require("can_edit_core_settings"), s.backupS3SettingsUpdate)
 	app.Post("/qdt_backup/s3/test/", s.authenticate, require("can_edit_core_settings"), s.backupS3SettingsTest)
+	app.Get("/qdt_backup/s3/protection/", s.authenticate, require("can_edit_core_settings"), s.backupStorageProtection)
+	app.Get("/qdt_backup/storages/:pk/protection/", s.authenticate, require("can_edit_core_settings"), s.backupStorageProtection)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/storage/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.backupStorageStats)
 	app.Post("/qdt_backup/retention/prune/", s.authenticate, require("can_edit_core_settings"), s.backupRetentionPrune)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/storages/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.backupStorages)
@@ -130,6 +132,7 @@ func (s *Server) registerBackupRoutes(app *fiber.App) {
 	app.Post("/qdt_backup/agents/:agent_id/browse/", s.authenticate, require("can_manage_sites"), s.backupAgentBrowse)
 	app.Post("/qdt_backup/profiles/", s.authenticate, require("can_manage_sites"), s.backupWriteProfile)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/profiles/", s.authenticate, requireRead("can_list_sites", "can_manage_sites"), s.backupProfiles)
+	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/overview/", s.authenticate, requireRead("can_list_sites", "can_manage_sites"), s.backupOverview)
 	app.Add([]string{fiber.MethodPut, fiber.MethodPatch}, "/qdt_backup/profiles/:pk<regex(^[0-9]+$)>/", s.authenticate, require("can_manage_sites"), s.backupWriteProfile)
 	app.Delete("/qdt_backup/profiles/:pk<regex(^[0-9]+$)>/", s.authenticate, require("can_manage_sites"), s.backupDeleteProfile)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/qdt_backup/runs/", s.authenticate, requireRead("can_list_sites", "can_manage_sites"), s.backupRuns)
@@ -316,6 +319,16 @@ func backupProfileValues(input map[string]json.RawMessage, full bool) (map[strin
 	}
 	if raw, ok := input["paths"]; ok {
 		paths, errs := backupStringList(raw, "Pfade", true, 50)
+		if len(errs) == 0 {
+			if _, err := backupNativePaths(paths); err != nil {
+				errs = []string{err.Error()}
+			}
+		}
+		if len(errs) == 0 {
+			if _, err := backupProxmoxPaths(paths); err != nil {
+				errs = []string{"Ungültige Proxmox-Quelle; erwartet proxmox://qemu/100 oder proxmox://lxc/100."}
+			}
+		}
 		if len(errs) > 0 {
 			problems["paths"] = errs
 		} else {
@@ -791,7 +804,7 @@ func (s *Server) backupAgentBlobExists(c fiber.Ctx) error {
 		return err
 	}
 	var count int64
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Where("repo_id = ? AND blob_id = ?", repoID, blobID).Count(&count).Error
+	err = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Where("repo_id = ? AND blob_id = ? AND size > 0 AND octet_length(content) = size", repoID, blobID).Count(&count).Error
 	if err != nil {
 		return err
 	}
@@ -832,6 +845,9 @@ func (s *Server) backupAgentBlob(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", repoID.String(), "blobs", blobID), body); err != nil {
+		return fiber.NewError(502, err.Error())
+	}
 	err = s.DB.WithContext(c.Context()).Exec(
 		`INSERT INTO qdt_backup_blob(repo_id, blob_id, size, content)
 		 VALUES (?, ?, ?, ?) ON CONFLICT (repo_id, blob_id) DO UPDATE SET content=EXCLUDED.content,size=EXCLUDED.size WHERE octet_length(qdt_backup_blob.content)<>qdt_backup_blob.size`,
@@ -839,9 +855,6 @@ func (s *Server) backupAgentBlob(c fiber.Ctx) error {
 	).Error
 	if err != nil {
 		return err
-	}
-	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", repoID.String(), "blobs", blobID), body); err != nil {
-		return fiber.NewError(502, err.Error())
 	}
 	return c.Status(201).JSON("ok")
 }
@@ -874,6 +887,9 @@ func (s *Server) backupAgentManifest(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", run.RepoID.String(), "runs", strconv.FormatInt(run.ID, 10), "manifest"), body); err != nil {
+		return fiber.NewError(502, err.Error())
+	}
 	err = s.DB.WithContext(c.Context()).Exec(
 		`INSERT INTO qdt_backup_manifest(run_id, repo_id, size, content)
 		 VALUES (?, ?, ?, ?)
@@ -882,9 +898,6 @@ func (s *Server) backupAgentManifest(c fiber.Ctx) error {
 	).Error
 	if err != nil {
 		return err
-	}
-	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", run.RepoID.String(), "runs", strconv.FormatInt(run.ID, 10), "manifest"), body); err != nil {
-		return fiber.NewError(502, err.Error())
 	}
 	return c.Status(201).JSON("ok")
 }
@@ -908,7 +921,7 @@ func (s *Server) backupDownloadManifest(c fiber.Ctx, runID int64) error {
 	err := s.DB.WithContext(c.Context()).Table("qdt_backup_manifest m").
 		Select("m.content").
 		Joins("JOIN qdt_backup_run r ON r.id = m.run_id").
-		Where("m.run_id = ? AND r.agent_id = ?", runID, *user.AgentID).
+		Where("m.run_id = ? AND r.agent_id = ? AND m.size > 0 AND octet_length(m.content)=m.size", runID, *user.AgentID).
 		Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		var run struct {
@@ -982,6 +995,13 @@ func (s *Server) backupAgentUpdate(c fiber.Ctx) error {
 			return lookupError(gorm.ErrRecordNotFound, "BackupRun")
 		}
 		if values["status"] == "success" {
+			var manifests int64
+			if err := tx.Table("qdt_backup_manifest").Where("run_id = ? AND size > 0 AND octet_length(content)=size", runID).Count(&manifests).Error; err != nil {
+				return err
+			}
+			if manifests == 0 {
+				return fiber.NewError(409, "Backup-Manifest fehlt oder ist unvollständig.")
+			}
 			return tx.Exec(`INSERT INTO qdt_backup_replica(run_id,agent_id,repo_id,path,transfer_mode,lan_address)
     SELECT r.id,p.replica_agent_id,p.repo_id,p.replica_path,p.replica_mode,COALESCE(d.lan_address,'') FROM qdt_backup_run r
     JOIN qdt_backup_profile p ON p.id=r.profile_id
@@ -1042,6 +1062,13 @@ func (s *Server) backupRuns(c fiber.Ctx) error {
 	if c.Query("archived") == "true" {
 		query = query.Where("p.archived_at IS NOT NULL")
 	}
+	if day := c.Query("day"); day != "" {
+		from, err := time.Parse("2006-01-02", day)
+		if err != nil {
+			return validationError{"day": {"Datum muss YYYY-MM-DD entsprechen (UTC)."}}
+		}
+		query = query.Where("r.created_at>=? AND r.created_at<?", from, from.AddDate(0, 0, 1))
+	}
 	query = query.Limit(backupRunLimit(c))
 	err := query.Find(&rows).Error
 	if err != nil {
@@ -1097,6 +1124,12 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 		} else if active {
 			return fiber.NewError(409, "Für dieses Profil läuft bereits ein Backup.")
 		}
+		if err := s.backupRequireProxmox(c.Context(), profile.Agent, profile.Paths); err != nil {
+			return err
+		}
+		if err := s.backupRequireNative(c.Context(), profile.Agent, profile.Paths); err != nil {
+			return err
+		}
 		if err := s.backupRequireVSS(c.Context(), profile.Agent, profile.VSSMode); err != nil {
 			return err
 		}
@@ -1150,6 +1183,10 @@ func (s *Server) backupStart(c fiber.Ctx) error {
 }
 
 func (s *Server) backupRestore(c fiber.Ctx) error {
+	return s.backupStartRestore(c, false)
+}
+
+func (s *Server) backupStartRestore(c fiber.Ctx, verify bool) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent messaging unavailable.")
 	}
@@ -1161,6 +1198,12 @@ func (s *Server) backupRestore(c fiber.Ctx) error {
 	}
 	if request.Source == "" {
 		request.Source = c.Query("source")
+	}
+	if request.Source == "" {
+		request.Source = "primary"
+	}
+	if verify && (len(request.Paths) > 0 || request.Destination != "") {
+		return fiber.NewError(400, "Die Integritätsprüfung prüft die vollständige Sicherung ohne Zielordner.")
 	}
 	if len(request.Target) > 200 || len(request.Paths) > 1000 || len(request.Destination) > 1000 || strings.ContainsRune(request.Destination, 0) {
 		return fiber.NewError(400, "Invalid restore selection.")
@@ -1177,13 +1220,24 @@ func (s *Server) backupRestore(c fiber.Ctx) error {
 	// Older agents ignore selection/destination fields. Never send them a selective restore.
 	reply, capErr := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_capabilities"}, 5*time.Second)
 	capabilities, ok := reply.(map[string]any)
+	if verify && (capErr != nil || !ok || capabilities["backup_verify"] != true) {
+		return fiber.NewError(409, "Integritätsprüfung benötigt einen erreichbaren Agenten mit backup_verify-Unterstützung.")
+	}
 	if capErr != nil || !ok || capabilities["restore_v2"] != true {
 		return fiber.NewError(409, "Für diesen Restore muss der Quell-Agent auf 2.11.1-qdt3 oder neuer aktualisiert und erreichbar sein.")
 	}
 	var restoreID int64
-	err = s.DB.WithContext(c.Context()).Raw(`INSERT INTO qdt_backup_restore(run_id,agent_id,destination) SELECT id,?,? FROM qdt_backup_run WHERE id=? RETURNING id`, payload["target_id"], request.Destination, payload["id"]).Scan(&restoreID).Error
+	operation := "restore"
+	if verify {
+		operation = "verify"
+		payload["func"] = "backup_verify"
+	}
+	err = s.DB.WithContext(c.Context()).Raw(`INSERT INTO qdt_backup_restore(run_id,agent_id,destination,operation,source) SELECT id,?,?,?,? FROM qdt_backup_run WHERE id=? ON CONFLICT DO NOTHING RETURNING id`, payload["target_id"], request.Destination, operation, request.Source, payload["id"]).Scan(&restoreID).Error
 	if err != nil {
 		return err
+	}
+	if restoreID == 0 {
+		return fiber.NewError(409, "Für diese Sicherungskopie läuft bereits eine Integritätsprüfung.")
 	}
 	payload["restore_id"], payload["restore_path"], payload["paths"] = restoreID, request.Destination, request.Paths
 	payload["endpoint"] = strings.TrimRight(s.backupAPIURL(c), "/") + "/qdt_backup/agent/restores/" + strconv.FormatInt(restoreID, 10) + "/"

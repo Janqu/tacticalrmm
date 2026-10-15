@@ -37,6 +37,16 @@
 
           <q-separator />
 
+          <section class="space-y-2 rounded-md border p-3 text-sm" aria-label="Löschschutz prüfen">
+            <UiButton variant="outline" type="button" :disabled="checkingProtection" @click="checkProtection">Löschschutz-Konfiguration prüfen</UiButton>
+            <p class="text-xs text-muted-foreground">Prüft ausschließlich das gespeicherte S3-Ziel. Ungespeicherte Änderungen werden nicht verwendet.</p>
+            <div v-if="protection" role="status" class="border-l-4 pl-3" :style="{ borderColor: protection.state === 'configured' ? '#0ea5e9' : '#eab308' }">
+              <strong>{{ protection.state === 'configured' ? 'Aufbewahrungsregel konfiguriert' : 'Löschschutz nicht nachgewiesen' }}</strong>
+              <p v-if="protection.mode">{{ protection.mode }} · {{ protection.days ? protection.days + ' Tage' : protection.years + ' Jahre' }}</p>
+              <p class="text-xs">{{ protection.message }}</p>
+            </div>
+          </section>
+
           <div class="row q-col-gutter-md qdt-backup-stats">
             <div class="col-6 col-md-3">
               <div class="text-caption text-grey-7">Profile</div>
@@ -87,7 +97,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useDialogPluginComponent, useQuasar } from "quasar";
 import { CheckCircle, HardDrive, Save, Trash2, X } from "lucide-vue-next";
-import { fetchBackupS3Settings, fetchBackupStorageStats, pruneBackupRetention, saveBackupS3Settings, testBackupS3Settings } from "@/api/qdtBackup";
+import { fetchBackupProtection, fetchBackupS3Settings, fetchBackupStorageStats, pruneBackupRetention, saveBackupS3Settings, testBackupS3Settings } from "@/api/qdtBackup";
 import { notifySuccess } from "@/utils/notify";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
@@ -105,6 +115,14 @@ export default {
     const pruning = ref(false);
     const saving = ref(false);
     const testing = ref(false);
+    const checkingProtection = ref(false), protection = ref(null);
+    async function checkProtection() {
+      checkingProtection.value = true;
+      protection.value = null;
+      try { protection.value = await fetchBackupProtection(); }
+      catch { protection.value = { state: "unknown", message: "Schutzprüfung nicht erreichbar. Es liegt kein aktueller Nachweis vor." }; }
+      finally { checkingProtection.value = false; }
+    }
     const stats = ref({});
     const settings = ref({
       endpoint: "",
@@ -184,7 +202,7 @@ export default {
     }
 
     onMounted(load);
-    return { bytes, dialogRef, loading, onDialogHide, pruneRetention, pruning, save, saving, secretLabel, settings, stats, testConnection, testing };
+    return { bytes, dialogRef, loading, onDialogHide, pruneRetention, pruning, save, saving, secretLabel, settings, stats, testConnection, testing, checkProtection, checkingProtection, protection };
   },
 };
 </script>
