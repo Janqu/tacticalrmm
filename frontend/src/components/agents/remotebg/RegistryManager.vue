@@ -297,8 +297,9 @@
 </template>
 
 <script setup lang="ts">
+import { notifyCreate } from "@/utils/notify";
 import { ref, onMounted, nextTick } from "vue";
-import { QInput, useQuasar } from "quasar";
+import { QInput } from "quasar";
 import { watch } from "vue";
 import { AxiosError } from "axios";
 import {
@@ -352,7 +353,6 @@ const valueRenameOpenedAt = ref<number | null>(null);
 const isFinishingValueRename = ref(false);
 const modifyDialog = ref(false);
 const modifyRow = ref({} as RegistryValue);
-const $q = useQuasar();
 const nodePage = ref<Record<string, number>>({});
 const nodeHasMore = ref<Record<string, boolean>>({});
 const loadingMoreNodes = ref<Record<string, boolean>>({});
@@ -384,7 +384,7 @@ onMounted(async () => {
   } catch (err: unknown) {
     const error = err as AxiosError<{ detail?: string }>;
     if (error.response?.status === 403) {
-      $q.notify({
+      notifyCreate({
         color: "negative",
         message: error.response.data?.detail,
         caption: error.response
@@ -837,7 +837,7 @@ async function finishRenameValue(
 
 function openModifyDialog(row: RegistryValue) {
   if (row.type === "REG_BINARY") {
-    $q.notify({
+    notifyCreate({
       type: "warning",
       message: "Modifying REG_BINARY values access denied.",
       position: "top",
