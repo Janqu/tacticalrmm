@@ -53,7 +53,10 @@ var automationPolicyFields = `p.*, ` + automationDate("p.created_time") + ` AS s
 // refer to the policy and its explicit client/site inheritance rules.
 const automationAgentCount = `(SELECT count(*) FROM agents_agent a
  JOIN clients_site t ON t.id=a.site_id JOIN clients_client cl ON cl.id=t.client_id
- WHERE NOT EXISTS (SELECT 1 FROM automation_policy_excluded_agents e WHERE e.policy_id=p.id AND e.agent_id=a.id)
+ WHERE ` + automationRelatedAgentsWhere + `) AS agents_count`
+
+// automationRelatedAgentsWhere filters agents a (site t, client cl) for policy p.
+const automationRelatedAgentsWhere = `NOT EXISTS (SELECT 1 FROM automation_policy_excluded_agents e WHERE e.policy_id=p.id AND e.agent_id=a.id)
  AND (
   (NOT a.block_policy_inheritance AND NOT t.block_policy_inheritance AND NOT cl.block_policy_inheritance
    AND NOT EXISTS (SELECT 1 FROM automation_policy_excluded_sites e WHERE e.policy_id=p.id AND e.site_id=t.id)
@@ -72,7 +75,7 @@ const automationAgentCount = `(SELECT count(*) FROM agents_agent a
      AND NOT EXISTS (SELECT 1 FROM automation_policy_excluded_sites e WHERE e.policy_id=p.id AND e.site_id=t.id))
    )
   )
- )) AS agents_count`
+ )`
 
 func automationDate(column string) string {
 	return "CASE WHEN " + column + " IS NULL THEN NULL ELSE to_char(" + column + " AT TIME ZONE 'UTC', CASE WHEN extract(microseconds FROM " + column + ")::bigint % 1000000 = 0 THEN 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"' ELSE 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"' END) END"

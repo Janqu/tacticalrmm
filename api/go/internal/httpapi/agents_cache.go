@@ -4,55 +4,186 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 
-	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 )
 
-// Django's Redis cache stores dict values as pickles under ":<version>:<key>".
-// agentChecksCache reads the per-agent check summary that Django's
-// AgentTableSerializer.get_checks returns, without executing arbitrary pickles.
+// Django's Redis cache key prefix for calculate_agent_checks pickles. Still used
+// by CacheDBFields when a hybrid installation wants pickle writers.
 const agentChecksKeyPrefix = ":1:agent_checks_data_"
 
-var zeroChecks = map[string]any{
-	"total": int64(0), "passing": int64(0), "failing": int64(0),
-	"warning": int64(0), "info": int64(0), "has_failing_checks": false,
+// agentChecks reads live Go-owned summaries; it no longer depends on Django pickle caches.
+func (s *Server) agentChecks(ctx context.Context, ids []int64) (map[int64]map[string]any, error) {
+	return agentCheckSummaries(s.DB.WithContext(ctx), ids)
 }
 
-func (s *Server) agentChecks(ctx context.Context, ids []int64) (map[int64]map[string]any, error) {
+func agentCheckSummaries(db *gorm.DB, ids []int64) (map[int64]map[string]any, error) {
 	out := make(map[int64]map[string]any, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
-	if s.Cache == nil {
-		return nil, errors.New("agent check cache is not configured")
-	}
-	keys := make([]string, len(ids))
-	for i, id := range ids {
-		keys[i] = fmt.Sprintf("%s%d", agentChecksKeyPrefix, id)
-	}
-	values, err := s.Cache.MGet(ctx, keys...).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
+	contexts, err := batchAgentPolicies(db, ids)
+	if err != nil {
 		return nil, err
 	}
-	for i, id := range ids {
-		raw, _ := values[i].(string)
-		if values[i] == nil {
-			out[id] = zeroChecks // Django's cache-miss default
-			continue
+	policyIDs := []int64{}
+	seenPolicies := map[int64]bool{}
+	for _, context := range contexts {
+		for _, policy := range context.Policies {
+			if !seenPolicies[policy.ID] {
+				seenPolicies[policy.ID] = true
+				policyIDs = append(policyIDs, policy.ID)
+			}
 		}
-		parsed, err := unpickleFlatDict([]byte(raw))
+	}
+	query := db.Table("checks_check ch").Joins("LEFT JOIN scripts_script sc ON sc.id=ch.script_id").Where("ch.agent_id IN ?", ids)
+	if len(policyIDs) > 0 {
+		query = query.Or("ch.policy_id IN ?", policyIDs)
+	}
+	type checkRow struct {
+		Definition    inheritedCheck `gorm:"embedded"`
+		AlertSeverity string
+	}
+	checks := []checkRow{}
+	if err := query.Select(`ch.id,ch.agent_id,ch.policy_id,ch.check_type,ch.disk,ch.ip,ch.svc_name,ch.script_id,ch.log_name,ch.event_id,
+ ch.alert_severity,to_jsonb(sc.supported_platforms) AS platforms`).Order("ch.id").Find(&checks).Error; err != nil {
+		return nil, err
+	}
+	byID := map[int64]checkRow{}
+	direct := map[int64][]inheritedCheck{}
+	byPolicy := map[int64][]inheritedCheck{}
+	for _, check := range checks {
+		definition := check.Definition
+		byID[definition.ID] = check
+		if definition.Agent != nil {
+			direct[*definition.Agent] = append(direct[*definition.Agent], definition)
+		}
+		if definition.Policy != nil {
+			byPolicy[*definition.Policy] = append(byPolicy[*definition.Policy], definition)
+		}
+	}
+	type resultRow struct {
+		AgentID, AssignedCheckID int64
+		Status, AlertSeverity    string
+	}
+	results := []resultRow{}
+	if len(checks) > 0 {
+		selectedChecks := query.Session(&gorm.Session{}).Select("ch.id")
+		if err := db.Table("checks_checkresult").Select("agent_id,assigned_check_id,status,alert_severity").Where("agent_id IN ? AND assigned_check_id IN (?)", ids, selectedChecks).Order("id").Find(&results).Error; err != nil {
+			return nil, err
+		}
+	}
+	byResult := map[[2]int64]resultRow{}
+	for _, result := range results {
+		key := [2]int64{result.AgentID, result.AssignedCheckID}
+		if _, exists := byResult[key]; !exists {
+			byResult[key] = result
+		}
+	}
+	for _, context := range contexts {
+		effective, overridden, err := selectInheritedChecks(direct[context.ID], byPolicy, context.Policies, context.Platform)
 		if err != nil {
 			return nil, err
 		}
-		out[id] = parsed
+		excluded := map[int64]bool{}
+		for _, id := range overridden {
+			excluded[id] = true
+		}
+		for _, check := range direct[context.ID] {
+			if !excluded[check.ID] {
+				effective = append(effective, check.ID)
+			}
+		}
+		summary := map[string]any{"total": len(effective), "passing": 0, "failing": 0, "warning": 0, "info": 0, "has_failing_checks": false}
+		for _, id := range effective {
+			result, exists := byResult[[2]int64{context.ID, id}]
+			key := ""
+			if !exists || result.Status == "passing" {
+				key = "passing"
+			} else if result.Status == "failing" {
+				check := byID[id]
+				severity := check.AlertSeverity
+				switch check.Definition.Type {
+				case "memory", "cpuload", "diskspace", "script":
+					severity = result.AlertSeverity
+				}
+				switch severity {
+				case "error":
+					key = "failing"
+				case "warning", "info":
+					key = severity
+				}
+			}
+			if key != "" {
+				summary[key] = summary[key].(int) + 1
+			}
+		}
+		summary["has_failing_checks"] = summary["failing"].(int) > 0 || summary["warning"].(int) > 0
+		out[context.ID] = summary
+	}
+	for _, id := range ids {
+		if _, ok := out[id]; !ok {
+			out[id] = map[string]any{
+				"total": 0, "passing": 0, "failing": 0,
+				"warning": 0, "info": 0, "has_failing_checks": false,
+			}
+		}
+	}
+	return out, nil
+}
+
+// batchAgentPolicies preserves resolveAgentPolicies order, exclusions and duplicate
+// removal in one query instead of three queries per agent.
+func batchAgentPolicies(db *gorm.DB, ids []int64) ([]agentPolicyContext, error) {
+	rows := []struct {
+		ID                int64
+		AgentID, Platform string
+		CoreID            *int64
+		PolicyID          *int64
+		Enforced          bool
+	}{}
+	err := db.Raw(`SELECT a.id,a.agent_id,a.plat AS platform,cs.id AS core_id,p.id AS policy_id,COALESCE(p.enforced,false) AS enforced
+ FROM agents_agent a JOIN clients_site s ON s.id=a.site_id JOIN clients_client c ON c.id=s.client_id
+ LEFT JOIN (SELECT id,server_policy_id,workstation_policy_id FROM core_coresettings ORDER BY id LIMIT 1) cs ON true
+ LEFT JOIN LATERAL (SELECT policy.*,candidate.priority FROM (VALUES
+ (1,a.policy_id,false),
+ (2,CASE a.monitoring_type WHEN 'server' THEN s.server_policy_id WHEN 'workstation' THEN s.workstation_policy_id END,a.block_policy_inheritance),
+ (3,CASE a.monitoring_type WHEN 'server' THEN c.server_policy_id WHEN 'workstation' THEN c.workstation_policy_id END,a.block_policy_inheritance OR s.block_policy_inheritance),
+ (4,CASE a.monitoring_type WHEN 'server' THEN cs.server_policy_id WHEN 'workstation' THEN cs.workstation_policy_id END,a.block_policy_inheritance OR s.block_policy_inheritance OR c.block_policy_inheritance)
+ ) candidate(priority,id,blocked) JOIN automation_policy policy ON policy.id=candidate.id
+ WHERE NOT candidate.blocked AND policy.active
+ AND NOT EXISTS(SELECT 1 FROM automation_policy_excluded_agents e WHERE e.policy_id=policy.id AND e.agent_id=a.id)
+ AND NOT EXISTS(SELECT 1 FROM automation_policy_excluded_sites e WHERE e.policy_id=policy.id AND e.site_id=s.id)
+ AND NOT EXISTS(SELECT 1 FROM automation_policy_excluded_clients e WHERE e.policy_id=policy.id AND e.client_id=c.id)
+ ORDER BY candidate.priority) p ON true
+ WHERE a.id IN ? ORDER BY a.id,p.priority`, ids).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := []agentPolicyContext{}
+	positions := map[int64]int{}
+	seen := map[[2]int64]bool{}
+	for _, row := range rows {
+		if row.CoreID == nil {
+			return nil, errors.New("CoreSettings not found")
+		}
+		position, exists := positions[row.ID]
+		if !exists {
+			position = len(out)
+			positions[row.ID] = position
+			out = append(out, agentPolicyContext{ID: row.ID, AgentID: row.AgentID, Platform: row.Platform, Policies: []agentInheritedPolicy{}})
+		}
+		if row.PolicyID != nil && !seen[[2]int64{row.ID, *row.PolicyID}] {
+			out[position].Policies = append(out[position].Policies, agentInheritedPolicy{ID: *row.PolicyID, Enforced: row.Enforced})
+			seen[[2]int64{row.ID, *row.PolicyID}] = true
+		}
 	}
 	return out, nil
 }
 
 // unpickleFlatDict decodes protocol 2-5 pickles of a dict with string keys and
-// int/bool values, the only shape calculate_agent_checks produces. Any other
-// opcode is rejected.
+// int/bool values, the only shape calculate_agent_checks produces. Retained for
+// hybrid Django cache readers and existing unit tests.
 func unpickleFlatDict(b []byte) (map[string]any, error) {
 	var stack []any
 	var marks []int

@@ -356,15 +356,11 @@ func jsonEqual(a, b any) bool {
 
 func eqPtr(a, b *int64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
-// Django dispatches a Celery task (cache_agents_alert_template) and clears
-// Django-cache keys on these changes. Go has no equivalent yet; refuse rather
-// than silently leaving agent alert/policy caches stale.
-func policyChangeUnsupported(before, after orgRecord, site bool) error {
-	if !eqPtr(before.AlertTemplateID, after.AlertTemplateID) || !eqPtr(before.WorkstationPolicyID, after.WorkstationPolicyID) ||
-		!eqPtr(before.ServerPolicyID, after.ServerPolicyID) || (site && before.ClientID != after.ClientID) {
-		return fiber.NewError(501, "Changing policies, alert templates or a site's client requires Celery cache invalidation, which the Go API does not implement yet.")
-	}
-	return nil
+// orgPolicyChange is what Client.save / Site.save compare before their hooks.
+func orgPolicyChange(before, after orgRecord, site bool) policyChange {
+	workstation, server := !eqPtr(before.WorkstationPolicyID, after.WorkstationPolicyID), !eqPtr(before.ServerPolicyID, after.ServerPolicyID)
+	return policyChange{Workstation: workstation, Server: server,
+		Template: workstation || server || !eqPtr(before.AlertTemplateID, after.AlertTemplateID) || (site && before.ClientID != after.ClientID)}
 }
 
 // ---- custom field values on clients/sites ----
@@ -681,10 +677,14 @@ func (s *Server) updateClient(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if err := policyChangeUnsupported(before, after, false); err != nil {
+		if err := updateOrg(tx, c, false, before, after, "GetUpdateDeleteClient", id); err != nil {
 			return err
 		}
-		if err := updateOrg(tx, c, false, before, after, "GetUpdateDeleteClient", id); err != nil {
+		var sites []int64
+		if err := tx.Table("clients_site").Where("client_id = ?", id).Order("id").Pluck("id", &sites).Error; err != nil {
+			return err
+		}
+		if err := s.applyPolicyChange(c.Context(), tx, orgPolicyChange(before, after, false), sites, false); err != nil {
 			return err
 		}
 		return saveCustomValues(tx, false, id, values)
@@ -788,10 +788,10 @@ func (s *Server) updateSite(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if err := policyChangeUnsupported(before, after, true); err != nil {
+		if err := updateOrg(tx, c, true, before, after, "GetUpdateDeleteSite", id); err != nil {
 			return err
 		}
-		if err := updateOrg(tx, c, true, before, after, "GetUpdateDeleteSite", id); err != nil {
+		if err := s.applyPolicyChange(c.Context(), tx, orgPolicyChange(before, after, true), []int64{id}, false); err != nil {
 			return err
 		}
 		return saveCustomValues(tx, true, id, values)
