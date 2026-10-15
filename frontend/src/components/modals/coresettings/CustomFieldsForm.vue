@@ -1,17 +1,16 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="width: 60vw">
+  <Card class="q-dialog-plugin" style="width: 60vw">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
         <Settings2 class="h-4 w-4" />
         <span class="text-base font-semibold tracking-tight">{{ title }}</span>
         <div class="flex-1 min-w-0" />
-        <UiButton v-close-popup variant="ghost" size="icon" aria-label="Close">
+        <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="Close">
           <X class="h-4 w-4" />
         </UiButton>
       </div>
       <Separator />
       <q-form @submit="submit">
-                             
+
         <CardHeader>
           <q-select
             v-model="localField.model"
@@ -25,7 +24,7 @@
             :rules="[(val) => !!val || '*Required']"
           />
         </CardHeader>
-                     
+
         <CardContent>
           <q-input
             v-model="localField.name"
@@ -35,7 +34,7 @@
             :rules="[(val) => !!val || '*Required']"
           />
         </CardContent>
-                            
+
         <CardContent>
           <q-select
             label="Field Type"
@@ -50,7 +49,7 @@
             @update:model-value="clear"
           />
         </CardContent>
-                                                                        
+
         <CardContent v-if="localField.type === 'single' || localField.type == 'multiple'">
           <q-select
             v-model="localField.options"
@@ -69,9 +68,9 @@
             "
           />
         </CardContent>
-                              
+
         <CardContent v-if="!!localField.type">
-                                     
+
           <q-input
             v-if="localField.type === 'datetime'"
             v-model="localField.default_value_string"
@@ -84,7 +83,7 @@
             reactive-rules
           />
 
-                               
+
           <q-toggle
             v-else-if="localField.type == 'checkbox'"
             v-model="localField.default_value_bool"
@@ -92,7 +91,7 @@
             color="green"
           />
 
-                                  
+
           <q-select
             v-else-if="localField.type === 'single'"
             v-model="localField.default_value_string"
@@ -104,7 +103,7 @@
             reactive-rules
           />
 
-                                    
+
           <q-select
             v-else-if="localField.type === 'multiple'"
             v-model="localField.default_values_multiple"
@@ -117,7 +116,7 @@
             reactive-rules
           />
 
-                                      
+
           <q-input
             v-else
             v-model="localField.default_value_string"
@@ -149,7 +148,7 @@
           />
         </CardFooter>
 <CardFooter class="px-4 py-4 justify-end">
-          <UiButton v-close-popup variant="ghost" type="button">
+          <UiButton @click="onDialogHide" variant="ghost" type="button">
             Cancel
           </UiButton>
           <UiButton variant="brand" type="submit">
@@ -158,11 +157,11 @@
           </UiButton>
         </CardFooter>
       </q-form>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import { Settings2, X, Loader2 } from "lucide-vue-next";
 import mixins from "@/mixins/mixins";
 
@@ -185,6 +184,10 @@ Separator,UiButton, Settings2, X, Loader2 },
   mixins: [mixins],
   props: { field: Object, model: String },
   emits: ["hide", "ok", "cancel"],
+  setup() {
+    const { onDialogOK, onDialogHide } = useDialogComponent();
+    return { onDialogOK, onDialogHide };
+  },
   data() {
     return {
       loading: false,
@@ -253,7 +256,7 @@ Separator,UiButton, Settings2, X, Loader2 },
           .put(`/core/customfields/${data.id}/`, data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess("Custom field edited!");
           })
           .catch(() => {
@@ -267,7 +270,7 @@ Separator,UiButton, Settings2, X, Loader2 },
           .post("/core/customfields/", data)
           .then(() => {
             this.$q.loading.hide();
-            this.onOk();
+            this.onDialogOK();
             this.notifySuccess("Custom field added!");
           })
           .catch(() => {
@@ -284,19 +287,6 @@ Separator,UiButton, Settings2, X, Loader2 },
       this.localField.default_value_string = "";
       this.localField.default_values_multiple = [];
       this.localField.default_value_bool = false;
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
-    },
-    onOk() {
-      this.$emit("ok");
-      this.hide();
     },
   },
 };

@@ -426,8 +426,7 @@ export default {
         });
     },
     showPolicyStatus(check) {
-      this.$q.dialog({
-        component: PolicyStatus,
+      openDialog(PolicyStatus, {
         componentProps: {
           type: "check",
           item: check,

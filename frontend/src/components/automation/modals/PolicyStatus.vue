@@ -1,27 +1,26 @@
 <template>
-  <q-dialog ref="dialog" @hide="onHide">
-    <Card class="q-dialog-plugin" style="min-width: 70vw">
-      <q-bar class="bg-transparent text-foreground">
-        <UiButton
-          ref="refresh"
-          variant="ghost"
-          size="icon"
-          aria-label="Refresh"
-          class="q-mr-sm"
-          @click="refresh"
-        >
-          <RefreshCw class="h-4 w-4" />
-        </UiButton>
-        <span class="text-base font-semibold tracking-tight">
-          {{ title.slice(0, 27) }}
-        </span>
-        <q-space />
-        <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
-          <X class="h-4 w-4" />
-        </UiButton>
-      </q-bar>
-      <q-separator />
-      <CardContent>
+  <Card class="q-dialog-plugin" style="min-width: 70vw">
+    <q-bar class="bg-transparent text-foreground">
+      <UiButton
+        ref="refresh"
+        variant="ghost"
+        size="icon"
+        aria-label="Refresh"
+        class="q-mr-sm"
+        @click="refresh"
+      >
+        <RefreshCw class="h-4 w-4" />
+      </UiButton>
+      <span class="text-base font-semibold tracking-tight">
+        {{ title.slice(0, 27) }}
+      </span>
+      <q-space />
+      <UiButton @click="onDialogHide" variant="ghost" size="icon" aria-label="Close">
+        <X class="h-4 w-4" />
+      </UiButton>
+    </q-bar>
+    <q-separator />
+    <CardContent>
         <DataTable
           dense
           :rows="data"
@@ -83,12 +82,12 @@
           </template>
           <template #cell-datetime="{ row }">{{ row.last_run ? formatDate(row.last_run) : "Never" }}</template>
         </DataTable>
-      </CardContent>
-    </Card>
-  </q-dialog>
+    </CardContent>
+  </Card>
 </template>
 
 <script>
+import { useDialogComponent } from "@/composables/dialog";
 import { useDashboardStore } from "@/stores/dashboard";
 import { computed } from "vue";
 import { mapState as piniaMapState } from "pinia";
@@ -147,9 +146,12 @@ Card,UiButton, RefreshCw, X ,
   setup() {
     // setup pinia store
     const formatDate = computed(() => useConfigStore().formatDate);
+    const { onDialogOK, onDialogHide } = useDialogComponent();
 
     return {
       formatDate,
+      onDialogOK,
+      onDialogHide,
     };
   },
   data() {
@@ -250,15 +252,6 @@ Card,UiButton, RefreshCw, X ,
       } else {
         this.getCheckData();
       }
-    },
-    show() {
-      this.$refs.dialog.show();
-    },
-    hide() {
-      this.$refs.dialog.hide();
-    },
-    onHide() {
-      this.$emit("hide");
     },
   },
   mounted() {
