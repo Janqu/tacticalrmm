@@ -12,16 +12,12 @@
         </UiButton>
       </div>
       <Separator />
-      <q-form ref="form" @submit="onSubmit">
+      <form ref="form" @submit.prevent="onSubmit">
         <CardHeader class="row">
-          <q-input
-            label="Role Name"
-            class="col-6"
-            dense
-            outlined
-            v-model="localRole.name"
-            :rules="[(val) => !!val || '*Required']"
-          />
+          <label class="w-1/2 space-y-1 text-sm">
+            <span>Role Name</span>
+            <Input v-model="localRole.name" required />
+          </label>
         </CardHeader>
         <CardContent class="scroll" style="height: 70vh">
                               
@@ -29,26 +25,26 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox v-model="localRole.is_superuser" label="Super User" />
+              <Checkbox v-model="localRole.is_superuser" label="Super User" />
             </div>
           </CardContent>
 
           <div class="text-subtitle2">Mobile Geräte</div>
           <Separator />
           <CardContent class="row">
-            <q-checkbox v-model="localRole.can_view_mdm" label="Mobile Geräte und Protokolle ansehen" />
-            <q-checkbox v-model="localRole.can_manage_mdm" label="Mobile Geräte vormerken und bearbeiten" />
+            <Checkbox v-model="localRole.can_view_mdm" label="Mobile Geräte und Protokolle ansehen" />
+            <Checkbox v-model="localRole.can_manage_mdm" label="Mobile Geräte vormerken und bearbeiten" />
           </CardContent>
 
           <div class="text-subtitle2">Reporting</div>
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_reports"
                 label="Reporting Viewer"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_reports"
                 label="Reporting Manager"
               />
@@ -59,19 +55,19 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_accounts"
                 label="List User Accounts"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_accounts"
                 label="Manage User Accounts"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_roles"
                 label="List Roles"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_roles"
                 label="Manage Roles"
               />
@@ -82,71 +78,71 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_agents"
                 label="List Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_agent_history"
                 label="List Agent History"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_use_mesh"
                 label="Use Native Remote Control"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_uninstall_agents"
                 label="Uninstall Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_update_agents"
                 label="Update Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_edit_agent"
                 label="Edit Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_procs"
                 label="Manage Processes"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_eventlogs"
                 label="View Event Logs"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_send_cmd"
                 label="Send Command"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_use_terminal"
                 label="Use Terminal"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_reboot_agents"
                 label="Shutdown / Reboot Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_send_wol"
                 label="Wake-Up (WoL) Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_install_agents"
                 label="Install Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_run_scripts"
                 label="Run Script"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_run_bulk"
                 label="Bulk Actions"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_recover_agents"
                 label="Recover Agents"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_use_registry"
                 label="Use Registry"
               />
@@ -156,67 +152,67 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_notes"
                 label="List Notes"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_notes"
                 label="Manage Notes"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_core_settings"
                 label="View Global Settings"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_edit_core_settings"
                 label="Edit Global Settings"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_global_keystore"
                 label="View Global Key Store"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_edit_global_keystore"
                 label="Edit Global Key Store"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_do_server_maint"
                 label="Do Server Maintenance"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_code_sign"
                 label="Manage Code Signing"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_api_keys"
                 label="List API Keys"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_api_keys"
                 label="Manage API Keys"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_run_urlactions"
                 label="Run URL Actions"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_customfields"
                 label="View Custom Fields"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_customfields"
                 label="Edit Custom Fields"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_schedules"
                 label="List Schedules"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_schedules"
                 label="Manage Schedules"
               />
-              <q-checkbox
+              <Checkbox
                 v-if="!hosted"
                 v-model="localRole.can_use_webterm"
                 label="Use TRMM Server Web Terminal"
@@ -228,15 +224,15 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_checks"
                 label="List Checks"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_checks"
                 label="Manage Checks"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_run_checks"
                 label="Run Checks"
               />
@@ -247,27 +243,27 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_clients"
                 label="List Clients"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_clients"
                 label="Manage Clients"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_sites"
                 label="List Sites"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_sites"
                 label="Manage Sites"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_deployments"
                 label="List Deployments"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_deployments"
                 label="Manage Deployments"
               />
@@ -305,11 +301,11 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_automation_policies"
                 label="List Automation Policies"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_automation_policies"
                 label="Manage Automation Policies"
               />
@@ -320,15 +316,15 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_autotasks"
                 label="List Tasks"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_autotasks"
                 label="Manage Tasks"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_run_autotasks"
                 label="Run Tasks"
               />
@@ -339,19 +335,19 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_auditlogs"
                 label="View Audit Logs"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_view_debuglogs"
                 label="View Debug Logs"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_pendingactions"
                 label="List Pending Actions"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_pendingactions"
                 label="Manage Pending Actions"
               />
@@ -362,15 +358,15 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_scripts"
                 label="List Scripts"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_scripts"
                 label="Manage Scripts"
               />
-              <q-checkbox
+              <Checkbox
                 v-if="!hosted"
                 v-model="localRole.can_run_server_scripts"
                 label="Run Scripts on TRMM Server"
@@ -382,19 +378,19 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_alerts"
                 label="List Alerts"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_alerts"
                 label="Manage Alerts"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_alerttemplates"
                 label="List Alert Templates"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_alerttemplates"
                 label="Manage Alert Templates"
               />
@@ -405,11 +401,11 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_winsvcs"
                 label="Manage Windows Services"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_usb"
                 label="USB-Geräte anzeigen und sperren"
               />
@@ -420,11 +416,11 @@
           <Separator />
           <CardContent class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_list_software"
                 label="List Software"
               />
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_software"
                 label="Manage Software"
               />
@@ -435,7 +431,7 @@
           <Separator />
           <CardFooter class="row">
             <div class="gap-2">
-              <q-checkbox
+              <Checkbox
                 v-model="localRole.can_manage_winupdates"
                 label="Manage Windows Updates"
               />
@@ -451,7 +447,7 @@
             <span>Save</span>
           </UiButton>
         </CardFooter>
-      </q-form>
+      </form>
     </Card>
   </q-dialog>
 </template>
@@ -473,11 +469,13 @@ import Separator from "@/components/ui/Separator.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
+import Input from "@/components/ui/Input.vue";
 
 export default {
   components: {
 
-CardHeader, CardContent, CardFooter,
+CardHeader, CardContent, CardFooter, Checkbox, Input,
 Separator,TacticalDropdown, UiButton, ShieldCheck, X, Loader2 },
   name: "RolesForm",
   emits: [...useDialogPluginComponent.emits],
