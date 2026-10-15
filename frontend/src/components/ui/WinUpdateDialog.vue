@@ -1,43 +1,42 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <q-card class="q-dialog-plugin" :style="dialogStyle">
-      <q-card-section class="row items-center q-pb-none">
-        <div class="text-h6">{{ title }}</div>
-      </q-card-section>
-      <q-card-section>
-        <div>
-          <strong>Categories:</strong>
-          {{ categories.join(", ") }}
+  <q-card class="q-dialog-plugin" :style="dialogStyle">
+    <q-card-section class="row items-center q-pb-none">
+      <div class="text-h6">{{ title }}</div>
+    </q-card-section>
+    <q-card-section>
+      <div>
+        <strong>Categories:</strong>
+        {{ categories.join(", ") }}
+      </div>
+      <div class="q-mt-md">
+        <strong>Description</strong>
+        <div
+          v-for="(para, i) in descriptionParagraphs"
+          :key="i"
+          class="q-mt-xs"
+        >
+          {{ para }}
         </div>
-        <div class="q-mt-md">
-          <strong>Description</strong>
-          <div
-            v-for="(para, i) in descriptionParagraphs"
-            :key="i"
-            class="q-mt-xs"
-          >
-            {{ para }}
-          </div>
+      </div>
+      <div class="q-mt-md">
+        <strong>Support URLs</strong>
+        <div v-for="url in supportUrls" :key="url" class="q-mt-xs">
+          <a :href="url" target="_blank" rel="noopener" :class="linkClass">{{
+            url
+          }}</a>
         </div>
-        <div class="q-mt-md">
-          <strong>Support URLs</strong>
-          <div v-for="url in supportUrls" :key="url" class="q-mt-xs">
-            <a :href="url" target="_blank" rel="noopener" :class="linkClass">{{
-              url
-            }}</a>
-          </div>
-        </div>
-      </q-card-section>
-      <q-card-actions align="right">
-        <q-btn label="OK" @click="onDialogOK" />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
+      </div>
+    </q-card-section>
+    <q-card-actions align="right">
+      <q-btn label="OK" @click="onDialogOK" />
+    </q-card-actions>
+  </q-card>
 </template>
 
 <script setup>
 import { computed } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 
 const $q = useQuasar();
 
@@ -49,11 +48,9 @@ const props = defineProps({
   supportUrls: { type: Array, default: () => [] },
 });
 
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } =
-  useDialogPluginComponent();
+const { onDialogOK } = useDialogComponent();
 
 const descriptionParagraphs = computed(() =>
   props.description

@@ -139,7 +139,6 @@
 <script>
 // composition imports
 import { ref, computed, watch, inject, onMounted } from "vue";
-import { useQuasar } from "quasar";
 import {
   fetchAgentUpdates,
   editAgentUpdate,
@@ -153,6 +152,7 @@ import { truncateText } from "@/utils/format";
 // ui imports
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import WinUpdateDialog from "@/components/ui/WinUpdateDialog.vue";
+import { openDialog } from "@/composables/dialog";
 import { useClientsStore, useAgentsStore, useDashboardStore, useConfigStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 import DataTable from "@/components/ui/DataTable.vue";
@@ -250,9 +250,6 @@ export default {
     const dash_negative_color = computed(() => useDashboardStore().dashNegativeColor);
     const dash_warning_color = computed(() => useDashboardStore().dashWarningColor);
 
-    // setup quasar
-    const $q = useQuasar();
-
     // inject function to refresh dashboard
     const refreshDashboard = inject("refreshDashboard");
 
@@ -326,8 +323,7 @@ export default {
     }
 
     function showUpdateDetails(update) {
-      $q.dialog({
-        component: WinUpdateDialog,
+      openDialog(WinUpdateDialog, {
         componentProps: {
           title: update.title,
           dialogStyle: { width: "80vw", maxWidth: "85vw" },

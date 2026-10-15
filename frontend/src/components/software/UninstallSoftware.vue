@@ -1,35 +1,33 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card class="q-dialog-plugin" style="width: 50vw; max-width: 50vw">
-      <CardHeader>
-        <div class="text-h6">Uninstalling {{ softwareName }}</div>
-      </CardHeader>
+  <Card class="q-dialog-plugin">
+    <CardHeader>
+      <div class="text-h6">Uninstalling {{ softwareName }}</div>
+    </CardHeader>
 
-      <CardFooter class="pt-0">
-        <p>Confirm or edit the uninstall command:</p>
-        <q-input class="mb-4" dense v-model="uninstallString" />
-        <q-input
-          style="max-width: 100px"
-          label="Timeout (seconds)"
-          type="number"
-          v-model.number="timeout"
-          dense
-          :rules="[(val) => !!val || 'Timeout is required']"
-        />
-        <q-checkbox v-model="run_as_user" label="Run as user" class="mt-2" />
-      </CardFooter>
+    <CardFooter class="pt-0">
+      <p>Confirm or edit the uninstall command:</p>
+      <q-input class="mb-4" dense v-model="uninstallString" />
+      <q-input
+        style="max-width: 100px"
+        label="Timeout (seconds)"
+        type="number"
+        v-model.number="timeout"
+        dense
+        :rules="[(val) => !!val || 'Timeout is required']"
+      />
+      <q-checkbox v-model="run_as_user" label="Run as user" class="mt-2" />
+    </CardFooter>
 
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" @click="onDialogCancel">Cancel</UiButton>
-        <UiButton variant="default" @click="onOKClick">Uninstall</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogCancel">Cancel</UiButton>
+      <UiButton variant="default" @click="onOKClick">Uninstall</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup>
 import { ref } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import Card from "@/components/ui/Card.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
@@ -40,10 +38,9 @@ const props = defineProps({
   initialUninstallString: String,
 });
 
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } =
-  useDialogPluginComponent();
+const { onDialogOK, onDialogCancel } = useDialogComponent();
 
 const uninstallString = ref(props.initialUninstallString);
 const run_as_user = ref(false);

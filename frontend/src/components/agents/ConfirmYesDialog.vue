@@ -1,40 +1,38 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent>
-    <Card class="q-dialog-plugin" style="min-width: 25vw; max-width: 70vw">
-      <CardHeader class="text-h6">{{ title }}</CardHeader>
+  <Card class="q-dialog-plugin" style="min-width: 25vw; max-width: 70vw">
+    <CardHeader class="text-h6">{{ title }}</CardHeader>
 
-      <CardContent>
-        Please type <span class="text-negative text-h5">yes</span> in the box
-        below to confirm {{ actionVerb }} of
-        <span class="text-negative text-h5">{{ hostname }}</span
-        >.
-      </CardContent>
+    <CardContent>
+      Please type <span class="text-negative text-h5">yes</span> in the box
+      below to confirm {{ actionVerb }} of
+      <span class="text-negative text-h5">{{ hostname }}</span
+      >.
+    </CardContent>
 
-      <CardFooter>
-        <q-input
-          v-model="model"
-          autofocus
-          label="Type yes to confirm"
-          :rules="[(val) => (val || '').toLowerCase() === 'yes']"
-        />
-      </CardFooter>
+    <CardFooter>
+      <q-input
+        v-model="model"
+        autofocus
+        label="Type yes to confirm"
+        :rules="[(val) => (val || '').toLowerCase() === 'yes']"
+      />
+    </CardFooter>
 
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" @click="onDialogCancel">Cancel</UiButton>
-        <q-btn
-          :color="okColor"
-          :label="okLabel"
-          :disable="(model || '').toLowerCase() !== 'yes'"
-          @click="onDialogOK()"
-        />
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogCancel">Cancel</UiButton>
+      <q-btn
+        :color="okColor"
+        :label="okLabel"
+        :disable="(model || '').toLowerCase() !== 'yes'"
+        @click="onDialogOK()"
+      />
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup>
 import { ref } from "vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
@@ -49,10 +47,9 @@ defineProps({
   okColor: { type: String, default: "negative" },
 });
 
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 const model = ref("");
 
-const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } =
-  useDialogPluginComponent();
+const { onDialogOK, onDialogCancel } = useDialogComponent();
 </script>

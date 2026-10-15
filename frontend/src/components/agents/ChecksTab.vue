@@ -431,6 +431,7 @@ import EventLogCheckOutput from "@/components/checks/EventLogCheckOutput.vue";
 import CheckGraph from "@/components/graphs/CheckGraph.vue";
 import PreDialog from "@/components/ui/PreDialog.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
+import { openDialog } from "@/composables/dialog";
 import { useClientsStore, useAgentsStore, useDashboardStore, useConfigStore } from "@/stores";
 import { HardDrive, Network, Cpu, MemoryStick, Settings, Terminal, ClipboardList, Smartphone, Mail, Bell, Pencil, Trash2, Info, FileLock, XCircle, CheckCircle2, AlertTriangle, AlertOctagon } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
@@ -879,14 +880,17 @@ export default {
       else if (type === "script") component = ScriptCheck;
       else return;
 
-      $q.dialog({
-        component: component,
-        componentProps: {
-          check: check,
-          parent: !check ? { agent: selectedAgent.value } : undefined,
-          plat: type === "script" ? agentPlatform.value : undefined,
-        },
-      }).onOk(getChecks);
+      const componentProps = {
+        check: check,
+        parent: !check ? { agent: selectedAgent.value } : undefined,
+        plat: type === "script" ? agentPlatform.value : undefined,
+      };
+
+      if (component === HardwareCheck) {
+        openDialog(component, { componentProps, width: "680px" }).onOk(getChecks);
+      } else {
+        $q.dialog({ component, componentProps }).onOk(getChecks);
+      }
     }
 
     watch(selectedAgent, (newValue) => {

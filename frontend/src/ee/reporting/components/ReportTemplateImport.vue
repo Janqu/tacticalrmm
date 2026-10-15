@@ -5,50 +5,48 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card>
-      <q-bar>
-        Import Report Template
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
-      <CardHeader>
-        <q-file
-          v-model="file"
-          dense
-          filled
-          label="Import File"
-          style="width: 400px"
-          accept=".json"
-          hint="Only accepts exported report template json files"
-        />
-      </CardHeader>
+  <Card>
+    <q-bar>
+      Import Report Template
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
+    <CardHeader>
+      <q-file
+        v-model="file"
+        dense
+        filled
+        label="Import File"
+        style="width: 400px"
+        accept=".json"
+        hint="Only accepts exported report template json files"
+      />
+    </CardHeader>
 
-      <CardFooter>
-        <q-checkbox
-          v-model="overwriteOnNameConflict"
-          label="Overwrite if name exists"
-        />
-      </CardFooter>
+    <CardFooter>
+      <q-checkbox
+        v-model="overwriteOnNameConflict"
+        label="Overwrite if name exists"
+      />
+    </CardFooter>
 
-      <CardFooter>
-        <q-space />
-        <UiButton variant="ghost" v-close-popup >Cancel</UiButton>
-        <UiButton variant="ghost" :loading="isLoading" @click="submit">Import</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+    <CardFooter>
+      <q-space />
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="isLoading" @click="submit">Import</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { until } from "@vueuse/shared";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSharedReportTemplates } from "../api/reporting";
 import { notifyError } from "@/utils/notify";
 import Card from "@/components/ui/Card.vue";
@@ -57,11 +55,11 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 const { isLoading, isError, importReport } = useSharedReportTemplates;
 
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 const file = ref<File | null>(null);
 const overwriteOnNameConflict = ref(false);

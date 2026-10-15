@@ -151,7 +151,7 @@ import { ref, computed, watch, onMounted } from "vue";
 import { useClientDropdown } from "@/composables/clients";
 import { useAgentDropdown } from "@/composables/agents";
 import { useUserDropdown } from "@/composables/accounts";
-import { useQuasar } from "quasar";
+import { openDialog } from "@/composables/dialog";
 import { fetchAuditLog } from "@/api/logs";
 import { formatTableColumnText } from "@/utils/format";
 
@@ -377,10 +377,8 @@ export default {
     }
 
     // audit detail modal
-    const { dialog } = useQuasar();
     function openAuditDetail(evt, log) {
-      dialog({
-        component: AuditLogDetailModal,
+      openDialog(AuditLogDetailModal, {
         componentProps: {
           log,
         },

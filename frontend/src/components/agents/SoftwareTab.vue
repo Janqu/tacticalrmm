@@ -48,6 +48,7 @@ import {
 // ui imports
 import InstallSoftware from "@/components/software/InstallSoftware.vue";
 import UninstallSoftware from "@/components/software/UninstallSoftware.vue";
+import { openDialog } from "@/composables/dialog";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import Input from "@/components/ui/Input.vue";
@@ -152,9 +153,8 @@ export default {
     }
 
     function openUninstallSoftware(software) {
-      $q.dialog({
-        component: UninstallSoftware,
-
+      openDialog(UninstallSoftware, {
+        width: "50vw",
         componentProps: {
           softwareName: software.name,
           initialUninstallString:

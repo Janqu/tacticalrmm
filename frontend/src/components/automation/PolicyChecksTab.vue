@@ -210,6 +210,7 @@ import WinSvcCheck from "@/components/checks/WinSvcCheck.vue";
 import ScriptCheck from "@/components/checks/ScriptCheck.vue";
 import EventLogCheck from "@/components/checks/EventLogCheck.vue";
 import DataTable from "@/components/ui/DataTable.vue";
+import { openDialog } from "@/composables/dialog";
 import { HardDrive, Network, Cpu, MemoryStick, Settings, Terminal, ClipboardList, Smartphone, Mail, Bell, Pencil, Trash2, RefreshCw } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -445,15 +446,18 @@ export default {
       else if (type === "script") component = ScriptCheck;
       else return;
 
-      this.$q
-        .dialog({
-          component: component,
-          componentProps: {
-            check: check,
-            parent: !check ? { policy: this.selectedPolicy } : undefined,
-          },
-        })
-        .onOk(this.getChecks);
+      const componentProps = {
+        check: check,
+        parent: !check ? { policy: this.selectedPolicy } : undefined,
+      };
+
+      if (component === HardwareCheck) {
+        openDialog(component, { componentProps, width: "680px" }).onOk(
+          this.getChecks,
+        );
+      } else {
+        this.$q.dialog({ component, componentProps }).onOk(this.getChecks);
+      }
     },
   },
   created() {

@@ -274,6 +274,7 @@ import SendCommand from "@/components/modals/agents/SendCommand.vue";
 import RunScript from "@/components/modals/agents/RunScript.vue";
 import IntegrationsContextMenu from "@/components/ui/IntegrationsContextMenu.vue";
 import ConfirmYesDialog from "@/components/agents/ConfirmYesDialog.vue";
+import { openDialog } from "@/composables/dialog";
 import { useConfigStore, useAgentsStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 import { Pencil, Clock, Monitor, ScreenShare, ExternalLink, ChevronRight, Terminal, Star, Construction, RefreshCw, CheckCheck, ZapOff, Power, FileLock, BarChart3, Cross, Trash2 } from "lucide-vue-next";
@@ -668,8 +669,8 @@ export default {
     }
 
     function shutdown(agent) {
-      $q.dialog({
-        component: ConfirmYesDialog,
+      openDialog(ConfirmYesDialog, {
+        persistent: true,
         componentProps: {
           hostname: agent.hostname,
           actionVerb: "shutdown",
@@ -734,8 +735,8 @@ export default {
     }
 
     function deleteAgent(agent, force = false) {
-      $q.dialog({
-        component: ConfirmYesDialog,
+      openDialog(ConfirmYesDialog, {
+        persistent: true,
         componentProps: {
           hostname: agent.hostname,
           actionVerb: force

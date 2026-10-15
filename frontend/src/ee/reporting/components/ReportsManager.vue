@@ -229,6 +229,7 @@ import ReportAssets from "./ReportAssets.vue";
 import ReportHTMLTemplateTable from "./ReportHTMLTemplateTable.vue";
 import ReportDataQueryTable from "./ReportDataQueryTable.vue";
 import ReportTemplateImport from "./ReportTemplateImport.vue";
+import { openDialog } from "@/composables/dialog";
 import SharedTemplatesImport from "./SharedTemplatesImport.vue";
 import ReportScheduleTable from "./ReportScheduleTable.vue";
 import ReportHistoryTable from "./ReportHistoryTable.vue";
@@ -377,9 +378,7 @@ async function cloneTemplate(template: ReportTemplate) {
 }
 
 function importReportTemplate() {
-  $q.dialog({
-    component: ReportTemplateImport,
-  });
+  openDialog(ReportTemplateImport);
 }
 
 function openSharedTemplates() {
