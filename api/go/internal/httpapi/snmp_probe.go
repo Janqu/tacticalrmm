@@ -11,13 +11,35 @@ import (
 	"gorm.io/gorm"
 )
 
-// The readiness check compares the installed remote-agent payload to the
-// source shipped with this release. The test detects changes to that source.
-const snmpProbeSHA256 = "7bfad5cdedd3d0a68d22892426770fc3fb25c2928bae663415014adb9cf62add"
+// Readiness compares the managed launcher scripts to the payloads shipped with
+// this release. Scheduled polling runs qdt-snmp-probe; these scripts only locate it.
+const (
+	snmpProbeWindowsSHA256 = "2e883711684a895cbd60f4d313db10c154794f9b4740863c370d72af8b85cecb"
+	snmpProbeUnixSHA256    = "aa6da1beda83937207f13249e776ee61fbbfa74378a2db04aabb46d505ef425c"
+)
 
-func snmpProbeScriptCurrent(body string) bool {
+func snmpProbeScriptCurrent(body, shell string) bool {
 	digest := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(digest[:]) == snmpProbeSHA256
+	sum := hex.EncodeToString(digest[:])
+	switch shell {
+	case "cmd":
+		return sum == snmpProbeWindowsSHA256
+	case "shell":
+		return sum == snmpProbeUnixSHA256
+	default:
+		return false
+	}
+}
+
+func snmpProbeLauncher(platform string) (name, shell, body string, ok bool) {
+	switch platform {
+	case "windows":
+		return "QDT SNMP Poller Windows", "cmd", snmpProvisionWindows, true
+	case "linux", "darwin":
+		return "QDT SNMP Poller Unix", "shell", snmpProvisionUnix, true
+	default:
+		return "", "", "", false
+	}
 }
 
 func snmpProbeArgsReady(actions json.RawMessage, siteID int64) bool {
@@ -25,13 +47,13 @@ func snmpProbeArgsReady(actions json.RawMessage, siteID int64) bool {
 	if json.Unmarshal(actions, &entries) != nil || len(entries) != 1 {
 		return false
 	}
-	args, ok := entries[0]["script_args"].([]any)
+	key := fmt.Sprintf("QDT_SNMP_API_KEY={{global.snmp_api_key_%d}}", siteID)
+	env, ok := entries[0]["env_vars"].([]any)
 	if !ok {
 		return false
 	}
-	key := fmt.Sprintf("{{global.snmp_api_key_%d}}", siteID)
-	for _, arg := range args {
-		if value, ok := arg.(string); ok && value == key {
+	for _, item := range env {
+		if value, ok := item.(string); ok && value == key {
 			return true
 		}
 	}
@@ -60,7 +82,7 @@ func (s *Server) snmpSiteProbe(c fiber.Ctx) error {
 func (s *Server) snmpProbeStatus(c fiber.Ctx, id int64, assigned *int64) error {
 	db := s.DB.WithContext(c.Context())
 	agents := []agentListRow{}
-	if err := db.Table("agents_agent").Select("id, hostname, monitoring_type, last_seen, offline_time, overdue_time").
+	if err := db.Table("agents_agent").Select("id, hostname, monitoring_type, last_seen, offline_time, overdue_time, plat").
 		Where("site_id = ?", id).Order("hostname").Find(&agents).Error; err != nil {
 		return err
 	}
@@ -109,13 +131,32 @@ func (s *Server) snmpProbeStatus(c fiber.Ctx, id int64, assigned *int64) error {
 			}
 		}
 	}
-	var script struct {
-		ID         int64
-		ScriptBody string
+	platform := ""
+	if configured != nil {
+		platform = configured.Plat
+	} else if candidate != nil {
+		platform = candidate.Plat
+	} else if assigned != nil {
+		for i := range agents {
+			if agents[i].ID == *assigned {
+				platform = agents[i].Plat
+				break
+			}
+		}
 	}
-	if err := db.Table("scripts_script").Select("id, script_body").Where("name = ? AND category = ?", "QDT SNMP Poller", "QDT").
-		Order("id").Limit(1).Find(&script).Error; err != nil {
-		return err
+	var script struct {
+		ID           int64
+		ScriptBody   string
+		Shell        string
+		ExpectedName string
+	}
+	if name, shell, _, ok := snmpProbeLauncher(platform); ok {
+		script.ExpectedName = name
+		if err := db.Table("scripts_script").Select("id, script_body, shell").Where("name = ? AND category = ?", name, "QDT").
+			Order("id").Limit(1).Find(&script).Error; err != nil {
+			return err
+		}
+		_ = shell
 	}
 	var key struct {
 		ID    int64
@@ -127,9 +168,10 @@ func (s *Server) snmpProbeStatus(c fiber.Ctx, id int64, assigned *int64) error {
 		Order("k.id").Limit(1).Find(&key).Error; err != nil {
 		return err
 	}
-	ready := script.ID != 0 && snmpProbeScriptCurrent(script.ScriptBody) && key.Ready && task.ID != 0 && task.Enabled &&
+	scriptReady := script.ID != 0 && snmpProbeScriptCurrent(script.ScriptBody, script.Shell)
+	ready := scriptReady && key.Ready && task.ID != 0 && task.Enabled &&
 		configured != nil && (assigned == nil || task.AgentID == *assigned) && agentStatus(configured, now) == "online" && snmpProbeArgsReady(task.Actions, id)
-	out := fiber.Map{"agents": choices, "agent_id": nil, "script": script.ID != 0, "api_key": key.Ready,
+	out := fiber.Map{"agents": choices, "agent_id": nil, "script": scriptReady, "api_key": key.Ready,
 		"needs_repair": !ready, "online_agent": nil, "task": nil}
 	if assigned != nil {
 		candidate = nil

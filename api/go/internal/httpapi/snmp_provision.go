@@ -10,8 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
-//go:embed payloads/snmp_probe.py
-var snmpProvisionPayload string
+//go:embed payloads/snmp_probe_windows.cmd
+var snmpProvisionWindows string
+
+//go:embed payloads/snmp_probe_unix.sh
+var snmpProvisionUnix string
 
 func (s *Server) registerSNMPProvision(app *fiber.App) {
 	site := "/qdt_snmp/sites/:pk<regex(^[0-9]+$)>/probe/"
@@ -90,10 +93,10 @@ func (s *Server) snmpDeviceProbe(c fiber.Ctx) error {
 }
 
 type snmpProvisionAgent struct {
-	ID, SiteID                        int64
-	AgentID, Hostname, MonitoringType string
-	LastSeen                          *time.Time
-	OfflineTime, OverdueTime          int64
+	ID, SiteID                              int64
+	AgentID, Hostname, MonitoringType, Plat string
+	LastSeen                                *time.Time
+	OfflineTime, OverdueTime                int64
 }
 
 func (a snmpProvisionAgent) online(now time.Time) bool {
@@ -133,7 +136,7 @@ func (s *Server) ensureSNMPProbe(c fiber.Ctx, siteID, deviceID, selected int64) 
 		}
 		now := time.Now().UTC()
 		var agents []snmpProvisionAgent
-		query := tx.Table("agents_agent").Select("id,site_id,agent_id,hostname,monitoring_type,last_seen,offline_time,overdue_time").Where("site_id=?", siteID)
+		query := tx.Table("agents_agent").Select("id,site_id,agent_id,hostname,monitoring_type,plat,last_seen,offline_time,overdue_time").Where("site_id=?", siteID)
 		if selected != 0 {
 			query = query.Where("id=?", selected)
 		}
@@ -172,7 +175,7 @@ func (s *Server) ensureSNMPProbe(c fiber.Ctx, siteID, deviceID, selected int64) 
 			return err
 		}
 		var locked snmpProvisionAgent
-		if err := tx.Raw("SELECT id,site_id,agent_id,last_seen,offline_time,overdue_time FROM agents_agent WHERE id=? FOR SHARE", chosen.ID).Scan(&locked).Error; err != nil {
+		if err := tx.Raw("SELECT id,site_id,agent_id,plat,last_seen,offline_time,overdue_time FROM agents_agent WHERE id=? FOR SHARE", chosen.ID).Scan(&locked).Error; err != nil {
 			return err
 		}
 		if locked.ID == 0 || locked.SiteID != siteID || !locked.online(now) {
@@ -185,7 +188,7 @@ func (s *Server) ensureSNMPProbe(c fiber.Ctx, siteID, deviceID, selected int64) 
 		if err := ensureSNMPProvisionIdentity(tx, siteID, now); err != nil {
 			return err
 		}
-		scriptID, err := ensureSNMPProvisionScript(tx, snmpProvisionPayload, now)
+		scriptID, err := ensureSNMPProvisionScript(tx, locked.Plat, now)
 		if err != nil {
 			return err
 		}

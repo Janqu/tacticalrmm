@@ -125,11 +125,12 @@ func ensureSNMPProvisionIdentity(tx *gorm.DB, siteID int64, now time.Time) error
 	return tx.Table("core_globalkvstore").Where("id=?", stores[0].ID).Updates(map[string]any{"value": key.Key, "modified_time": now}).Error
 }
 
-func ensureSNMPProvisionScript(tx *gorm.DB, body string, now time.Time) (int64, error) {
-	if !snmpProbeScriptCurrent(body) {
+func ensureSNMPProvisionScript(tx *gorm.DB, platform string, now time.Time) (int64, error) {
+	name, shell, body, ok := snmpProbeLauncher(platform)
+	if !ok || !snmpProbeScriptCurrent(body, shell) {
 		return 0, errors.New("SNMP probe payload does not match the shipped version")
 	}
-	// The shared script has no unique name/category constraint. Site locks alone
+	// Platform launchers have no unique name/category constraint. Site locks alone
 	// would let simultaneous first-time provisioning create duplicate scripts.
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", int64(0x534e4d5053435250)).Error; err != nil {
 		return 0, err
@@ -138,20 +139,20 @@ func ensureSNMPProvisionScript(tx *gorm.DB, body string, now time.Time) (int64, 
 		ID                int64
 		ScriptBody, Shell string
 	}
-	if err := tx.Table("scripts_script").Select("id,script_body,shell").Clauses(clause.Locking{Strength: "UPDATE"}).Where("name=? AND category=?", "QDT SNMP Poller", "QDT").Order("id").Limit(1).Find(&script).Error; err != nil {
+	if err := tx.Table("scripts_script").Select("id,script_body,shell").Clauses(clause.Locking{Strength: "UPDATE"}).Where("name=? AND category=?", name, "QDT").Order("id").Limit(1).Find(&script).Error; err != nil {
 		return 0, err
 	}
 	if script.ID != 0 {
-		if script.ScriptBody != body || script.Shell != "python" {
-			if err := tx.Table("scripts_script").Where("id=?", script.ID).Updates(map[string]any{"script_body": body, "shell": "python", "default_timeout": 300, "modified_time": now}).Error; err != nil {
+		if script.ScriptBody != body || script.Shell != shell {
+			if err := tx.Table("scripts_script").Where("id=?", script.ID).Updates(map[string]any{"script_body": body, "shell": shell, "default_timeout": 300, "modified_time": now}).Error; err != nil {
 				return 0, err
 			}
 		}
 		return script.ID, nil
 	}
 	values := map[string]any{
-		"name": "QDT SNMP Poller", "category": "QDT", "shell": "python", "script_body": body, "default_timeout": 300,
-		"description": "Polls the site's SNMP devices and posts the readings back. Managed by the qdt_snmp provisioning - edits are overwritten.",
+		"name": name, "category": "QDT", "shell": shell, "script_body": body, "default_timeout": 300,
+		"description": "Launches the native qdt-snmp-probe binary for this site. Managed by qdt_snmp provisioning - edits are overwritten.",
 		"script_type": "userdefined", "args": gorm.Expr("ARRAY[]::text[]"), "env_vars": gorm.Expr("ARRAY[]::text[]"), "supported_platforms": gorm.Expr("ARRAY[]::varchar[]"),
 		"favorite": false, "hidden": false, "run_as_user": false, "code_base64": "", "created_time": now, "modified_time": now,
 	}

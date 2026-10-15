@@ -219,8 +219,8 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 	if s.Cache == nil {
 		return fiber.NewError(503, "Probe concurrency control is unavailable.")
 	}
-	if !snmpProbeScriptCurrent(snmpProvisionPayload) {
-		return fiber.NewError(503, "Probe payload is unavailable.")
+	if s.NATS == nil {
+		return fiber.NewError(503, "Probe transport is unavailable.")
 	}
 	key := fmt.Sprintf(":1:qdt-snmp-probe-lock-%d", principal(c).User.ID)
 	token := rand.Text()
@@ -236,11 +236,14 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 		defer cancel()
 		_ = snmpProbeUnlock.Run(ctx, s.Cache, []string{key}, token).Err()
 	}()
-	args := []string{"--dump", host, "--community", connection.Community, "--port", strconv.FormatInt(connection.Port, 10)}
-	payload := map[string]any{"func": "runscriptfull", "timeout": 120, "script_args": args, "payload": map[string]any{"code": snmpProvisionPayload, "shell": "python"}, "run_as_user": false, "env_vars": []string{}, "nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": s.DenoDefaultPermissions}
+	payload := map[string]any{"func": "snmp_dump", "payload": map[string]any{"host": host, "port": strconv.FormatInt(connection.Port, 10), "community": connection.Community}}
 	ctx, cancel := context.WithTimeout(c.Context(), snmpDiscoverTimeout)
-	reply, requestErr := s.NATS.Request(ctx, agent.AgentID, payload, snmpDiscoverTimeout)
+	reply, requestErr := requestNativeSNMPDump(ctx, agent.AgentID, payload, s.NATS.Request)
 	cancel()
+	var capabilityError *fiber.Error
+	if errors.As(requestErr, &capabilityError) {
+		return capabilityError
+	}
 	switch {
 	case errors.Is(requestErr, agentbus.ErrTimeout):
 		reply = "timeout"
@@ -250,13 +253,9 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 		reply = "invalid-agent-reply"
 	}
 	sanitized, _ := redactSNMPDiscovery(reply, connection.Community, 0)
-	// Sanitize the complete audit projection, including hostnames and embedded
-	// script text. Short communities can also appear in otherwise public fields.
+	// Sanitize the complete audit projection; communities can also appear in
+	// hostnames, keys and values returned by a faulty probe.
 	safePayload, _ := redactSNMPDiscovery(payload, connection.Community, 0)
-	safeArgs := append([]string{}, args...)
-	safeArgs[3] = "[redacted]"
-	safeArgsValue, _ := redactSNMPDiscovery(safeArgs, connection.Community, 0)
-	safePayload.(map[string]any)["script_args"] = safeArgsValue
 	redactText := func(value string) string {
 		safe, _ := redactSNMPDiscovery(value, connection.Community, 0)
 		return safe.(string)
@@ -265,7 +264,7 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 	hostname := redactText(agent.Hostname)
 	agentID := redactText(agent.AgentID)
 	auditCtx, cancelAudit := context.WithTimeout(context.Background(), 5*time.Second)
-	err = audit.Write(s.DB.WithContext(auditCtx), audit.Entry{Username: username, Agent: &hostname, AgentID: &agentID, Action: "execute_script", ObjectType: "agent", BeforeValue: safePayload.(map[string]any), AfterValue: sanitized, Message: username + " tested a script on " + hostname, DebugInfo: map[string]any{"ip": redactText(c.IP())}})
+	err = audit.Write(s.DB.WithContext(auditCtx), audit.Entry{Username: username, Agent: &hostname, AgentID: &agentID, Action: "discover", ObjectType: "snmp_discovery", BeforeValue: safePayload.(map[string]any), AfterValue: sanitized, Message: username + " requested native SNMP discovery on " + hostname, DebugInfo: map[string]any{"ip": redactText(c.IP())}})
 	cancelAudit()
 	if err != nil {
 		return err
@@ -273,6 +272,15 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 	status, value := snmpDiscoveryResponse(reply, agent.Hostname, connection.Community)
 	value, _ = redactSNMPDiscovery(value, connection.Community, 0)
 	return c.Status(status).JSON(value)
+}
+
+func requestNativeSNMPDump(ctx context.Context, agentID string, payload map[string]any, request func(context.Context, string, map[string]any, time.Duration) (any, error)) (any, error) {
+	capability, err := request(ctx, agentID, map[string]any{"func": "snmp_capabilities"}, time.Second)
+	caps, ok := capability.(map[string]any)
+	if err != nil || !ok || caps["snmp_dump"] != true {
+		return nil, fiber.NewError(409, "Native SNMP discovery is unavailable. Update the probe agent and install its Go SNMP binary.")
+	}
+	return request(ctx, agentID, payload, snmpDiscoverTimeout)
 }
 
 // Agent output can contain JSON inside strings (stdout), escaped secrets, and

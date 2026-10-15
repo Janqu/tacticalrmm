@@ -28,8 +28,8 @@ func TestSNMPProvisionSecret(t *testing.T) {
 		}
 		seen[key] = true
 	}
-	if _, err := ensureSNMPProvisionScript(nil, "untrusted payload", time.Now()); err == nil {
-		t.Fatal("untrusted script accepted")
+	if _, err := ensureSNMPProvisionScript(nil, "freebsd", time.Now()); err == nil {
+		t.Fatal("unsupported platform accepted")
 	}
 }
 
@@ -70,10 +70,6 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
-	body, err := os.ReadFile("../../../tacticalrmm/qdt_snmp/probe/snmp_probe.py")
-	if err != nil {
-		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	t.Run("create-repair-rotation", func(t *testing.T) {
@@ -188,12 +184,12 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 	t.Run("script-refresh", func(t *testing.T) {
 		tx := db.Begin()
 		defer tx.Rollback()
-		id, err := ensureSNMPProvisionScript(tx, string(body), now)
+		id, err := ensureSNMPProvisionScript(tx, "linux", now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		later := now.Add(time.Minute)
-		same, err := ensureSNMPProvisionScript(tx, string(body), later)
+		same, err := ensureSNMPProvisionScript(tx, "linux", later)
 		if err != nil || same != id {
 			t.Fatal("script duplicated")
 		}
@@ -207,7 +203,7 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 		if err := tx.Exec("UPDATE scripts_script SET script_body='stale',shell='sh',default_timeout=1 WHERE id=?", id).Error; err != nil {
 			t.Fatal(err)
 		}
-		same, err = ensureSNMPProvisionScript(tx, string(body), later)
+		same, err = ensureSNMPProvisionScript(tx, "linux", later)
 		if err != nil || same != id {
 			t.Fatal("script refresh failed")
 		}
@@ -219,7 +215,7 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 		if err := tx.Table("scripts_script").Where("id=?", id).Take(&script).Error; err != nil {
 			t.Fatal(err)
 		}
-		if script.ScriptBody != string(body) || script.Shell != "python" || script.DefaultTimeout != 300 || !script.ModifiedTime.Equal(later) {
+		if script.ScriptBody != snmpProvisionUnix || script.Shell != "shell" || script.DefaultTimeout != 300 || !script.ModifiedTime.Equal(later) {
 			t.Fatal("script drift remained")
 		}
 	})
@@ -229,7 +225,7 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 			if err := ensureSNMPProvisionIdentity(tx, 1, now); err != nil {
 				return err
 			}
-			if _, err := ensureSNMPProvisionScript(tx, string(body), now); err != nil {
+			if _, err := ensureSNMPProvisionScript(tx, "linux", now); err != nil {
 				return err
 			}
 			return sentinel
@@ -261,7 +257,7 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 					if err := ensureSNMPProvisionIdentity(tx, siteID, now); err != nil {
 						return err
 					}
-					_, err := ensureSNMPProvisionScript(tx, string(body), now)
+					_, err := ensureSNMPProvisionScript(tx, "linux", now)
 					return err
 				})
 			}(int64(i%2 + 1))

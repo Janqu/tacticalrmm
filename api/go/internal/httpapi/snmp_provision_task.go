@@ -53,7 +53,11 @@ func ensureSNMPTask(tx *gorm.DB, siteID, scriptID, agentID int64, apiURL, taskNa
 	if err != nil {
 		return 0, err
 	}
-	actions := []any{map[string]any{"type": "script", "script": scriptID, "name": script["name"], "timeout": 300, "script_args": []string{"--url", strings.TrimRight(apiURL, "/"), "--agent-id", "{{agent.agent_id}}", "--api-key", fmt.Sprintf("{{global.snmp_api_key_%d}}", siteID)}, "env_vars": []string{}}}
+	actions := []any{map[string]any{
+		"type": "script", "script": scriptID, "name": script["name"], "timeout": 300,
+		"script_args": []string{"--url", strings.TrimRight(apiURL, "/"), "--agent-id", "{{agent.agent_id}}"},
+		"env_vars":    []string{fmt.Sprintf("QDT_SNMP_API_KEY={{global.snmp_api_key_%d}}", siteID)},
+	}}
 	raw, err := json.Marshal(actions)
 	if err != nil {
 		return 0, err

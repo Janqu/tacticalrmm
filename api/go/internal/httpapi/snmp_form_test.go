@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -34,25 +33,38 @@ func TestSNMPBuiltinPresets(t *testing.T) {
 }
 
 func TestSNMPProbeReadiness(t *testing.T) {
-	body, err := os.ReadFile("../../../tacticalrmm/qdt_snmp/probe/snmp_probe.py")
-	if err != nil {
-		t.Fatal(err)
+	// Callers: snmp_probe.go readiness + ensureSNMPProvisionScript. User: "ja"
+	for _, tc := range []struct {
+		platform, wantName, wantShell, embedded string
+	}{
+		{"windows", "QDT SNMP Poller Windows", "cmd", snmpProvisionWindows},
+		{"linux", "QDT SNMP Poller Unix", "shell", snmpProvisionUnix},
+		{"darwin", "QDT SNMP Poller Unix", "shell", snmpProvisionUnix},
+	} {
+		name, shell, body, ok := snmpProbeLauncher(tc.platform)
+		if !ok || name != tc.wantName || shell != tc.wantShell || body != tc.embedded {
+			t.Fatalf("%s launcher mismatch", tc.platform)
+		}
+		if !snmpProbeScriptCurrent(body, shell) || snmpProbeScriptCurrent(body+"\n", shell) {
+			t.Fatalf("update snmpProbe SHA for %s when the shipped launcher changes", tc.platform)
+		}
+		if snmpProbeScriptCurrent(body, "python") {
+			t.Fatal("python shell must not match native launchers")
+		}
 	}
-	if string(body) != snmpProvisionPayload {
-		t.Fatal("refresh embedded SNMP payload from the Python source")
-	}
-	if !snmpProbeScriptCurrent(string(body)) || snmpProbeScriptCurrent(string(body)+"\n") {
-		t.Fatal("update snmpProbeSHA256 when the shipped remote-agent script changes")
+	if _, _, _, ok := snmpProbeLauncher("freebsd"); ok {
+		t.Fatal("unsupported platform accepted")
 	}
 	for _, tc := range []struct {
 		actions string
 		want    bool
 	}{
-		{`[{"script_args":["--key","{{global.snmp_api_key_3}}"]}]`, true},
-		{`[{"script_args":["{{global.snmp_api_key_4}}"]}]`, false},
-		{`[{"script_args":"{{global.snmp_api_key_3}}"}]`, false},
-		{`[{"script_args":[{"secret":"unused"}]}]`, false},
-		{`[{"script_args":["{{global.snmp_api_key_3}}"]},{}]`, false},
+		{`[{"env_vars":["QDT_SNMP_API_KEY={{global.snmp_api_key_3}}"]}]`, true},
+		{`[{"env_vars":["QDT_SNMP_API_KEY={{global.snmp_api_key_4}}"]}]`, false},
+		{`[{"script_args":["--api-key","{{global.snmp_api_key_3}}"],"env_vars":[]}]`, false},
+		{`[{"env_vars":"QDT_SNMP_API_KEY={{global.snmp_api_key_3}}"}]`, false},
+		{`[{"env_vars":[{"secret":"unused"}]}]`, false},
+		{`[{"env_vars":["QDT_SNMP_API_KEY={{global.snmp_api_key_3}}"]},{}]`, false},
 		{`null`, false}, {`{}`, false}, {`[]`, false},
 	} {
 		if got := snmpProbeArgsReady(json.RawMessage(tc.actions), 3); got != tc.want {
