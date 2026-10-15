@@ -7,7 +7,7 @@
           Inventarverwaltung
         </span>
         <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="Schließen" aria-label="Schließen" @click="onDialogCancel"><X class="h-4 w-4" /></UiButton>
+        <UiButton variant="ghost" size="icon" aria-label="Schließen" @click="onDialogCancel"><X class="h-4 w-4" /></UiButton>
       </div>
       <div class="inventory-shell p-6 space-y-6">
                        
@@ -68,19 +68,19 @@
         <div v-if="tab === 'assets'" class="space-y-4">
                           
           <div class="grid gap-2 sm:grid-cols-12">
-            <div class="relative sm:col-span-5">
+            <div class="relative sm:col-span-4">
               <Search
                 class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
               />
               <input
                 v-model="filters.search"
                 type="text"
-                placeholder="Name, Inventarnummer, Seriennummer…"
+                placeholder="Name, Inventarnummer, Seriennummer, IP…"
                 class="h-9 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 @input="reload"
               />
             </div>
-            <div class="sm:col-span-3">
+            <div class="sm:col-span-2">
               <tactical-dropdown
                 v-model="filters.site"
                 label="Standort"
@@ -110,6 +110,15 @@
                 outlined
                 clearable
                 map-options
+                @update:model-value="reload"
+              />
+            </div>
+            <div class="sm:col-span-2">
+              <tactical-dropdown
+                v-model="filters.source"
+                label="Quelle"
+                :options="sourceFilterOptions"
+                outlined clearable map-options
                 @update:model-value="reload"
               />
             </div>
@@ -173,6 +182,10 @@
                 ></q-td
               ></template
             >
+            <template #body-cell-source="props"><q-td :props="props">
+              <q-badge outline :color="sourceColor(props.row.detected)" :label="sourceLabel(props.row.detected)" />
+              <div class="text-caption text-grey-7 q-mt-xs">{{ sourceSeen(props.row.detected) }}</div>
+            </q-td></template>
             <template #body-cell-warranty_until="props"
               ><q-td :props="props"
                 ><span
@@ -235,7 +248,7 @@
             ? form.inventory_number + " · " + form.name
             : "Neue Geräteakte"
         }}</span
-        ><div class="flex-1 min-w-0" /><UiButton variant="ghost" size="icon" aria-label="Geräteakte schließen" aria-label="Geräteakte schließen" :disable="saving" @click="assetOpen = false"><X class="h-4 w-4" /></UiButton></div>
+        ><div class="flex-1 min-w-0" /><UiButton variant="ghost" size="icon" aria-label="Geräteakte schließen" :disable="saving" @click="assetOpen = false"><X class="h-4 w-4" /></UiButton></div>
       <q-form @submit.prevent="saveAsset">
         <CardContent>
           <q-banner v-if="formError" class="bg-red-1 text-negative mb-4">{{
@@ -464,7 +477,7 @@
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm"><span>{{
           profileForm.id ? "Modellprofil bearbeiten" : "Modellprofil erstellen"
         }}</span
-        ><div class="flex-1 min-w-0" /><UiButton variant="ghost" size="icon" aria-label="Profil schließen" aria-label="Profil schließen" :disable="saving" @click="profileOpen = false"><X class="h-4 w-4" /></UiButton></div>
+        ><div class="flex-1 min-w-0" /><UiButton variant="ghost" size="icon" aria-label="Profil schließen" :disable="saving" @click="profileOpen = false"><X class="h-4 w-4" /></UiButton></div>
       <q-form @submit.prevent="saveProfile">
         <CardContent class="gap-4">
           <q-banner v-if="formError" class="bg-red-1 text-negative">{{
@@ -548,9 +561,10 @@
 </template>
 
 <script setup>
+import { notifyCreate } from "@/utils/notify";
 import { computed, onMounted, ref } from "vue";
 import axios from "axios";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useDialogPluginComponent } from "quasar";
 import {
   Packages,
   Plus,
@@ -577,7 +591,6 @@ const tabs = [
 defineEmits([...useDialogPluginComponent.emits]);
 const props = defineProps({ agentId: { type: String, default: "" } });
 const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
-const $q = useQuasar();
 const base = "/qdt_inventory";
 const importing = ref(false);
 const tab = ref("assets"),
@@ -597,7 +610,7 @@ const error = ref(""),
   formError = ref(""),
   assetOpen = ref(false),
   profileOpen = ref(false);
-const filters = ref({ search: "", site: null, category: null, state: null });
+const filters = ref({ search: "", site: null, category: null, state: null, source: null });
 const pagination = ref({ page: 1, rowsPerPage: 50, rowsNumber: 0 });
 const form = ref({}),
   profileForm = ref({}),
@@ -639,6 +652,11 @@ const stateOptions = computed(() =>
     label: states[value] || value,
   })),
 );
+const sourceFilterOptions = [
+  { value: "agent", label: "RMM-Agent" },
+  { value: "snmp", label: "SNMP-Gerät" },
+  { value: "manual", label: "Manuell" },
+];
 const siteOptions = computed(() =>
   options.value.sites.map((s) => ({
     value: s.id,
@@ -751,6 +769,7 @@ const columns = [
     field: "assigned_to",
     align: "left",
   },
+  { name: "source", label: "Technische Quelle", field: (r) => r.detected?.source || "manual", align: "left" },
   {
     name: "warranty_until",
     label: "Garantie bis",
@@ -792,6 +811,15 @@ const today = () => {
 };
 const overdue = (value) => value && value < today();
 const due = (value) => value && value <= today();
+const sourceLabel = (detected) => {
+  if (!detected?.source) return "Manuell";
+  const source = detected.source === "agent" ? "RMM-Agent" : "SNMP";
+  return `${source} · ${detected.status || "unbekannt"}`;
+};
+const sourceColor = (detected) => detected?.status === "online" ? "positive" : detected?.status === "offline" ? "negative" : detected?.source ? "warning" : "grey-7";
+const sourceSeen = (detected) => detected?.last_seen
+  ? `Zuletzt ${new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" }).format(new Date(detected.last_seen))}`
+  : detected?.source ? "Noch nie gesehen" : "Keine Live-Daten";
 const displayChange = (value) =>
   value === null || value === undefined || value === ""
     ? "–"
@@ -1028,7 +1056,7 @@ async function saveAsset() {
       await axios.patch(`${base}/assets/${form.value.id}/`, payload);
     } else await axios.post(`${base}/assets/`, payload);
     assetOpen.value = false;
-    $q.notify({ type: "positive", message: "Geräteakte gespeichert" });
+    notifyCreate({ type: "positive", message: "Geräteakte gespeichert" });
     await reload();
   } catch (e) {
     formError.value = message(e);
@@ -1078,7 +1106,7 @@ async function saveProfile() {
     } else await axios.post(`${base}/profiles/`, payload);
     profiles.value = (await axios.get(`${base}/profiles/`)).data;
     profileOpen.value = false;
-    $q.notify({ type: "positive", message: "Profil gespeichert" });
+    notifyCreate({ type: "positive", message: "Profil gespeichert" });
     await reload();
   } catch (e) {
     formError.value = message(e);
@@ -1092,7 +1120,7 @@ async function importSources() {
     const { data } = await axios.post(`${base}/import/`, {
       site: filters.value.site,
     });
-    $q.notify({
+    notifyCreate({
       type: data.conflicts.length ? "warning" : "positive",
       message: `${data.created} angelegt, ${data.already_linked} bereits zugeordnet, ${data.conflicts.length} Konflikte.`,
     });

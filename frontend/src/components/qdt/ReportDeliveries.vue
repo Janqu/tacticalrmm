@@ -284,6 +284,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyCreate } from "@/utils/notify";
 import { onMounted, ref } from "vue";
 import { useDialogPluginComponent, useQuasar } from "quasar";
 import axios from "axios";
@@ -450,7 +451,7 @@ async function save() {
     }
     form.value = null;
     await load();
-    $q.notify({ type: "positive", message: "Versandplan gespeichert." });
+    notifyCreate({ type: "positive", message: "Versandplan gespeichert." });
   } catch (e) {
     const data = (e as { response?: { data?: unknown } }).response?.data;
     error.value =
