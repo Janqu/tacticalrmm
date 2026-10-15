@@ -102,6 +102,7 @@ import { useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import DataTable from "@/components/ui/DataTable.vue";
+import { openDialog } from "@/composables/dialog";
 
 export default {
   name: "PolicyStatus",
@@ -231,16 +232,14 @@ Card,UiButton, RefreshCw, X ,
       });
     },
     showEventInfo(data) {
-      this.$q.dialog({
-        component: EventLogCheckOutput,
+      openDialog(EventLogCheckOutput, {
         componentProps: {
           evtLogData: data,
         },
       });
     },
     showScriptOutput(script) {
-      this.$q.dialog({
-        component: ScriptOutput,
+      openDialog(ScriptOutput, {
         componentProps: {
           scriptInfo: script,
         },

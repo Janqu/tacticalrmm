@@ -828,8 +828,7 @@ export default {
     }
 
     function showEventInfo(data) {
-      $q.dialog({
-        component: EventLogCheckOutput,
+      openDialog(EventLogCheckOutput, {
         componentProps: {
           evtLogData: data,
         },
@@ -846,8 +845,7 @@ export default {
     }
 
     function showScriptOutput(script) {
-      $q.dialog({
-        component: ScriptOutput,
+      openDialog(ScriptOutput, {
         componentProps: {
           scriptInfo: script,
         },
@@ -889,7 +887,7 @@ export default {
       if (component === HardwareCheck) {
         openDialog(component, { componentProps, width: "680px" }).onOk(getChecks);
       } else {
-        $q.dialog({ component, componentProps }).onOk(getChecks);
+        openDialog(component, { componentProps }).onOk(getChecks);
       }
     }
 

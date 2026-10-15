@@ -319,6 +319,7 @@ import { updateTask, removeTask, runTask } from "@/api/tasks";
 import { fetchAgentTasks } from "@/api/agents";
 import { notifySuccess, notifyError } from "@/utils/notify";
 import { truncateText } from "@/utils/format";
+import { openDialog } from "@/composables/dialog";
 
 // ui imports
 import AutomatedTaskForm from "@/components/tasks/AutomatedTaskForm.vue";
@@ -630,8 +631,7 @@ export default {
     }
 
     function showScriptOutput(script) {
-      $q.dialog({
-        component: ScriptOutput,
+      openDialog(ScriptOutput, {
         componentProps: {
           scriptInfo: script.task_result,
         },
