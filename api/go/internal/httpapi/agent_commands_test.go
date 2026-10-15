@@ -3,9 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
 	"testing"
 	"time"
+
+	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
 )
 
 func TestRunChecksResponse(t *testing.T) {
@@ -25,6 +26,48 @@ func TestRunChecksResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentHealthResponse(t *testing.T) {
+	status, body := agentHealthResponse(map[string]any{"agent_id": "agent-test", "remote_control": map[string]any{"available": true}}, nil)
+	if status != 200 {
+		t.Fatalf("status %d body %#v", status, body)
+	}
+	if m, ok := body.(map[string]any); !ok || m["agent_id"] != "agent-test" {
+		t.Fatalf("body %#v", body)
+	}
+	for _, tc := range []struct {
+		reply any
+		err   error
+	}{
+		{"ok", nil},
+		{nil, agentbus.ErrTimeout},
+	} {
+		status, body = agentHealthResponse(tc.reply, tc.err)
+		if status != 400 || body != "Unable to contact the agent" {
+			t.Fatalf("bad health response: %d %#v", status, body)
+		}
+	}
+}
+
+func TestRemoteControlSessionResponse(t *testing.T) {
+	status, body := remoteControlSessionResponse(map[string]any{"status": "unsupported", "transport": "nats"}, nil)
+	if status != 200 {
+		t.Fatalf("status %d body %#v", status, body)
+	}
+	status, body = remoteControlSessionResponse(map[string]any{"error": "native desktop control is not implemented"}, nil)
+	if status != 400 || body != "Remote control failed: native desktop control is not implemented" {
+		t.Fatalf("bad error response: %d %#v", status, body)
+	}
+	status, body = remoteControlSessionResponse("ok", nil)
+	if status != 502 {
+		t.Fatalf("bad invalid response: %d %#v", status, body)
+	}
+	status, body = remoteControlSessionResponse(nil, agentbus.ErrTimeout)
+	if status != 400 || body != "Unable to contact the agent" {
+		t.Fatalf("bad timeout response: %d %#v", status, body)
+	}
+}
+
 func TestPingInvalidReplyAndCancellation(t *testing.T) {
 	calls := 0
 	request := func(ctx context.Context, subject string, payload map[string]any, timeout time.Duration) (any, error) {

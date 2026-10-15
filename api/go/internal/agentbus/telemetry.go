@@ -148,6 +148,12 @@ func telemetryUpdates(msg *nats.Msg) (map[string]any, error) {
 		if user := p["logged_in_username"]; user != "None" && user != "" {
 			updates["last_logged_in_user"] = user
 		}
+		if meshUpdate, ok := telemetryMeshHealth(p["mesh"]); ok {
+			updates["mesh_health"] = meshUpdate
+		}
+		if remoteControl, ok := telemetryRemoteControl(p["remote_control"]); ok {
+			updates["remote_control"] = remoteControl
+		}
 	case "agent-disks", "agent-winsvc", "agent-wmi":
 		key, column := "disks", "disks"
 		if msg.Reply == "agent-winsvc" {
@@ -217,4 +223,87 @@ func telemetryNumber(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// telemetryMeshHealth accepts an optional local Mesh snapshot on agent-agentinfo.
+// Invalid/oversized payloads are ignored (do not fail the whole check-in).
+func telemetryMeshHealth(v any) (string, bool) {
+	if v == nil {
+		return "", false
+	}
+	mesh, ok := v.(map[string]any)
+	if !ok || len(mesh) > 16 {
+		return "", false
+	}
+	out := map[string]any{"reported_at": time.Now().UTC().Format(time.RFC3339)}
+	for _, key := range []string{"exists", "stale", "service_ok"} {
+		if b, ok := mesh[key].(bool); ok {
+			out[key] = b
+		}
+	}
+	if _, ok := out["exists"]; !ok {
+		return "", false
+	}
+	for key, max := range map[string]int{
+		"service": 64, "node_id": 255, "session": 32, "mesh_ver": 32,
+		"sha256": 64, "expected_sha256": 64, "path": 1024,
+	} {
+		s, ok := mesh[key].(string)
+		if !ok || s == "" || len(s) > max || strings.ContainsRune(s, 0) {
+			continue
+		}
+		out[key] = s
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func telemetryRemoteControl(v any) (string, bool) {
+	if v == nil {
+		return "", false
+	}
+	rc, ok := v.(map[string]any)
+	if !ok || len(rc) > 12 {
+		return "", false
+	}
+	out := map[string]any{"reported_at": time.Now().UTC().Format(time.RFC3339)}
+	if available, ok := rc["available"].(bool); ok {
+		out["available"] = available
+	}
+	for key, max := range map[string]int{
+		"mode": 64, "transport": 32, "fallback": 64, "interactive_session": 32,
+		// Which desktop a session would attach to, and why the better
+		// backend is unavailable (a missing group input, for instance).
+		"desktop_backend": 32, "desktop_issue": 256,
+	} {
+		s, ok := rc[key].(string)
+		if !ok || s == "" || len(s) > max || strings.ContainsRune(s, 0) {
+			continue
+		}
+		out[key] = s
+	}
+	if caps, ok := rc["capabilities"].([]any); ok && len(caps) <= 16 {
+		values := make([]string, 0, len(caps))
+		for _, cap := range caps {
+			s, ok := cap.(string)
+			if !ok || s == "" || len(s) > 64 || strings.ContainsRune(s, 0) {
+				continue
+			}
+			values = append(values, s)
+		}
+		if len(values) > 0 {
+			out["capabilities"] = values
+		}
+	}
+	if _, ok := out["mode"]; !ok {
+		return "", false
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
 }

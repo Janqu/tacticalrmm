@@ -2,6 +2,7 @@ import axios from "axios";
 import { openURL } from "quasar";
 import { router } from "@/router";
 import { getCenteredWindowOptions } from "@/utils/helpers";
+import { getWSUrl } from "@/websocket/websocket";
 
 const baseUrl = "/agents";
 
@@ -10,6 +11,58 @@ export function runTakeControl(agent_id) {
   openURL(url, null, {
     ...getCenteredWindowOptions(1600, 900),
   });
+}
+
+export function getAgentRemoteControlURL(agent_id, session_id) {
+  return getWSUrl(
+    `agent/${encodeURIComponent(agent_id)}/remote-control/${encodeURIComponent(session_id)}`,
+    null,
+  );
+}
+
+export async function createAgentRemoteControlSession(agent_id) {
+  const { data } = await axios.post(
+    `${baseUrl}/${encodeURIComponent(agent_id)}/remote-control/session/`,
+  );
+  return data;
+}
+
+export function remoteProxyEnabled() {
+  return window._env_?.REMOTE_PROXY_ENABLED === true;
+}
+
+export function agentSupportsRemoteProxy(agent, capability) {
+  const remote = agent?.remote_control;
+  return (
+    remoteProxyEnabled() &&
+    remote?.available === true &&
+    Array.isArray(remote.capabilities) &&
+    remote.capabilities.includes(capability)
+  );
+}
+
+export function getAgentRemoteProxyURL(agent_id, session_id) {
+  return getWSUrl(
+    `agent/${encodeURIComponent(agent_id)}/remote-proxy/${encodeURIComponent(session_id)}`,
+    null,
+  );
+}
+
+export async function createAgentRemoteProxySession(agent_id, payload) {
+  const protocol = payload?.protocol;
+  const port = payload?.port;
+  if (protocol !== "vnc" && protocol !== "rdp")
+    throw new TypeError("Unsupported remote proxy protocol");
+  if (!Number.isInteger(port)) throw new TypeError("Invalid remote proxy port");
+  if (protocol === "rdp" && port !== 3389)
+    throw new TypeError("Invalid RDP port");
+  if (protocol === "vnc" && port !== 5900)
+    throw new TypeError("Invalid VNC port");
+  const { data } = await axios.post(
+    `${baseUrl}/${encodeURIComponent(agent_id)}/remote-proxy/session/`,
+    payload,
+  );
+  return data;
 }
 
 export function runWebVNC(agent_id, port) {
@@ -60,8 +113,10 @@ export async function editAgent(agent_id, payload) {
   return data;
 }
 
-export async function removeAgent(agent_id) {
-  const { data } = await axios.delete(`${baseUrl}/${agent_id}/`);
+export async function removeAgent(agent_id, force = false) {
+  const { data } = await axios.delete(`${baseUrl}/${agent_id}/`, {
+    params: force ? { force: true } : undefined,
+  });
   return data;
 }
 
@@ -99,7 +154,10 @@ export async function fetchAgentTasks(agent_id, params = {}) {
 }
 
 export async function sendAgentRecovery(agent_id, payload) {
-  const { data } = await axios.post(`${baseUrl}/${agent_id}/recover/`, payload);
+  const { data } = await axios.post(`${baseUrl}/${agent_id}/recover/`, payload, {
+    validateStatus: (status) =>
+      (status >= 200 && status < 300) || status === 409,
+  });
   return data;
 }
 
@@ -157,24 +215,74 @@ export async function fetchAgentEventLog(agent_id, logType, days, params = {}) {
   }
 }
 
-export async function fetchAgentMeshCentralURLs(agent_id, params = {}) {
-  try {
-    const { data } = await axios.get(`${baseUrl}/${agent_id}/meshcentral/`, {
-      params: params,
-    });
-    return data;
-  } catch (e) {
-    console.error(e);
-  }
+export async function fetchAgentFiles(agent_id, path = "") {
+  const { data } = await axios.get(`${baseUrl}/${agent_id}/files/`, {
+    params: { path },
+  });
+  return data;
 }
 
-export async function fetchAgentWebVNCUrl(agent_id, port) {
-  try {
-    const { data } = await axios.get(`${baseUrl}/${agent_id}/${port}/webvnc/`);
-    return data;
-  } catch (e) {
-    console.error(e);
-  }
+export async function createAgentFileDownload(agent_id, path) {
+  const { data } = await axios.post(`${baseUrl}/${agent_id}/files/download/`, {
+    path,
+  });
+  return data;
+}
+
+export async function createAgentFolder(agent_id, directory, name) {
+  const { data } = await axios.post(`${baseUrl}/${agent_id}/files/mkdir/`, {
+    directory,
+    name,
+  });
+  return data;
+}
+
+export async function renameAgentFile(agent_id, path, new_name) {
+  const { data } = await axios.patch(`${baseUrl}/${agent_id}/files/entry/`, {
+    path,
+    new_name,
+  });
+  return data;
+}
+
+export function deleteAgentFile(agent_id, path) {
+  return axios.delete(`${baseUrl}/${agent_id}/files/entry/`, {
+    data: { path },
+  });
+}
+
+export async function startAgentFileUpload(agent_id, payload) {
+  const { data } = await axios.post(
+    `${baseUrl}/${agent_id}/files/upload/start/`,
+    payload,
+  );
+  return data;
+}
+
+export function uploadAgentFileChunk(agent_id, transfer_id, offset, chunk) {
+  return axios.put(
+    `${baseUrl}/${agent_id}/files/upload/${encodeURIComponent(transfer_id)}/chunk/`,
+    chunk,
+    {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-File-Offset": offset,
+      },
+    },
+  );
+}
+
+export async function finishAgentFileUpload(agent_id, transfer_id) {
+  const { data } = await axios.post(
+    `${baseUrl}/${agent_id}/files/upload/${encodeURIComponent(transfer_id)}/finish/`,
+  );
+  return data;
+}
+
+export function abortAgentFileUpload(agent_id, transfer_id) {
+  return axios.delete(
+    `${baseUrl}/${agent_id}/files/upload/${encodeURIComponent(transfer_id)}/`,
+  );
 }
 
 export async function scheduleAgentReboot(agent_id, payload) {
@@ -189,14 +297,6 @@ export async function agentRebootNow(agent_id) {
 
 export async function agentShutdown(agent_id) {
   const { data } = await axios.post(`${baseUrl}/${agent_id}/shutdown/`);
-  return data;
-}
-
-export async function sendAgentRecoverMesh(agent_id, params = {}) {
-  const { data } = await axios.post(
-    `${baseUrl}/${agent_id}/meshcentral/recover/`,
-    { params: params },
-  );
   return data;
 }
 
@@ -235,8 +335,16 @@ export async function removeAgentNote(pk) {
 }
 
 export async function wakeUpWOL(agent_id) {
-  const { data } = await axios.post(`${baseUrl}/${agent_id}/wol/`);
-  return data;
+  const response = await axios.post(`${baseUrl}/${agent_id}/wol/`, null, {
+    validateStatus: (status) =>
+      (status >= 200 && status < 300) || status === 400 || status === 502,
+  });
+  if (response.status >= 400) {
+    const error = new Error("Wake-on-LAN failed");
+    error.response = response;
+    throw error;
+  }
+  return response.data;
 }
 
 export async function fetchAgentRegistry(

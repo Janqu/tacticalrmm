@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
@@ -11,6 +12,9 @@ import (
 
 func (s *Server) registerAgentCommands(app *fiber.App) {
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/agents/:agent_id/ping/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.pingAgent)
+	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/agents/:agent_id/health/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.agentHealth)
+	app.Post("/agents/:agent_id/remote-control/session/", s.tokenAuthentication, require("can_use_mesh"), s.startRemoteControlSession)
+	app.Delete("/agents/:agent_id/remote-control/session/:session_id/", s.authenticate, require("can_use_mesh"), s.stopRemoteControlSession)
 	app.Post("/checks/:agent_id/run/", s.authenticate, require("can_run_checks"), s.runAgentChecks)
 	app.Post("/agents/:agent_id/wmi/", s.authenticate, require("can_edit_agent"), s.refreshAgentWMI)
 	app.Post("/agents/:agent_id/reboot/", s.authenticate, require("can_reboot_agents"), s.agentPower)
@@ -89,6 +93,86 @@ func (s *Server) pingAgent(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(fiber.Map{"name": hostname, "status": status})
+}
+
+func (s *Server) agentHealth(c fiber.Ctx) error {
+	id, _, err := s.commandAgent(c)
+	if err != nil {
+		return err
+	}
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	status, body := agentHealthResponse(s.NATS.Request(c.Context(), id, map[string]any{"func": "health"}, 5*time.Second))
+	return c.Status(status).JSON(body)
+}
+
+func agentHealthResponse(reply any, err error) (int, any) {
+	if err != nil {
+		return 400, "Unable to contact the agent"
+	}
+	body, ok := reply.(map[string]any)
+	if !ok {
+		return 400, "Unable to contact the agent"
+	}
+	return 200, body
+}
+
+func (s *Server) startRemoteControlSession(c fiber.Ctx) error {
+	id, hostname, err := s.commandAgent(c)
+	if err != nil {
+		return err
+	}
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	p := principal(c)
+	if p.Token == nil {
+		return errForbidden()
+	}
+	ticket, ok := s.newRemoteSessionTicket(id, hostname, p.User.ID, p.User.Username, p.Token.Digest, time.Now())
+	if !ok {
+		return fiber.NewError(429, "Too many pending remote control sessions.")
+	}
+	return c.JSON(fiber.Map{"session_id": ticket.ID, "expires_at": ticket.ExpiresAt.UTC().Format(time.RFC3339)})
+}
+
+func (s *Server) stopRemoteControlSession(c fiber.Ctx) error {
+	id, _, err := s.commandAgent(c)
+	if err != nil {
+		return err
+	}
+	sessionID := strings.TrimSpace(c.Params("session_id"))
+	if sessionID == "" || len(sessionID) > 128 || strings.ContainsRune(sessionID, 0) {
+		return validationError{"session_id": {"A valid session id is required."}}
+	}
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "remote_session_stop", "payload": map[string]string{"session_id": sessionID}}, 10*time.Second)
+	status, body := remoteControlSessionResponse(reply, err)
+	return c.Status(status).JSON(body)
+}
+
+func remoteControlSessionResponse(reply any, err error) (int, any) {
+	if errors.Is(err, agentbus.ErrTimeout) || errors.Is(err, agentbus.ErrUnavailable) {
+		return 400, "Unable to contact the agent"
+	}
+	if err != nil {
+		return 502, fiber.Map{"detail": "Invalid response from the agent."}
+	}
+	data, ok := reply.(map[string]any)
+	if !ok {
+		return 502, fiber.Map{"detail": "Invalid response from the agent."}
+	}
+	if failure, present := data["error"]; present {
+		switch failure.(type) {
+		case map[string]any, []any:
+			return 502, fiber.Map{"detail": "Invalid response from the agent."}
+		}
+		return 400, "Remote control failed: " + pyStr(failure)
+	}
+	return 200, data
 }
 
 func pingAgentStatus(ctx context.Context, request func(context.Context, string, map[string]any, time.Duration) (any, error), subject string) (string, error) {

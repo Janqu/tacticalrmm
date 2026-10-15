@@ -2,13 +2,15 @@ package agentbus
 
 import (
 	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/nats-io/nats.go"
 	"github.com/ugorji/go/codec"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"os"
-	"testing"
-	"time"
 )
 
 func telemetryMessage(t *testing.T, mode string, value any) *nats.Msg {
@@ -38,6 +40,57 @@ func TestTelemetryWireAndValidation(t *testing.T) {
 	}
 	if _, ok := updates["last_logged_in_user"]; ok {
 		t.Fatal("overwriting last user")
+	}
+	info["mesh"] = map[string]any{"exists": true, "service_ok": true, "service": "active", "session": "wayland"}
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil {
+		t.Fatalf("mesh info: %v", err)
+	}
+	rawMesh, ok := updates["mesh_health"].(string)
+	if !ok || !strings.Contains(rawMesh, `"service":"active"`) || !strings.Contains(rawMesh, `"exists":true`) {
+		t.Fatalf("mesh_health %v", updates["mesh_health"])
+	}
+	info["mesh"] = "bad"
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil {
+		t.Fatalf("bad mesh must not fail check-in: %v", err)
+	}
+	if _, ok := updates["mesh_health"]; ok {
+		t.Fatal("invalid mesh should be ignored")
+	}
+	info["mesh"] = map[string]any{"exists": true}
+	info["remote_control"] = map[string]any{"mode": "mesh_fallback", "available": true, "transport": "nats", "fallback": "meshcentral", "capabilities": []any{"health", "terminal"}}
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil {
+		t.Fatalf("remote control info: %v", err)
+	}
+	rawRemote, ok := updates["remote_control"].(string)
+	if !ok || !strings.Contains(rawRemote, `"mode":"mesh_fallback"`) || !strings.Contains(rawRemote, `"terminal"`) {
+		t.Fatalf("remote_control %v", updates["remote_control"])
+	}
+	// A Linux agent also reports which desktop a session would attach to and
+	// what blocks the better backend, so the UI can name the fix.
+	info["remote_control"] = map[string]any{
+		"mode": "go_agent", "available": true, "transport": "nats",
+		"interactive_session": "wayland", "desktop_backend": "x11_private",
+		"desktop_issue": "/dev/uinput is not writable: add its user to the group input",
+		"capabilities":  []any{"health", "desktop_frames"},
+	}
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil {
+		t.Fatalf("wayland remote control info: %v", err)
+	}
+	rawRemote, ok = updates["remote_control"].(string)
+	if !ok || !strings.Contains(rawRemote, `"desktop_backend":"x11_private"`) || !strings.Contains(rawRemote, "group input") {
+		t.Fatalf("remote_control %v", updates["remote_control"])
+	}
+	info["remote_control"] = map[string]any{"available": true}
+	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
+	if err != nil {
+		t.Fatalf("bad remote control must not fail check-in: %v", err)
+	}
+	if _, ok := updates["remote_control"]; ok {
+		t.Fatal("invalid remote_control should be ignored")
 	}
 	for _, tc := range []struct {
 		mode    string
@@ -101,10 +154,10 @@ func TestTelemetryPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
-		`CREATE TEMP TABLE agents_agent(id int,agent_id text,version text,last_seen timestamptz,disks jsonb) ON COMMIT DROP`,
+		`CREATE TEMP TABLE agents_agent(id int,agent_id text,version text,last_seen timestamptz,disks jsonb,remote_control jsonb) ON COMMIT DROP`,
 		`CREATE TEMP TABLE accounts_user(id int,agent_id int,username text,is_active bool,is_superuser bool,is_staff bool,is_installer_user bool) ON COMMIT DROP`,
 		`CREATE TEMP TABLE authtoken_token(user_id int,key text) ON COMMIT DROP`,
-		`INSERT INTO agents_agent VALUES(1,'agent-test','old',NULL,NULL),(2,'disabled','old',NULL,NULL),(3,'unregistered','old',NULL,NULL)`,
+		`INSERT INTO agents_agent(id,agent_id,version,last_seen,disks) VALUES(1,'agent-test','old',NULL,NULL),(2,'disabled','old',NULL,NULL),(3,'unregistered','old',NULL,NULL)`,
 		`INSERT INTO accounts_user VALUES(1,1,'agent-test',true,false,false,false),(2,2,'disabled',false,false,false,false)`,
 		`INSERT INTO authtoken_token VALUES(1,'test-token'),(2,'test-token-2')`,
 	} {
@@ -136,5 +189,15 @@ func TestTelemetryPostgres(t *testing.T) {
 	}
 	if version != "new" {
 		t.Fatal("revoked accepted")
+	}
+	if err := storeTelemetry(context.Background(), tx, "agent-test", map[string]any{"remote_control": `{"mode":"mesh_fallback","available":true}`}); err != nil {
+		t.Fatal(err)
+	}
+	var remoteMode string
+	if err := tx.Table("agents_agent").Select("remote_control->>'mode'").Where("id=1").Scan(&remoteMode).Error; err != nil {
+		t.Fatal(err)
+	}
+	if remoteMode != "mesh_fallback" {
+		t.Fatalf("remote_control not stored: %q", remoteMode)
 	}
 }
