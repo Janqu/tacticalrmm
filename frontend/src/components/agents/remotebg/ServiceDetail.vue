@@ -1,88 +1,86 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
-    <Card style="width: 600px; max-width: 80vw">
-      <q-bar>
-        Service Details - {{ service.display_name }}
-        <q-space />
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </q-bar>
+  <Card style="width: 600px; max-width: 80vw">
+    <q-bar>
+      Service Details - {{ service.display_name }}
+      <q-space />
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+        <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </q-bar>
 
-      <CardHeader>
-        <div class="row">
-          <div class="col-3">Service name:</div>
-          <div class="col-9">{{ service.name }}</div>
+    <CardHeader>
+      <div class="row">
+        <div class="col-3">Service name:</div>
+        <div class="col-9">{{ service.name }}</div>
+      </div>
+      <br />
+      <div class="row">
+        <div class="col-3">Display name:</div>
+        <div class="col-9">{{ service.display_name }}</div>
+      </div>
+      <br />
+      <div class="row">
+        <div class="col-3">Description:</div>
+        <div class="col-9">
+          <q-field outlined :color="$q.dark.isActive ? 'white' : 'black'">{{
+            service.description
+          }}</q-field>
         </div>
-        <br />
-        <div class="row">
-          <div class="col-3">Display name:</div>
-          <div class="col-9">{{ service.display_name }}</div>
+      </div>
+      <br />
+      <div class="row">
+        <div class="col-3">Path:</div>
+        <div class="col-9">
+          <code>{{ service.binpath }}</code>
         </div>
-        <br />
-        <div class="row">
-          <div class="col-3">Description:</div>
-          <div class="col-9">
-            <q-field outlined :color="$q.dark.isActive ? 'white' : 'black'">{{
-              service.description
-            }}</q-field>
-          </div>
+      </div>
+      <br />
+      <br />
+      <div class="row">
+        <div class="col-3">Startup type:</div>
+        <div class="col-5">
+          <q-select
+            dense
+            options-dense
+            outlined
+            v-model="startupType"
+            :options="startupOptions"
+            map-options
+            emit-value
+          />
         </div>
-        <br />
-        <div class="row">
-          <div class="col-3">Path:</div>
-          <div class="col-9">
-            <code>{{ service.binpath }}</code>
-          </div>
-        </div>
-        <br />
-        <br />
-        <div class="row">
-          <div class="col-3">Startup type:</div>
-          <div class="col-5">
-            <q-select
-              dense
-              options-dense
-              outlined
-              v-model="startupType"
-              :options="startupOptions"
-              map-options
-              emit-value
-            />
-          </div>
-        </div>
-      </CardHeader>
-      <q-separator />
-      <CardFooter>
-        <div class="row">
-          <div class="col-3">Service status:</div>
-          <div class="col-9">{{ service.status }}</div>
-        </div>
-        <br />
-        <div class="row">
-          <q-btn-group color="primary" push>
-            <UiButton variant="default" @click="sendServiceAction(service, 'start')">Start</UiButton>
-            <UiButton variant="default" @click="sendServiceAction(service, 'stop')">Stop</UiButton>
-            <UiButton variant="default" @click="sendServiceAction(service, 'restart')">Restart</UiButton>
-          </q-btn-group>
-        </div>
-      </CardFooter>
-      <q-separator />
-      <CardFooter class="justify-end">
-        <UiButton variant="ghost" v-close-popup>Cancel</UiButton>
-        <UiButton variant="ghost" :loading="loading" :disable="!startupTypeEdited" @click="editServiceStartup">Save</UiButton>
-      </CardFooter>
-    </Card>
-  </q-dialog>
+      </div>
+    </CardHeader>
+    <q-separator />
+    <CardFooter>
+      <div class="row">
+        <div class="col-3">Service status:</div>
+        <div class="col-9">{{ service.status }}</div>
+      </div>
+      <br />
+      <div class="row">
+        <q-btn-group color="primary" push>
+          <UiButton variant="default" @click="sendServiceAction(service, 'start')">Start</UiButton>
+          <UiButton variant="default" @click="sendServiceAction(service, 'stop')">Stop</UiButton>
+          <UiButton variant="default" @click="sendServiceAction(service, 'restart')">Restart</UiButton>
+        </q-btn-group>
+      </div>
+    </CardFooter>
+    <q-separator />
+    <CardFooter class="justify-end">
+      <UiButton variant="ghost" @click="onDialogHide">Cancel</UiButton>
+      <UiButton variant="ghost" :loading="loading" :disable="!startupTypeEdited" @click="editServiceStartup">Save</UiButton>
+    </CardFooter>
+  </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, computed, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import {
   editAgentServiceStartType,
   sendAgentServiceAction,
@@ -121,14 +119,14 @@ export default {
  CardHeader, CardFooter,
  Card, Tooltip },
   name: "ServiceDetail",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     service: !Object,
     agent_id: !String,
   },
   setup(props) {
-    // setup quasar dialog plugin
-    const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+    // setup dialog plugin
+    const { onDialogHide, onDialogOK } = useDialogComponent();
 
     // services detail
     const startupType = ref("");
@@ -202,8 +200,7 @@ export default {
       sendServiceAction,
       editServiceStartup,
 
-      // quasar dialog
-      dialogRef,
+      // dialog
       onDialogHide,
     };
   },

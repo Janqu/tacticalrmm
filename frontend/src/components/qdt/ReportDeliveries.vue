@@ -1,21 +1,20 @@
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card>
-      <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
-        <Send class="h-4 w-4" />
-        <span class="text-base font-semibold tracking-tight">
-          QDT Reports · E-Mail-Versand
-        </span>
-        <div class="flex-1 min-w-0" />
-        <UiButton
-          variant="ghost"
-          size="icon"
-          aria-label="Versandpläne schließen"
-          @click="onDialogCancel"
-        >
-          <X class="h-4 w-4" />
-        </UiButton>
-      </div>
+  <Card>
+    <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
+      <Send class="h-4 w-4" />
+      <span class="text-base font-semibold tracking-tight">
+        QDT Reports · E-Mail-Versand
+      </span>
+      <div class="flex-1 min-w-0" />
+      <UiButton
+        variant="ghost"
+        size="icon"
+        aria-label="Versandpläne schließen"
+        @click="onDialogCancel"
+      >
+        <X class="h-4 w-4" />
+      </UiButton>
+    </div>
 
       <CardContent class="space-y-6">
         <div>
@@ -279,13 +278,13 @@
           </CardFooter>
         </Card>
       </CardContent>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import axios from "axios";
 import {
   Send,
@@ -296,6 +295,7 @@ import {
   Trash2,
   Loader2,
 } from "lucide-vue-next";
+import AreYouSureDialog from "@/components/ui/AreYouSureDialog.vue";
 import Button from "@/components/ui/Button.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import Card from "@/components/ui/Card.vue";
@@ -336,8 +336,8 @@ const props = defineProps<{
   configuration?: Record<string, unknown>;
 }>();
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide, onDialogCancel } = useDialogComponent();
 const $q = useQuasar();
 
 const rows = ref<Plan[]>([]);
@@ -465,11 +465,12 @@ async function save() {
 
 function remove(plan: Plan) {
   if (!plan.id) return;
-  $q.dialog({
-    title: "Versandplan löschen?",
-    message: plan.name,
-    cancel: true,
-    ok: { label: "Löschen", color: "negative" },
+  openDialog(AreYouSureDialog, {
+    componentProps: {
+      title: "Versandplan löschen?",
+      message: plan.name,
+      okLabel: "Löschen",
+    },
   }).onOk(async () => {
     busy.value = true;
     try {

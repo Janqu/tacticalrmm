@@ -1,17 +1,16 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" maximized>
-    <Card class="q-dialog-plugin">
-      <div class="no-print flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <span class="text-sm font-semibold">QDT Reports · {{ templateLabel }}</span>
-        <div class="flex-1"></div>
-        <UiButton v-if="report?.topic" variant="ghost" size="sm" @click="exportCsv"><Download class="h-4 w-4" />CSV</UiButton>
-        <UiButton variant="ghost" size="sm" :disabled="!report" @click="print"><Printer class="h-4 w-4" />Drucken / PDF</UiButton>
-        <Tooltip :content="&quot;Close&quot;">
-          <template #trigger>
-            <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
-          </template>
-        </Tooltip>
-      </div>
+  <Card class="q-dialog-plugin">
+    <div class="no-print flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
+      <span class="text-sm font-semibold">QDT Reports · {{ templateLabel }}</span>
+      <div class="flex-1"></div>
+      <UiButton v-if="report?.topic" variant="ghost" size="sm" @click="exportCsv"><Download class="h-4 w-4" />CSV</UiButton>
+      <UiButton variant="ghost" size="sm" :disabled="!report" @click="print"><Printer class="h-4 w-4" />Drucken / PDF</UiButton>
+      <Tooltip :content="&quot;Close&quot;">
+        <template #trigger>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </template>
+      </Tooltip>
+    </div>
 
       <div class="no-print grid gap-3 border-b px-3 py-3 sm:grid-cols-2 lg:grid-cols-4">
         <label class="space-y-1 text-sm">
@@ -254,15 +253,14 @@
           </div>
         </template>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from "vue";
 import { Download, Printer, X } from "lucide-vue-next";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useClientDropdown } from "@/composables/clients";
 import { fetchClientHealthReport } from "@/api/qdtReports";
 import { csvContent, reportQueryParams, reportTemplates } from "@/utils/qdtReports";
@@ -277,8 +275,8 @@ import Select from "@/components/ui/Select.vue";
 
 const props = defineProps<{ clientId?: number }>();
 
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide } = useDialogComponent();
 const formatDate = computed(() => useConfigStore().formatDate);
 
 interface ReportTopic {

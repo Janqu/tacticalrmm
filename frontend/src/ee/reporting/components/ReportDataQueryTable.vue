@@ -70,7 +70,7 @@ For details, see: https://license.tacticalrmm.com/ee
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useQuasar, type QTableColumn } from "quasar";
-import { useDialogComponent } from "@/composables/dialog";
+import { openDialog, useDialogComponent } from "@/composables/dialog";
 import { useSharedReportDataQueries } from "../api/reporting";
 
 // ui imports
@@ -110,17 +110,15 @@ const {
 const search = ref("");
 
 function openNewDataQueryForm() {
-  $q.dialog({
-    component: ReportDataQueryForm,
-  });
+  openDialog(ReportDataQueryForm, { maximized: true });
 }
 
 function openEditDataQuery(dataQuery: ReportDataQuery) {
-  $q.dialog({
-    component: ReportDataQueryForm,
+  openDialog(ReportDataQueryForm, {
     componentProps: {
       dataQuery,
     },
+    maximized: true,
   });
 }
 

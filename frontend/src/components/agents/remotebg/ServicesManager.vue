@@ -76,6 +76,7 @@
 // composition imports
 import { ref, onMounted } from "vue";
 import { useQuasar } from "quasar";
+import { openDialog } from "@/composables/dialog";
 import { getAgentServices, sendAgentServiceAction } from "@/api/services";
 import { notifySuccess } from "@/utils/notify";
 import { truncateText } from "@/utils/format";
@@ -185,8 +186,7 @@ export default {
     const loading = ref(false);
 
     function showServiceDetail(service) {
-      $q.dialog({
-        component: ServiceDetail,
+      openDialog(ServiceDetail, {
         componentProps: {
           service: service,
           agent_id: props.agent_id,

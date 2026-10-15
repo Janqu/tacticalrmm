@@ -1,15 +1,14 @@
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card class="inventory-workspace">
-      <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
-        <Packages class="h-4 w-4" />
-        <span class="text-base font-semibold tracking-tight">
-          Inventarverwaltung
-        </span>
-        <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="Schließen" aria-label="Schließen" @click="onDialogCancel"><X class="h-4 w-4" /></UiButton>
-      </div>
-      <div class="inventory-shell p-6 space-y-6">
+  <Card class="inventory-workspace">
+    <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm bg-transparent text-foreground">
+      <Packages class="h-4 w-4" />
+      <span class="text-base font-semibold tracking-tight">
+        Inventarverwaltung
+      </span>
+      <div class="flex-1 min-w-0" />
+      <UiButton variant="ghost" size="icon" aria-label="Schließen" aria-label="Schließen" @click="onDialogCancel"><X class="h-4 w-4" /></UiButton>
+    </div>
+    <div class="inventory-shell p-6 space-y-6">
                        
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -225,8 +224,7 @@
           />
         </div>
       </div>
-    </Card>
-  </q-dialog>
+  </Card>
 
   <q-dialog v-model="assetOpen" persistent>
     <Card class="inventory-device-dialog">
@@ -550,7 +548,8 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import axios from "axios";
-import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import {
   Packages,
   Plus,
@@ -574,9 +573,9 @@ const tabs = [
   { value: "assets", label: "Geräteakten", icon: LayoutGrid },
   { value: "profiles", label: "Modellprofile", icon: Bookmark },
 ];
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 const props = defineProps({ agentId: { type: String, default: "" } });
-const { dialogRef, onDialogHide, onDialogCancel } = useDialogPluginComponent();
+const { onDialogHide, onDialogCancel } = useDialogComponent();
 const $q = useQuasar();
 const base = "/qdt_inventory";
 const importing = ref(false);

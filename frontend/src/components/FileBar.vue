@@ -419,9 +419,7 @@ export default {
       openDialog(ScriptManager);
     },
     showQdtReports() {
-      this.$q.dialog({
-        component: ClientHealthReport,
-      });
+      openDialog(ClientHealthReport, { maximized: true });
     },
     showReportArchive() {
       openDialog(ReportArchive, { maximized: true });
