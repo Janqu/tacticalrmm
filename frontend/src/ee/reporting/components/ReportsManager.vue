@@ -290,52 +290,42 @@ onMounted(getReportTemplates);
 const search = ref("");
 
 function openNewReportTemplateForm(templateType: string) {
-  $q.dialog({
-    component: ReportTemplateForm,
+  openDialog(ReportTemplateForm, {
     componentProps: {
       templateType: templateType,
     },
+    maximized: true,
   });
 }
 
 function openEditReportTemplateForm(template: ReportTemplate) {
-  $q.dialog({
-    component: ReportTemplateForm,
+  openDialog(ReportTemplateForm, {
     componentProps: {
       reportTemplate: template,
       templateType: template.type,
     },
+    maximized: true,
   });
 }
 
 function openReportAssets() {
-  $q.dialog({
-    component: ReportAssets,
-  });
+  openDialog(ReportAssets, { maximized: true });
 }
 
 function openDataQueries() {
-  $q.dialog({
-    component: ReportDataQueryTable,
-  });
+  openDialog(ReportDataQueryTable, { maximized: true });
 }
 
 function openHTMLTemplates() {
-  $q.dialog({
-    component: ReportHTMLTemplateTable,
-  });
+  openDialog(ReportHTMLTemplateTable, { maximized: true });
 }
 
 function openReportSchedules() {
-  $q.dialog({
-    component: ReportScheduleTable,
-  });
+  openDialog(ReportScheduleTable, { maximized: true });
 }
 
 function openReportHistory() {
-  $q.dialog({
-    component: ReportHistoryTable,
-  });
+  openDialog(ReportHistoryTable, { maximized: true });
 }
 
 function scheduleReport(template: ReportTemplate) {
@@ -368,12 +358,12 @@ function deleteTemplate(template: ReportTemplate) {
 }
 
 async function cloneTemplate(template: ReportTemplate) {
-  $q.dialog({
-    component: ReportTemplateForm,
+  openDialog(ReportTemplateForm, {
     componentProps: {
       cloneTemplate: template,
       templateType: template.type,
     },
+    maximized: true,
   });
 }
 
@@ -382,8 +372,8 @@ function importReportTemplate() {
 }
 
 function openSharedTemplates() {
-  $q.dialog({
-    component: SharedTemplatesImport,
-  }).onDismiss(() => getReportTemplates());
+  openDialog(SharedTemplatesImport, { maximized: true }).onDismiss(() =>
+    getReportTemplates(),
+  );
 }
 </script>

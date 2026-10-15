@@ -5,14 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card>
+  <Card>
       <q-bar>
         <UiButton variant="ghost" size="icon" aria-label="refresh" class="q-mr-sm" @click="getReportHistory"><RefreshCw class="h-4 w-4" /></UiButton>Report History
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -157,14 +156,14 @@ For details, see: https://license.tacticalrmm.com/ee
           <AlertTriangle class="h-4 w-4 text-destructive cursor-pointer" v-if="row.error_data" @click="openErrorMessage(row.error_data)" />
         </template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, type QTableColumn } from "quasar";
+import { useQuasar, type QTableColumn } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { formatDate, capitalize } from "@/utils/format";
 import { useSharedReportHistory } from "../api/reporting";
 import type { ReportHistory } from "../types/reporting";
@@ -208,9 +207,9 @@ const columns: QTableColumn[] = [
 ];
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+const { onDialogHide } = useDialogComponent();
 const $q = useQuasar();
 
 const {

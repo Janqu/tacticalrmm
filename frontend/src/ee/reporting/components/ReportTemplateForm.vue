@@ -5,14 +5,7 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog
-    ref="dialogRef"
-    maximized
-    @hide="onDialogHide"
-    @show="initializeEditor"
-    @before-hide="cleanupEditors"
-  >
-    <Card>
+  <Card>
       <q-bar>
         New Report Template
           <!-- <UiButton variant="ghost" size="icon" aria-label="help" @click="showHelp = !showHelp"><HelpCircle class="h-4 w-4" /></UiButton> -->       <q-space />
@@ -167,7 +160,7 @@ For details, see: https://license.tacticalrmm.com/ee
                       label="vars"
                       no-caps
                       @click="splitter3 ? (splitter = 3) : (splitter = 35)"
-                      > />
+                      />
                       </template>
                     </Tooltip>
                     <Tooltip :content="&quot;Add Base Template&quot;">
@@ -231,21 +224,20 @@ For details, see: https://license.tacticalrmm.com/ee
         <UiButton variant="ghost" v-if="reportTemplate" :loading="isLoading" @click="applyChanges">Apply</UiButton>
         <UiButton variant="ghost" :loading="isLoading" @click="submit">Save</UiButton>
       </CardFooter>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
-import { ref, reactive, computed, watch, onBeforeMount, shallowRef } from "vue";
+import { ref, reactive, computed, watch, onBeforeMount, onMounted, onBeforeUnmount, shallowRef } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { until, useDebounceFn, useTimeoutFn } from "@vueuse/shared";
 import {
   useQuasar,
-  useDialogPluginComponent,
   extend,
   type QSelectOption,
 } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import {
   useSharedReportTemplates,
   useSharedReportHTMLTemplates,
@@ -281,10 +273,10 @@ const props = defineProps<{
 }>();
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-// quasar dialog setup
-const { dialogRef, onDialogHide, onDialogOK } = useDialogPluginComponent();
+// dialog setup
+const { onDialogHide, onDialogOK } = useDialogComponent();
 
 // quasar setup
 const $q = useQuasar();
@@ -327,10 +319,10 @@ function openClosePrompt() {
       cancel: true,
       persistent: true,
     }).onOk(() => {
-      dialogRef.value?.hide();
+      onDialogHide();
     });
   } else {
-    dialogRef.value?.hide();
+    onDialogHide();
   }
 }
 
@@ -606,6 +598,11 @@ function initializeEditor() {
     }
   });
 }
+
+// the dialog host mounts this component when opened and unmounts it when
+// closed, so these replace the old q-dialog @show / @before-hide handlers
+onMounted(initializeEditor);
+onBeforeUnmount(cleanupEditors);
 
 // make sure to put quotes around any variable values that have { or }
 function wrapDoubleQuotes() {

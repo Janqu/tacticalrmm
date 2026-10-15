@@ -5,14 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card>
+  <Card>
       <q-bar>
         Report Assets
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -89,8 +88,7 @@ For details, see: https://license.tacticalrmm.com/ee
           </q-menu>
         </template>
       </FileBrowser>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script lang="ts" setup>
@@ -105,7 +103,8 @@ import {
   deleteAssets,
   downloadAsset,
 } from "../api/reporting";
-import { useQuasar, useDialogPluginComponent, exportFile } from "quasar";
+import { useQuasar, exportFile } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 
 // ui imports
 import FileBrowser from "@/components/FileBrowser.vue";
@@ -123,13 +122,13 @@ import { Trash2, Pencil, CloudDownload } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
 // setup quasar
 const $q = useQuasar();
 
-// quasar dialog setup
-const { dialogRef, onDialogHide /* onDialogOK */ } = useDialogPluginComponent();
+// dialog setup
+const { onDialogHide /* onDialogOK */ } = useDialogComponent();
 
 // setup filebrowser
 const { createFileNode, createFolderNode, getFile } = useFileBrowser();

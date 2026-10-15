@@ -5,14 +5,13 @@ For details, see: https://license.tacticalrmm.com/ee
 -->
 
 <template>
-  <q-dialog ref="dialogRef" maximized @hide="onDialogHide">
-    <Card>
+  <Card>
       <q-bar>
         <UiButton variant="ghost" size="icon" aria-label="refresh" class="q-mr-sm" @click="getReportHTMLTemplates"><RefreshCw class="h-4 w-4" /></UiButton>Base Templates
         <q-space />
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
-          <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide" ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
@@ -63,15 +62,15 @@ For details, see: https://license.tacticalrmm.com/ee
           </q-menu>
         </template>
       </DataTable>
-    </Card>
-  </q-dialog>
+  </Card>
 </template>
 
 <script setup lang="ts">
 // composition imports
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, type QTableColumn } from "quasar";
+import { useQuasar, type QTableColumn } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { useSharedReportHTMLTemplates } from "../api/reporting";
 
 // ui imports
@@ -96,9 +95,9 @@ const columns: QTableColumn[] = [
 ];
 
 // emits
-defineEmits([...useDialogPluginComponent.emits]);
+defineEmits(["ok", "hide"]);
 
-const { dialogRef, onDialogHide } = useDialogPluginComponent();
+const { onDialogHide } = useDialogComponent();
 const $q = useQuasar();
 
 // reports manager logic
