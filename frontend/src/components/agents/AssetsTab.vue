@@ -42,7 +42,11 @@
         <WmiDetail :info="assets.mem" />
       </q-tab-panel>
       <q-tab-panel name="usb">
-        <WmiDetail :info="assets.usb" />
+        <USBDevices
+          v-if="selectedAgent"
+          :agent-id="selectedAgent"
+          :agent-platform="agentPlatform"
+        />
       </q-tab-panel>
       <q-tab-panel name="bios">
         <WmiDetail :info="assets.bios" />
@@ -82,13 +86,14 @@ import { fetchAgent } from "@/api/agents";
 
 // ui imports
 import WmiDetail from "@/components/agents/WmiDetail.vue";
+import USBDevices from "@/components/agents/USBDevices.vue";
 import { useClientsStore, useAgentsStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 
 export default {
   name: "AssetsTab",
   components: {
- Separator, WmiDetail },
+ Separator, WmiDetail, USBDevices },
   setup() {
     // setup vuex
     const selectedAgent = computed(() => useClientsStore().selectedRow);

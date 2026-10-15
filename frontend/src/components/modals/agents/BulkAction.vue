@@ -228,6 +228,27 @@
           />
         </CardContent>
 
+        <CardContent v-if="mode === 'usb'">
+          <p>USB-Aktion</p>
+          <q-option-group
+            v-model="state.usbAction"
+            :options="usbActionOptions"
+            color="primary"
+            dense
+            class="q-pl-sm"
+          />
+        </CardContent>
+        <CardContent v-if="mode === 'usb' && usbNeedsInstanceId" class="q-pt-none">
+          <q-input
+            v-model="state.usbInstanceId"
+            outlined
+            label="Geräte-/Port-ID (usbInstanceId)"
+            stack-label
+            placeholder="z.B. VID_0951&amp;PID_1666 oder *"
+            hint="Eine Regel ohne Backslash (z.B. VID_xxxx&amp;PID_yyyy) trifft als Teilstring ein ganzes Gerätemodell. '*' gilt als Platzhalter für alle Geräte."
+          />
+        </CardContent>
+
         <CardFooter v-show="false">
           <Tooltip>
             <template #trigger>
@@ -268,7 +289,7 @@ import { useAgentDropdown } from "@/composables/agents";
 import { useClientDropdown, useSiteDropdown } from "@/composables/clients";
 import { useCustomFieldDropdown } from "@/composables/core";
 import { runBulkAction } from "@/api/agents";
-import { notifySuccess } from "@/utils/notify";
+import { notifySuccess, notifyError } from "@/utils/notify";
 import { cmdPlaceholder } from "@/composables/agents";
 import { envVarsLabel, runAsUserToolTip } from "@/constants/constants";
 
@@ -308,6 +329,30 @@ const patchModeOptions = [
   { label: "Install", value: "install" },
 ];
 
+const usbActionOptions = [
+  { label: "USB global ausschalten", value: "disable_all" },
+  { label: "USB global erlauben", value: "enable_all" },
+  { label: "Policy erneut anwenden", value: "enforce" },
+  { label: "Schreibschutz einschalten (nur Windows)", value: "write_protect_on" },
+  { label: "Schreibschutz ausschalten (nur Windows)", value: "write_protect_off" },
+  { label: "Gerätemodell freigeben", value: "allow_device" },
+  { label: "Gerätemodell blockieren", value: "block_device" },
+  { label: "Freigabe für Gerätemodell entfernen", value: "remove_allowed_device" },
+  { label: "Blockierung für Gerätemodell entfernen", value: "remove_blocked_device" },
+  { label: "Port freigeben", value: "allow_port" },
+  { label: "Freigabe für Port entfernen", value: "remove_allowed_port" },
+];
+
+// Aktionen, die zusätzlich eine Geräte-/Port-Regel (usbInstanceId) brauchen.
+const usbDeviceRuleActions = [
+  "allow_device",
+  "block_device",
+  "remove_allowed_device",
+  "remove_blocked_device",
+  "allow_port",
+  "remove_allowed_port",
+];
+
 export default defineComponent({
   name: "BulkAction",
   components: {
@@ -339,6 +384,11 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
         return osTypeOptions.filter((i) => i.value !== "all");
       else if (props.mode === "patch")
         return osTypeOptions.filter((i) => i.value === "windows");
+      // Die meisten USB-Aktionen laufen auch unter Linux, nur macOS wird
+      // nicht unterstützt (Schreibschutz ist ohnehin Windows-only und wird
+      // serverseitig entsprechend eingeschränkt).
+      else if (props.mode === "usb")
+        return osTypeOptions.filter((i) => i.value !== "darwin");
       return osTypeOptions;
     });
 
@@ -379,6 +429,9 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
       collector_all_output: false,
       save_to_agent_note: false,
       patchMode: "scan",
+      usbAction: "disable_all",
+      usbInstanceId: null,
+      scope: "storage",
       offlineAgents: false,
       client,
       site,
@@ -391,6 +444,10 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
     });
     const loading = ref(false);
     const collector = ref(false);
+
+    const usbNeedsInstanceId = computed(() =>
+      usbDeviceRuleActions.includes(state.usbAction),
+    );
 
     watch(
       () => state.target,
@@ -422,10 +479,33 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
     );
 
     async function submit() {
+      if (props.mode === "usb" && usbNeedsInstanceId.value) {
+        const value = (state.usbInstanceId || "").trim();
+        if (!value) {
+          notifyError("Geräte-/Port-ID darf nicht leer sein.");
+          return;
+        }
+        if (value.length > 255) {
+          notifyError("Geräte-/Port-ID darf höchstens 255 Zeichen lang sein.");
+          return;
+        }
+        if (/[,;\r\n]/.test(value)) {
+          notifyError(
+            "Geräte-/Port-ID darf kein Komma, Semikolon oder Zeilenumbruch enthalten.",
+          );
+          return;
+        }
+        state.usbInstanceId = value;
+      }
+
       loading.value = true;
 
       try {
-        const data = await runBulkAction(state);
+        const payload = { ...state };
+        if (!(props.mode === "usb" && usbNeedsInstanceId.value)) {
+          delete payload.usbInstanceId;
+        }
+        const data = await runBulkAction(payload);
         notifySuccess(data);
         onDialogHide();
       } catch (e) {}
@@ -446,7 +526,9 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
           ? "Run Bulk Script"
           : props.mode === "patch"
             ? "Bulk Patch Management"
-            : "";
+            : props.mode === "usb"
+              ? "Bulk USB-Steuerung"
+              : "";
     });
 
     // component lifecycle hooks
@@ -469,12 +551,14 @@ Card,TacticalDropdown, UiButton, Layers, X, Loader2 ,
       loading,
       shellOptions,
       filteredOsTypeOptions,
+      usbNeedsInstanceId,
 
       // non-reactive data
       monTypeOptions,
       osTypeOptions,
       targetOptions,
       patchModeOptions,
+      usbActionOptions,
       runAsUserToolTip,
       envVarsLabel,
       syntax,
