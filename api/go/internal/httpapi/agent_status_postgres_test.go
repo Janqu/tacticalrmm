@@ -91,6 +91,11 @@ func TestAgentStatusPostgres(t *testing.T) {
 	for i, id := range ids {
 		input := enrollmentInput()
 		input["agent_id"], _ = json.Marshal(id)
+		if i == 0 {
+			// Legacy installers may still send this field; native enrollment
+			// accepts the payload but never creates a Mesh identity.
+			input["mesh_node_id"] = json.RawMessage(`"legacy-node"`)
+		}
 		body, _ := json.Marshal(input)
 		if err := json.Unmarshal(call("POST", "/enroll/", string(body), "", 200), &agents[i]); err != nil {
 			t.Fatal(err)
@@ -99,15 +104,22 @@ func TestAgentStatusPostgres(t *testing.T) {
 			t.Fatal("enrollment credentials missing")
 		}
 	}
+	var meshNode string
+	if err := tx.Table("agents_agent").Select("mesh_node_id").Where("id=?", agents[0].PK).Scan(&meshNode).Error; err != nil || meshNode != "" {
+		t.Fatalf("native enrollment retained mesh identity %q: %v", meshNode, err)
+	}
 	path := "/api/v3/" + ids[0] + "/config/"
 	var config map[string]any
 	if err := json.Unmarshal(call("GET", path, "", agents[0].Token, 200), &config); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"checkin_hello", "checkin_agentinfo", "checkin_winsvc", "checkin_pubip", "checkin_disks", "checkin_sw", "checkin_wmi", "checkin_syncmesh"} {
+	for _, key := range []string{"checkin_hello", "checkin_agentinfo", "checkin_winsvc", "checkin_pubip", "checkin_disks", "checkin_sw", "checkin_wmi"} {
 		if interval, ok := config[key].(float64); !ok || interval <= 0 {
 			t.Fatalf("invalid interval %s: %v", key, config[key])
 		}
+	}
+	if _, ok := config["checkin_syncmesh"]; ok {
+		t.Fatal("native check-in config still schedules syncmesh")
 	}
 	call("GET", path, "", agents[1].Token, 404)
 	call("GET", path, "", "", 401)

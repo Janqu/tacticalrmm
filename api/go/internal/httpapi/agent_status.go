@@ -28,13 +28,7 @@ func (s *Server) agentStatusConfig(c fiber.Ctx) error {
 	if _, err := s.statusAgent(c); err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{
-		"checkin_hello": 45, "checkin_agentinfo": 300, "checkin_winsvc": 2700,
-		"checkin_pubip": 400, "checkin_disks": 1500, "checkin_sw": 3000,
-		"checkin_wmi": 3600, "checkin_syncmesh": 1200, "limit_data": false,
-		"install_nushell": false, "install_deno": false,
-		"nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": s.DenoDefaultPermissions,
-	})
+	return c.JSON(s.agentCheckinPayload())
 }
 
 func (s *Server) agentStartup(c fiber.Ctx) error {

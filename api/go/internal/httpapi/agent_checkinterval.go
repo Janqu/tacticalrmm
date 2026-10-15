@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"math/rand/v2"
-
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -16,8 +14,8 @@ func (s *Server) agentCheckInterval(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// Match the legacy 1–60 second jitter to spread periodic agent requests.
-	return c.JSON(fiber.Map{"agent": id, "check_interval": interval + 1 + rand.IntN(60)})
+	// Configurable CHECK_INTERVAL_JITTER (default 1–60s) spreads periodic requests.
+	return c.JSON(fiber.Map{"agent": id, "check_interval": interval + s.checkIntervalJitter()})
 }
 
 func effectiveAgentCheckInterval(db *gorm.DB, id int64, agentID string) (int, error) {
