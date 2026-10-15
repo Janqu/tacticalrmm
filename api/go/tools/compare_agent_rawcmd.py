@@ -216,12 +216,17 @@ def run(seed, go_request, snapshot):
         for method in ("GET", "HEAD", "POST", "DELETE"):
             callback_compare({}, method=method)
         # URL binding, unsupported side effects and assignment attempts are explicit safety limits.
-        for body, target, kind, status in (({"results": "new"}, other, "cmd_run", 404), ({"results": "new"}, subject, "task_run", 501), ({"agent": 32, "results": "new"}, subject, "cmd_run", 400), ({"type": "script_run"}, subject, "cmd_run", 400), ({"script_results": {}}, subject, "cmd_run", 400)):
+        for body, target, kind, status in (({"results": "new"}, other, "cmd_run", 404), ({"agent": 32, "results": "new"}, subject, "cmd_run", 400), ({"type": "script_run"}, subject, "cmd_run", 400), ({"script_results": {}}, subject, "cmd_run", 400)):
             setup(history_type=kind); before = state()
             result = go_request("PATCH", f"/api/v3/31/{target}/histresult/", body, headers=good)
             assert result[0] == status, (body, target, kind, result)
             assert state() == before
             count += 1
+        # Task histories accept result fields like Django's AgentHistorySerializer.
+        setup(history_type="task_run")
+        assert go_request("PATCH", f"/api/v3/31/{subject}/histresult/", {"results": "new"}, headers=good) == (200, "ok")
+        assert AgentHistory.objects.get(pk=31).results == "new"
+        count += 1
         setup()
         path = f"/api/v3/31/{subject}/histresult/"
         assert go_request("PATCH", path, {"results": "once"}, headers=good) == (200, "ok")

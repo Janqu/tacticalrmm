@@ -62,6 +62,8 @@ def main():
     focused.add_argument("--email-only", action="store_true", help="Run local SMTP test endpoint contracts")
     focused.add_argument("--push-tokens-only", action="store_true", help="Run mobile push-token registration contracts")
     focused.add_argument("--agent-commands-only", action="store_true", help="Run isolated NATS command contracts")
+    focused.add_argument("--agent-bulk-only", action="store_true", help="Run isolated bulk maintenance/action contracts")
+    focused.add_argument("--agent-writes-only", action="store_true", help="Run isolated agent edit/uninstall, alias and CodeSign write contracts")
     focused.add_argument("--software-writes-only", action="store_true", help="Run isolated NATS software write contracts")
     focused.add_argument("--diagnostic-reads-only", action="store_true", help="Run isolated event-log and registry read contracts")
     focused.add_argument("--registry-writes-only", action="store_true", help="Run isolated registry write contracts")
@@ -69,6 +71,7 @@ def main():
     focused.add_argument("--agent-callbacks-only", action="store_true", help="Run agent-token and installation callback contracts")
     focused.add_argument("--raw-commands-only", action="store_true", help="Run isolated raw commands and result callbacks")
     focused.add_argument("--scheduled-jobs-only", action="store_true", help="Run isolated scheduled-job contracts")
+    focused.add_argument("--scheduled-maintenance-only", action="store_true", help="Run install-scheduled-win-updates, agent-auto-update, resolve-alerts, cache-db-fields and core-maintenance contracts")
     focused.add_argument("--winupdate-auto-approve-only", action="store_true", help="Run isolated Windows update auto-approve job contracts")
     focused.add_argument("--script-resolver-only", action="store_true", help="Run isolated script database lookup contracts")
     focused.add_argument("--winupdate-supersedence-only", action="store_true", help="Run isolated superseded-update cleanup contracts")
@@ -77,6 +80,8 @@ def main():
     focused.add_argument("--script-notes-only", action="store_true", help="Run isolated synchronous script note contracts")
     focused.add_argument("--async-script-execution-only", action="store_true", help="Run isolated asynchronous script contracts")
     focused.add_argument("--winupdate-completion-only", action="store_true", help="Run update completion contracts without remote reboot")
+    focused.add_argument("--winupdate-reboot-only", action="store_true", help="Run update completion contracts including NATS reboot dispatch")
+    focused.add_argument("--script-email-only", action="store_true", help="Run isolated NATS/SMTP script email contracts")
     focused.add_argument("--winupdate-results-only", action="store_true", help="Run isolated update result callback contracts")
     focused.add_argument("--script-execution-only", action="store_true", help="Run isolated stored-script execution contracts")
     focused.add_argument("--note-completion-only", action="store_true", help="Run asynchronous note completion contracts")
@@ -88,8 +93,15 @@ def main():
     focused.add_argument("--monitoring-reads-only", action="store_true", help="Run check, task and alert-query contracts")
     focused.add_argument("--agent-monitoring-only", action="store_true", help="Run inherited agent check and task contracts")
     focused.add_argument("--patch-logs-only", action="store_true", help="Run patch-policy mutations and log queries")
+    focused.add_argument("--policy-alert-writes-only", action="store_true", help="Run automation policy and alert template write contracts")
     focused.add_argument("--core-only", action="store_true", help="Run core settings and object contracts")
+    focused.add_argument("--client-writes-only", action="store_true", help="Run client/site write contracts")
     focused.add_argument("--endpoint-management-only", action="store_true", help="Run software, update and pending-action contracts")
+    focused.add_argument("--checks-tasks-writes-only", action="store_true", help="Run check/task POST/PUT/DELETE contracts")
+    focused.add_argument("--matrix-channels-only", action="store_true", help="Run Matrix notification channel contracts")
+    focused.add_argument("--ai-chat-only", action="store_true", help="Run AI chat contracts")
+    focused.add_argument("--core-actions-only", action="store_true", help="Run core action contracts")
+    focused.add_argument("--agent-actions-only", action="store_true", help="Run isolated NATS agent action contracts")
     args = parser.parse_args()
     if (args.snmp_retention_only or args.task_sync_only or args.agent_availability_only or args.windows_task_sync_only or args.task_schedule_only) and not args.jobs_binary:
         parser.error("--snmp-retention-only, --task-sync-only, --windows-task-sync-only, --task-schedule-only and --agent-availability-only require --jobs-binary")
@@ -101,9 +113,11 @@ def main():
         parser.error("--report-worker-only requires --jobs-binary")
     if args.scheduled_jobs_only and not args.jobs_binary:
         parser.error("--scheduled-jobs-only requires --jobs-binary")
+    if args.scheduled_maintenance_only and not args.jobs_binary:
+        parser.error("--scheduled-maintenance-only requires --jobs-binary")
     if args.winupdate_auto_approve_only and not args.jobs_binary:
         parser.error("--winupdate-auto-approve-only requires --jobs-binary")
-    if (args.snmp_discover_only or args.agent_commands_only or args.software_writes_only or args.diagnostic_reads_only or args.registry_writes_only or args.raw_commands_only or args.winupdate_execution_only or args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only or args.note_completion_only or args.winupdate_auto_approve_only or args.windows_task_sync_only or args.task_schedule_only) != bool(args.nats_url):
+    if (args.snmp_discover_only or args.agent_bulk_only or args.agent_writes_only or args.agent_commands_only or args.software_writes_only or args.diagnostic_reads_only or args.registry_writes_only or args.raw_commands_only or args.winupdate_execution_only or args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only or args.note_completion_only or args.winupdate_auto_approve_only or args.scheduled_maintenance_only or args.windows_task_sync_only or args.task_schedule_only or args.winupdate_reboot_only or args.script_email_only or args.agent_actions_only) != bool(args.nats_url):
         parser.error("Use an isolated NATS suite (--snmp-discover-only, --agent-commands-only, --software-writes-only, --diagnostic-reads-only, --registry-writes-only, --raw-commands-only, --winupdate-execution-only, --script-execution-only, --async-script-execution-only, --script-notes-only, --script-collectors-only, --note-completion-only, --winupdate-auto-approve-only, --windows-task-sync-only, --task-schedule-only) with --nats-url")
     for key in ("NATS_URL", "NATS_USER", "NATS_PASSWORD", "TRMM_TEST_NATS_URL"):
         os.environ.pop(key, None)
@@ -139,7 +153,7 @@ def main():
     }}
     settings.ALLOWED_HOSTS = ["testserver", "127.0.0.1"]
     settings.ROOT_USER = "admin"
-    if args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only:
+    if args.script_execution_only or args.async_script_execution_only or args.script_notes_only or args.script_collectors_only or args.script_email_only:
         # Exercise explicit runtime overrides, especially empty Deno permissions.
         settings.NUSHELL_ENABLE_CONFIG = True
         settings.DENO_DEFAULT_PERMISSIONS = ""
@@ -311,6 +325,7 @@ def main():
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/009_windows_task_sync_claim.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/010_scheduled_task_claim.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/011_snmp_alert_context.sql").read_text())
+            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/027_agent_callback_completion.sql").read_text())
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -327,11 +342,15 @@ def main():
             "LATEST_AGENT_VER": settings.LATEST_AGENT_VER,
             "NUSHELL_ENABLE_CONFIG": str(settings.NUSHELL_ENABLE_CONFIG).lower(),
             "DENO_DEFAULT_PERMISSIONS": settings.DENO_DEFAULT_PERMISSIONS,
-            "QDT_EMAIL_DELIVERIES_ENABLED": str(args.alert_email_only).lower(),
+            "QDT_EMAIL_DELIVERIES_ENABLED": str(args.alert_email_only or args.script_email_only).lower(),
             "QDT_PUSH_DELIVERIES_ENABLED": "false",
         }
         if args.snmp_provision_only:
             env["AGENT_API_URL"] = "https://api.example.test"
+        if args.agent_writes_only:
+            from compare_agent_writes import token_service
+            # Django sends ALLOWED_HOSTS[0] ("testserver") to CHECK_TOKEN_URL.
+            env.update(AGENT_API_URL="https://testserver", AGENT_BASE_URL=token_service())
         if args.nats_url:
             env.update(NATS_URL=args.nats_url, NATS_USER="tacticalrmm", NATS_PASSWORD="trmm-test-only")
         process = subprocess.Popen([str(binary)], env=env, stdout=subprocess.DEVNULL)
@@ -611,6 +630,11 @@ def main():
             run(seed, snapshot, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"])
             return
 
+        if args.scheduled_maintenance_only:
+            from compare_scheduled_maintenance import run
+            run(seed, args.jobs_binary.resolve(strict=True), env["DATABASE_URL"], args.redis_url, args.nats_url)
+            return
+
         if args.winupdate_auto_approve_only:
             from agents.models import Agent
             from compare_winupdate_auto_approve import run
@@ -649,7 +673,14 @@ def main():
             run(seed, go_request, snapshot)
             return
 
-        if args.winupdate_completion_only:
+        if args.script_email_only:
+            from agents.models import Agent
+            from compare_async_script_execution import run_email
+            Agent.objects.all().delete()
+            run_email(seed, go_request, snapshot)
+            return
+
+        if args.winupdate_completion_only or args.winupdate_reboot_only:
             from agents.models import Agent
             from compare_winupdate_completion import run
             Agent.objects.all().delete()
@@ -722,6 +753,20 @@ def main():
             run(seed, go_request, snapshot)
             return
 
+        if args.agent_writes_only:
+            from agents.models import Agent
+            from compare_agent_writes import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
+        if args.agent_bulk_only:
+            from agents.models import Agent
+            from compare_agent_bulk import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
         if args.agent_commands_only:
             from agents.models import Agent
             from compare_agent_commands import run as compare_agent_commands
@@ -763,13 +808,60 @@ def main():
             compare_endpoint_management()
             return
 
+        if args.matrix_channels_only:
+            from agents.models import Agent
+            from compare_matrix_channels import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
+        if args.ai_chat_only:
+            from agents.models import Agent
+            from compare_ai_chat import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
+        if args.core_actions_only:
+            from agents.models import Agent
+            from compare_core_actions import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
+        if args.agent_actions_only:
+            from agents.models import Agent
+            from compare_agent_actions import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot)
+            return
+
         if args.core_only:
             from compare_core import run
-            run(seed, go_request, snapshot)
+            run(seed, go_request, snapshot, args.redis_url)
+            return
+
+        if args.client_writes_only:
+            from compare_client_writes import run
+            run(seed, go_request, snapshot, args.redis_url)
+            return
+
+        if args.checks_tasks_writes_only:
+            from agents.models import Agent
+            from compare_checks_tasks_writes import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot, args.redis_url)
             return
 
         if args.patch_logs_only:
             compare_patch_logs()
+            return
+
+        if args.policy_alert_writes_only:
+            from agents.models import Agent
+            from compare_policy_alert_writes import run
+            Agent.objects.all().delete()
+            run(seed, go_request, snapshot, args.redis_url)
             return
 
         if args.agent_monitoring_only:
@@ -1204,11 +1296,11 @@ def main():
         compare_user_delete(seed, go_request, snapshot)
         compare_client_sites(seed, go_request, snapshot)
         from compare_client_writes import run as compare_client_writes
-        compare_client_writes(seed, go_request, snapshot)
+        compare_client_writes(seed, go_request, snapshot, args.redis_url)
         from compare_agents_reads import run as compare_agents_reads
         compare_agents_reads(seed, go_request, snapshot, args.redis_url)
         from compare_core import run as compare_core
-        compare_core(seed, go_request, snapshot)
+        compare_core(seed, go_request, snapshot, args.redis_url)
         from compare_login import run
         run(base, seed, args.redis_url, schema + ":")
         if args.mesh_binary:

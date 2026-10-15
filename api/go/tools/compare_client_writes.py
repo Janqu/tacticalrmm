@@ -2,18 +2,23 @@
 
 Each case runs twice from an identical database: through Django's test client,
 then through the Go API. Status, body and the resulting rows (including audit
-entries, minus timestamps) must match. Cases Go deliberately refuses (policy /
-alert-template / site-client changes need Celery cache invalidation, and
-initialsetup needs CoreSettings side effects) are asserted separately: Go must
-answer 501 and leave the database untouched.
+entries, minus timestamps) must match. Policy / alert-template / site-client
+changes run Django's cache_agents_alert_template synchronously and record its
+Redis pattern purges; Go's agent alert templates and actual Redis deletions
+must match.
 """
 
 import hashlib
 import json
 import re
 from datetime import datetime
+from fnmatch import fnmatchcase
 from unittest.mock import patch
 
+# Django-cache keys (version 1) the Client/Site save hooks may purge.
+CACHE_KEYS = [":1:site_server_windows_21_checks", ":1:site_server_windows_22_checks",
+              ":1:site_workstation_windows_21_checks", ":1:site_server_windows_23_checks",
+              ":1:agent_cw-1_checks", ":1:core_settings", ":1:other"]
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d")
 STATE_TABLES = [
     "clients_client", "clients_site", "clients_clientcustomfield", "clients_sitecustomfield",
@@ -42,9 +47,22 @@ def canon(result):
     return normalize([status, body])
 
 
-def run(seed, go_request, snapshot):
+def run(seed, go_request, snapshot, redis_url):
+    import redis
     from accounts.models import Role, User
     from agents.models import Agent
+    from alerts.models import AlertTemplate
+    from alerts.tasks import cache_agents_alert_template
+    from tacticalrmm.middleware import request_local
+
+    def celery_task(*args, **kwargs):
+        # Celery workers run without the request's audit username.
+        username, request_local.username = request_local.username, None
+        try:
+            cache_agents_alert_template()
+        finally:
+            request_local.username = username
+    from automation.models import Policy
     from clients.models import Client, ClientCustomField, Site, SiteCustomField
     from core.models import CustomField
     from django.core.cache import cache
@@ -59,7 +77,7 @@ def run(seed, go_request, snapshot):
 
     def state():
         out = {t: normalize(query(f"SELECT to_jsonb(t){' - ' + chr(39) + 'id' + chr(39) if t.startswith('accounts_') else ''} FROM {t} t ORDER BY 1")) for t in STATE_TABLES}
-        out["agents"] = query("SELECT jsonb_build_object('id', id, 'site', site_id) FROM agents_agent ORDER BY id")
+        out["agents"] = query("SELECT jsonb_build_object('id', id, 'site', site_id, 'alert_template', alert_template_id) FROM agents_agent ORDER BY id")
         audits = []
         for entry in AuditLog.objects.order_by("id").values():
             del entry["id"]
@@ -94,6 +112,11 @@ def run(seed, go_request, snapshot):
             ClientCustomField(id=22, client_id=21, field=fields[2], multiple_value=["a", None]),
         ])
         SiteCustomField.objects.bulk_create([SiteCustomField(id=21, site_id=21, field=fields[3], string_value="s")])
+        Policy.objects.all().delete()
+        AlertTemplate.objects.all().delete()
+        AlertTemplate.objects.bulk_create([AlertTemplate(id=61, name="cw-61", is_active=True),
+                                           AlertTemplate(id=62, name="cw-62", is_active=True)])
+        Policy.objects.bulk_create([Policy(id=41, name="cw-policy", alert_template_id=61)])
         AuditLog.objects.all().delete()
         for table in ("clients_client", "clients_site", "core_customfield", "clients_clientcustomfield", "clients_sitecustomfield"):
             query(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), 100, false)")
@@ -112,6 +135,12 @@ def run(seed, go_request, snapshot):
         elif scope == "view-only":
             Role.objects.filter(pk=1).update(**{k: False for k in manage if k.startswith("can_manage")})
         cache.clear()
+        cache_db.delete(*CACHE_KEYS)
+        for key in CACHE_KEYS:
+            cache_db.set(key, "x")
+
+    cache_db = redis.Redis.from_url(redis_url)
+    purged = []
 
     def token(user_id):
         return hashlib.sha256(f"contract-user-{user_id}".encode()).hexdigest()
@@ -120,11 +149,16 @@ def run(seed, go_request, snapshot):
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION="Token " + token(user_id))
         body = json.dumps(data) if data is not None else None
-        with patch("alerts.tasks.cache_agents_alert_template.delay"):
+        patterns = []
+        # The harness uses LocMemCache; record TacticalRedisCache purges instead.
+        with patch("alerts.tasks.cache_agents_alert_template.delay", side_effect=celery_task), \
+                patch.object(cache, "delete_many_pattern", lambda pattern, version=None: patterns.append(pattern), create=True):
             try:
                 response = client.generic(method, path, body, content_type="application/json")
             except Exception:  # unhandled Django error == HTTP 500 in production
                 return 500, {"detail": "Internal server error."}
+            finally:
+                purged.append([k for k in CACHE_KEYS if not any(fnmatchcase(k, ":1:" + p) for p in patterns)])
         return response.status_code, json.loads(response.content) if response.content else None
 
     count = 0
@@ -137,26 +171,19 @@ def run(seed, go_request, snapshot):
         setup(scope)
         expected = django_request(user_id, method, path, data)
         expected_state = state()
+        expected_state["cache"] = purged[-1]
         setup(scope)
         if atomic:
             expected_state = state()
+            expected_state["cache"] = CACHE_KEYS
         actual = go_request(method, path, data, user_id=user_id)
         assert canon(actual) == canon(expected), (scope, user_id, method, path, data, expected, actual)
         got = state()
+        got["cache"] = [k for k in CACHE_KEYS if cache_db.exists(k)]
         assert got == expected_state, (scope, user_id, method, path, data, {
             k: [(a, b) for a, b in zip(expected_state[k], got[k]) if a != b] or (expected_state[k], got[k])
             for k in got if got[k] != expected_state[k]})
         count += 1
-
-    def refused(method, path, data, user_id=1):
-        from automation.models import Policy
-        setup("unscoped")
-        Policy.objects.all().delete()
-        Policy.objects.bulk_create([Policy(id=41, name="cw-policy")])
-        before = state()
-        status, body = go_request(method, path, data, user_id=user_id)
-        assert status == 501, (method, path, data, status, body)
-        assert state() == before, (method, path, "refused request changed state")
 
     try:
         cf_values = [{"field": 21, "string_value": "  new  "}, {"field": 22, "bool_value": True},
@@ -222,8 +249,6 @@ def run(seed, go_request, snapshot):
                      {"site": {"client": 22}}, {"site": {"client": 999}}, {"site": {"client": "22"}},
                      {"site": {"block_policy_inheritance": True}, "custom_fields": [{"field": 30, "string_value": "n"}, {"field": 30, "bool_value": True}]}]:
             for pk in (21, 22, 23):
-                if "client" in data["site"] and data["site"]["client"] not in (21, 999):
-                    continue  # client moves need Celery; covered by refused()
                 compare("unscoped", 1, "PUT", f"/clients/sites/{pk}/", data)
         compare("unscoped", 1, "PUT", "/clients/sites/23/", {"site": {"client": 21}})  # "must have one site"
         for suffix in ("?move_to_site=21", "?move_to_site=22", "?move_to_site=23", "?move_to_site=999"):
@@ -261,11 +286,23 @@ def run(seed, go_request, snapshot):
         compare("unscoped", 1, "DELETE", "/core/customfields/22/")
         compare("unscoped", 1, "DELETE", "/core/customfields/31/")
 
-        refused("PUT", "/clients/21/", {"client": {"alert_template": None, "server_policy": 41}})
-        refused("PUT", "/clients/sites/21/", {"site": {"client": 22}})
+        for path, data in [
+            ("/clients/21/", {"client": {"alert_template": None, "server_policy": 41}}),
+            ("/clients/21/", {"client": {"alert_template": 62}}),
+            ("/clients/21/", {"client": {"workstation_policy": 41, "server_policy": None}}),
+            ("/clients/22/", {"client": {"server_policy": 41, "alert_template": 62}}),
+            ("/clients/sites/21/", {"site": {"client": 22}}),
+            ("/clients/sites/22/", {"site": {"server_policy": 41, "alert_template": 62}}),
+            ("/clients/sites/21/", {"site": {"workstation_policy": 41}}),
+            ("/clients/sites/21/", {"site": {"alert_template": 61}}),
+        ]:
+            compare("unscoped", 1, "PUT", path, data)
         print(f"Client/site/custom-field writes: {count} comparisons passed")
         return count
     finally:
         Agent.objects.all().delete()
         CustomField.objects.all().delete()
+        Policy.objects.all().delete()
+        AlertTemplate.objects.all().delete()
+        cache_db.delete(*CACHE_KEYS)
         seed()

@@ -25,7 +25,7 @@ def run(seed, go_request, snapshot):
     bindings={"agent":AgentCustomField,"site":SiteCustomField,"client":ClientCustomField}
     count=0
 
-    def setup(model="agent",kind="text",whole=False,existing=True,deleted=False,note=False,history_type="script_run"):
+    def setup(model="agent",kind="text",whole=False,existing=True,deleted=False,note=False,history_type="script_run",results=True,marker=False):
         Token.objects.all().delete();Agent.objects.all().delete();CustomField.objects.filter(pk=301).delete();Script.objects.filter(pk=31).delete();seed()
         Client.objects.bulk_create([Client(id=31,name="A"),Client(id=32,name="B")])
         Site.objects.bulk_create([Site(id=31,name="A",client_id=31),Site(id=32,name="B",client_id=32)])
@@ -43,22 +43,27 @@ def run(seed, go_request, snapshot):
         field_model.objects.bulk_create([field_model(id=32,field_id=301,**{model+"_id":32},string_value="other",bool_value=True,multiple_value=["other"])])
         if existing:field_model.objects.bulk_create([field_model(id=31,field_id=301,**{model+"_id":31},string_value="old",bool_value=True,multiple_value=["keep"] )])
         AgentHistory.objects.bulk_create([
-            AgentHistory(id=31,agent_id=31,type=history_type,script_id=None if deleted else 31,custom_field_id=301,collector_all_output=whole,save_to_agent_note=note,results="keep",script_results={"stdout":"old"}),
+            AgentHistory(id=31,agent_id=31,type=history_type,script_id=None if deleted else 31,custom_field_id=301,collector_all_output=whole,save_to_agent_note=note,results="keep",script_results={"stdout":"old"} if results else None),
             AgentHistory(id=32,agent_id=32,type="script_run",script_id=31,custom_field_id=301,collector_all_output=whole,script_results={"stdout":"other"}),
         ])
         AgentHistory.objects.update(time=fixed)
         with connection.cursor() as cursor:cursor.execute("SELECT setval(pg_get_serial_sequence(%s,'id'),100,false)",[field_model._meta.db_table])
+        if marker:
+            with connection.cursor() as cursor:cursor.execute("INSERT INTO go_script_note_completion (history_id,agent_id) VALUES (31,31)")
 
     def state():
-        return {"base":snapshot(),**{model._meta.db_table:list(model.objects.order_by("id").values()) for model in (AgentHistory,CustomField,AgentCustomField,SiteCustomField,ClientCustomField,Note)}}
+        result={"base":snapshot(),**{model._meta.db_table:list(model.objects.order_by("id").values()) for model in (AgentHistory,CustomField,AgentCustomField,SiteCustomField,ClientCustomField,Note)}}
+        for row in result["agents_note"]:  # combined collector-note: creation time/id differ per run
+            row.pop("id");row["entry_time"]="<now>"
+        return result
 
     def body(stdout):
         return {"results":"  accompanying text  ","script_results":{"stdout":stdout,"stderr":" keep ","retcode":1,"execution_time":0.25,"extra":[18446744073709551615,None]}}
 
-    def compare(stdout=" first\n last ü \n ",*,model="agent",kind="text",whole=False,existing=True,deleted=False,auth=None,pk=31,method="PATCH"):
+    def compare(stdout=" first\n last ü \n ",*,model="agent",kind="text",whole=False,existing=True,deleted=False,auth=None,pk=31,method="PATCH",**extra):
         nonlocal count
         auth=good if auth is None else auth
-        setup(model,kind,whole,existing,deleted)
+        setup(model,kind,whole,existing,deleted,**{k:v for k,v in extra.items() if k!="marker"})
         path=f"/api/v3/{pk}/{subject}/histresult/"
         client=APIClient();client.credentials(**{"HTTP_"+key.upper().replace("-","_"):value for key,value in auth.items()})
         with patch.object(Agent,"nats_cmd") as bus,patch("celery.app.task.Task.apply_async") as jobs:
@@ -66,7 +71,7 @@ def run(seed, go_request, snapshot):
         bus.assert_not_called();jobs.assert_not_called()
         expected=response.status_code,json.loads(response.content) if response.content else None
         expected_state=state()
-        setup(model,kind,whole,existing,deleted)
+        setup(model,kind,whole,existing,deleted,**extra)
         actual=go_request(method,path,body(stdout),headers=auth)
         if auth=={"Authorization":"Token "+tokens[34]}:
             assert expected==(404,{"detail":"No AgentHistory matches the given query."}),expected
@@ -95,8 +100,21 @@ def run(seed, go_request, snapshot):
         for pk in (0,32,999):compare(pk=pk)
         for method in ("GET","HEAD","POST","PUT","DELETE"):compare(method=method)
         rejected(body("new"),404,target=other)
-        rejected(body("new"),501,note=True)
-        rejected(body("new"),501,history_type="task_run")
+        # Unmarked note history with stored results was completed by Django.
+        rejected(body("new"),409,note=True)
+        compare(history_type="task_run")
+        # Combined collector+note: Go-marked and legacy unmarked histories
+        # complete like Django's first callback; replays add nothing.
+        for model in bindings:
+            for marker in (False,True):
+                compare(model=model,note=True,results=False,marker=marker)
+                compare(" a\n b ",model=model,whole=True,note=True,results=False,marker=marker)
+                path=f"/api/v3/31/{subject}/histresult/";before=state()
+                assert go_request("PATCH",path,body(" a\n b "),headers=good)==(200,"ok") and state()==before,"combined replay"
+                count+=1
+        setup(note=True,results=False);before=state()
+        assert go_request("PATCH",f"/api/v3/31/{subject}/histresult/",body(None),headers=good)[0]==400 and state()==before,"collector needs string stdout"
+        count+=1
         for payload in ({}, {"results":"missing incoming stdout"}, {"script_results":None}, {"script_results":{}}, {"script_results":[]}, {"script_results":{"stdout":None}}, {"script_results":{"stdout":True}}, {"script_results":{"stdout":42}}, {"script_results":{"stdout":[]}}, {"script_results":{"stdout":"bad\x00value"}}):rejected(payload,existing=False)
         for field,value in (("agent",32),("custom_field",None),("collector_all_output",True),("save_to_agent_note",True),("type","cmd_run"),("script",None)):
             rejected({**body("new"),field:value})

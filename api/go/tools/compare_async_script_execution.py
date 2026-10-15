@@ -143,3 +143,144 @@ def run(seed, go_request, snapshot):
         return count
     finally:
         Token.objects.all().delete();Agent.objects.all().delete();Script.objects.filter(pk=31).delete();seed()
+
+
+def run_email(seed, go_request, snapshot):
+    """output="email": Django's Celery task vs. callback-completed SMTP queue.
+
+    Requires QDT_EMAIL_DELIVERIES_ENABLED (--script-email-only). Both sides send
+    to the same loopback SMTP capture; message, history and audit must match.
+    """
+    import queue as queues
+    import time
+    import psycopg
+    from psycopg import sql
+    from accounts.models import User
+    from agents.models import Agent, AgentHistory
+    from agents.tasks import run_script_email_results_task
+    from clients.models import Client, Site
+    from core.models import CoreSettings
+    from django.db import connection
+    from logs.models import DebugLog
+    from rest_framework.authtoken.models import Token
+    from rest_framework.test import APIClient
+    from scripts.models import Script
+    from smtp_fixture import smtp_inbox
+
+    subject = "script-email-agent-000041"
+    token = hashlib.sha1(b"script-email-callback-fixture").hexdigest()
+    fixed = datetime(2024, 1, 2, 3, 4, 5, 123400, tzinfo=timezone.utc)
+    command = {"script":41,"output":"email","emailMode":"default","emails":[],"args":["ü"],"env_vars":["A=B"],"timeout":10,"run_as_user":False}
+    result = {"stdout":"mail out ü","stderr":"warn","retcode":3,"execution_time":0.12345,"id":100}
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_schema()");schema = cursor.fetchone()[0]
+    assert schema.startswith("go_contract_")
+    options = connection.get_connection_params();options["connect_timeout"] = 2
+    count = 0
+
+    def clear_rows():
+        with connection.cursor() as cursor:cursor.execute("TRUNCATE qdt_script_email_delivery")
+
+    def setup(port):
+        Token.objects.all().delete();Agent.objects.all().delete();Script.objects.filter(pk=41).delete();seed()
+        Client.objects.bulk_create([Client(id=41,name="Mail client ü")])
+        Site.objects.bulk_create([Site(id=41,name="Mail site",client_id=41)])
+        Agent.objects.bulk_create([Agent(id=41,agent_id=subject,hostname="Mail host",site_id=41)])
+        Agent.objects.update(created_time=fixed,modified_time=fixed)
+        Script.objects.bulk_create([Script(id=41,name="Mail script",shell="powershell",script_body="mail code")])
+        Script.objects.filter(pk=41).update(created_time=fixed,modified_time=fixed)
+        User.objects.bulk_create([User(id=41,username="script-email-agent",agent_id=41,date_joined=fixed)])
+        User.objects.filter(pk=41).update(created_time=fixed,modified_time=fixed,date_joined=fixed)
+        Token.objects.create(key=token,user_id=41);Token.objects.update(created=fixed)
+        CoreSettings.objects.update(smtp_host="127.0.0.1",smtp_port=port,smtp_requires_auth=False,smtp_from_email="rmm@example.test",
+                                    smtp_from_name="Ignored by script email",email_alert_recipients=["ops@example.test"],agent_debug_level="info")
+        DebugLog.objects.all().delete()
+        clear_rows()
+        with connection.cursor() as cursor:cursor.execute("SELECT setval(pg_get_serial_sequence('agents_agenthistory','id'),100,false)")
+
+    def state():
+        histories = list(AgentHistory.objects.order_by("id").values())
+        for row in histories:row["time"] = "<now>"
+        logs = list(DebugLog.objects.order_by("id").values("agent_id","log_level","log_type","message"))
+        return {"base":{k:v for k,v in snapshot().items() if k!="tokens"},"history":histories,"logs":logs}
+
+    def row():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT state FROM qdt_script_email_delivery WHERE history_id=100")
+            found = cursor.fetchone()
+            return found and found[0]
+
+    def mail(message):
+        if message is None:return None
+        return {"subject":message["Subject"],"from":[a.addr_spec for a in message["From"].addresses],
+                "to":[a.addr_spec for a in message["To"].addresses],"body":message.get_content().replace("\r\n","\n").rstrip("\n")}
+
+    def take(inbox, wait):
+        try:return inbox.get(timeout=wait)
+        except queues.Empty:return None
+
+    def compare(data, *, reply=True):
+        nonlocal count
+        with smtp_inbox() as (port, inbox):
+            setup(port)
+            published = []
+            async def reference(self, payload, timeout=30, wait=True):
+                published.append((copy.deepcopy(payload), timeout, wait))
+                if not reply:return "timeout"
+                return copy.deepcopy(result)
+            client = APIClient();client.credentials(HTTP_AUTHORIZATION="Token "+hashlib.sha256(b"contract-user-1").hexdigest())
+            with patch.object(Agent,"nats_cmd",new=reference),patch.object(run_script_email_results_task,"delay",side_effect=lambda **k:run_script_email_results_task(**k)):
+                response = client.post(f"/agents/{subject}/runscript/",data,format="json")
+            if reply:AgentHistory.objects.filter(pk=100).update(script_results=result)  # the agent's history callback
+            expected = response.status_code,json.loads(response.content) if response.content else None
+            expected_state, expected_mail = state(), mail(take(inbox, 2))
+            setup(port)
+            done = threading.Event()
+            def receive(payload):
+                with psycopg.connect(**options) as conn,conn.cursor() as cursor:
+                    cursor.execute(sql.SQL("SELECT state FROM {}.qdt_script_email_delivery WHERE history_id=100").format(sql.Identifier(schema)))
+                    assert cursor.fetchone()==("awaiting_result",),"history, audit and email row must commit before publication"
+                if reply:
+                    for _ in range(2):  # duplicate callback must not duplicate the email
+                        assert go_request("PATCH",f"/api/v3/100/{subject}/histresult/",{"script_results":result},headers={"Authorization":"Token "+token})==(200,"ok")
+                done.set()
+            with responder(subject,[receive]) as peer:
+                actual = go_request("POST",f"/agents/{subject}/runscript/",data)
+                assert done.wait(5),"publication not received"
+            if not reply:
+                with connection.cursor() as cursor:cursor.execute("UPDATE qdt_script_email_delivery SET expires_at=now()-interval '1 second' WHERE history_id=100")
+                deadline = time.monotonic()+15
+                while row()!="timed_out" and time.monotonic()<deadline:time.sleep(0.1)
+            actual_state = state()  # before the SMTP waits: audit timestamps must stay recent
+            actual_mail = mail(take(inbox, 15)) if reply else None
+            assert actual==expected,(data,expected,actual)
+            assert [(m,data["timeout"]+3,True) for m in peer.messages]==published,("payload mismatch",published,peer.messages)
+            assert actual_mail==expected_mail,(expected_mail,actual_mail)
+            assert take(inbox, 6) is None,"duplicate email"
+            assert actual_state==expected_state,("email state mismatch",expected_state,actual_state)
+            assert row()==("sent" if reply else "timed_out"),row()
+        count+=1
+
+    try:
+        compare(command)
+        compare({**command,"emailMode":"custom","emails":["a@example.test","b@example.test"]})
+        compare(command,reply=False)  # Django logs the timeout and sends nothing
+        for changes in ({"emailMode":None},{"emailMode":"custom","emails":[]},{"emailMode":"custom","emails":["not an address"]}):
+            with smtp_inbox() as (port, inbox):
+                setup(port);before=state()
+                with responder(subject,[None]) as peer:
+                    actual = go_request("POST",f"/agents/{subject}/runscript/",{**command,**changes})
+                assert actual[0]==400 and not peer.messages and state()==before and row() is None,(changes,actual)
+            count+=1
+        with smtp_inbox() as (port, inbox):  # definitely unsent: closed, never emailed
+            setup(port);bad = "script-email-agent..invalid"
+            Agent.objects.filter(pk=41).update(agent_id=bad)
+            from urllib.parse import quote
+            assert go_request("POST",f"/agents/{quote(bad,safe='')}/runscript/",command)==(503,"Unable to publish the script execution request.")
+            assert row()=="cancelled" and take(inbox, 6) is None
+            count+=1
+        print(f"Script email contracts: {count} comparisons passed")
+        return count
+    finally:
+        clear_rows()
+        Token.objects.all().delete();Agent.objects.all().delete();Script.objects.filter(pk=41).delete();seed()

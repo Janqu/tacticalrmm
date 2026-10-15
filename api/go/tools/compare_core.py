@@ -3,18 +3,24 @@
 Secrets: Django audits CoreSettings/GlobalKVStore with plaintext secrets. The Go
 port deliberately writes "[redacted]" instead, so Django's audit rows are
 redacted the same way before comparison and the raw values must never appear in
-Go's audit table. Cases Go refuses with 501 (side effects that need Celery, the
-Django cache or the code-sign service) are asserted Go-only: no mutation, no audit.
+Go's audit table. Default policy / alert-template changes run Django's
+cache_agents_alert_template synchronously and record its Redis pattern purges;
+Go's agent rows and actual Redis deletions must match. Enabling SSO without a
+sponsorship token is Go-only (Django raises an unhandled ValidationError; Go 423).
 """
 
 import copy
 import hashlib
 import json
 import re
+from fnmatch import fnmatchcase
 from unittest.mock import patch
 
 SECRET_FIELDS = {"open_ai_token", "minimax_token", "twilio_auth_token", "twilio_account_sid",
                  "smtp_host_password", "mesh_token", "value"}
+# Django-cache keys (version 1) the policy hooks may purge.
+CACHE_KEYS = [":1:core_settings", ":1:agent_core-ws_checks", ":1:site_workstation_windows_1_checks",
+              ":1:site_server_windows_1_tasks", ":1:role_1", ":1:other"]
 TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{6})?Z$")
 
 
@@ -51,8 +57,21 @@ def normalize_body(body):
     return body
 
 
-def run(seed, go_request, snapshot):
+def run(seed, go_request, snapshot, redis_url):
+    import redis
     from accounts.models import Role
+    from agents.models import Agent
+    from alerts.tasks import cache_agents_alert_template
+    from tacticalrmm.middleware import request_local
+
+    def celery_task(*args, **kwargs):
+        # Celery workers run without the request's audit username.
+        username, request_local.username = request_local.username, None
+        try:
+            cache_agents_alert_template()
+        finally:
+            request_local.username = username
+    from django.core.cache import cache
     from alerts.models import AlertTemplate
     from automation.models import Policy
     from core.models import CodeSignToken, CoreSettings, GlobalKVStore, URLAction
@@ -82,9 +101,21 @@ def run(seed, go_request, snapshot):
                 "urlaction": norm(URLAction.objects.order_by("id").values()),
                 "keystore": norm(GlobalKVStore.objects.order_by("id").values()),
                 "codesign": list(CodeSignToken.objects.order_by("id").values()),
+                "agents": list(Agent.objects.order_by("id").values_list("id", "alert_template_id")),
                 "audit": audits, "mesh": mesh}
 
+    cache_db = redis.Redis.from_url(redis_url)
+
+    def fill_cache():
+        cache_db.delete(*CACHE_KEYS)
+        for key in CACHE_KEYS:
+            cache_db.set(key, "x")
+
+    def go_cache():
+        return [key for key in CACHE_KEYS if cache_db.exists(key)]
+
     def setup(scenario):
+        Agent.objects.all().delete()
         seed()
         for model in (URLAction, GlobalKVStore, CodeSignToken):
             model.objects.all().delete()
@@ -106,7 +137,13 @@ def run(seed, go_request, snapshot):
         if scenario in {"token", "policy"}:
             CodeSignToken.objects.bulk_create([CodeSignToken(id=1, token="0f0f0f0f-0f0f-0f0f-0f0f-0f0f0f0f0f0f")])
         if scenario == "policy":
-            Policy.objects.bulk_create([Policy(id=51, name="P")])
+            AlertTemplate.objects.all().delete()
+            AlertTemplate.objects.bulk_create([AlertTemplate(id=61, name="T61", is_active=True),
+                                               AlertTemplate(id=62, name="T62", is_active=True)])
+            Policy.objects.bulk_create([Policy(id=51, name="P", alert_template_id=61)])
+            Agent.objects.bulk_create([
+                Agent(id=1, agent_id="core-ws", hostname="ws", site_id=1, monitoring_type="workstation"),
+                Agent(id=2, agent_id="core-srv", hostname="srv", site_id=1, monitoring_type="server")])
         if scenario == "block":
             CoreSettings.objects.update(block_local_user_logon=True, sso_enabled=False)
         flags = dict.fromkeys(["can_view_core_settings", "can_edit_core_settings", "can_run_urlactions",
@@ -116,15 +153,26 @@ def run(seed, go_request, snapshot):
         Role.objects.filter(pk=1).update(**flags)
 
     dispatched = []
+    purged = []
 
     def django(method, path, data, user_id):
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION="Token " + hashlib.sha256(f"contract-user-{user_id}".encode()).hexdigest())
         kwargs = {} if data is None else {"data": json.dumps(data), "content_type": "application/json"}
+        patterns = []
+        delete = cache.delete
+
+        def record_delete(key, *args, **kwargs):
+            patterns.append(key)
+            return delete(key, *args, **kwargs)
+        # The harness uses LocMemCache; record TacticalRedisCache purges instead.
         with patch("core.views.sync_mesh_perms_task.delay") as mesh, \
-                patch("alerts.tasks.cache_agents_alert_template.delay"):
+                patch("alerts.tasks.cache_agents_alert_template.delay", side_effect=celery_task), \
+                patch.object(cache, "delete_many_pattern", lambda pattern, version=None: patterns.append(pattern), create=True), \
+                patch.object(cache, "delete", record_delete):
             response = client.generic(method, path, **kwargs)
         dispatched.append(mesh.call_count)
+        purged.append([key for key in CACHE_KEYS if not any(fnmatchcase(key, ":1:" + p) for p in patterns)])
         return response.status_code, json.loads(response.content) if response.content else None
 
     S = "/core/settings/"
@@ -157,6 +205,9 @@ def run(seed, go_request, snapshot):
         [1], None,
     ]
     cases += [("view", 1, "PUT", S, body) for body in settings_bodies]
+    cases += [("policy", 1, "PUT", S, body) for body in (
+        {"workstation_policy": 51}, {"server_policy": 51}, {"alert_template": 62},
+        {"alert_template": 62, "workstation_policy": 51}, {"alert_template": None, "server_policy": None})]
     cases += [("block", 1, "PUT", S, {"ai_chat_enabled": True}), ("block", 1, "PUT", S, {"sso_enabled": False})]
     cases += [("view", 2, "PUT", S, {"smtp_host": "x"}), ("none", 3, "PUT", S, {"smtp_host": "x"})]
     urlaction_bodies = [
@@ -184,39 +235,39 @@ def run(seed, go_request, snapshot):
     try:
         for scenario, user, method, path, body in cases:
             setup(scenario)
+            fill_cache()
             expected = django(method, path, body, user)
             expected_state = state()
             # Django's Celery dispatch is mocked; Go records the same intent in its outbox.
             expected_state["mesh"] = [(1,)] if dispatched[-1] else []
+            expected_state["cache"] = purged[-1]
             setup(scenario)
+            fill_cache()
             actual = go_request(method, path, body, user_id=user)
             label = (scenario, user, method, path, body)
             assert actual[0] == expected[0], (label, actual, expected)
             assert normalize_body(actual[1]) == normalize_body(expected[1]), (label, actual, expected)
             actual_state = state()
+            actual_state["cache"] = go_cache()
             assert actual_state == expected_state, (label, "database effects differ", diff(actual_state, expected_state))
             audit_text = json.dumps(list(AuditLog.objects.values_list("before_value", "after_value")), default=str)
             for secret in ("sk-secret-1234", "sk-new-token-9876", "tw-secret", "AC-secret", "smtp-secret", "s3cret", "v3ry-secret", "now-secret", "rotated"):
                 assert secret not in audit_text, (label, "secret leaked into Go audit")
             count += 1
 
-        # Go-only: side effects Go refuses (Django would call Celery/network).
-        go_only = [("view", 1, {"sso_enabled": True}), ("policy", 1, {"workstation_policy": 51}),
-                   ("policy", 1, {"server_policy": 51}), ("none", 1, {"alert_template": None, "server_policy": None})]
-        for scenario, user, body in go_only:
-            setup(scenario)
-            before = state()
-            status, response = go_request("PUT", S, body, user_id=user)
-            if body == {"alert_template": None, "server_policy": None}:
-                assert status == 200, (body, status, response)  # unchanged nulls are not a change
-                continue
-            assert status == 501, (body, status, response)
-            assert state() == before, (body, "refused request mutated state")
-            count += 1
+        # Go-only: enabling SSO without a sponsorship token (Django: unhandled 500).
+        setup("view")
+        before = state()
+        status, response = go_request("PUT", S, {"sso_enabled": True}, user_id=1)
+        assert status == 423, (status, response)
+        assert state() == before, "refused SSO enable mutated state"
+        count += 1
         print(f"Core contracts: {count} comparisons passed")
         return count
     finally:
+        Agent.objects.all().delete()
         seed()
         for model in (URLAction, GlobalKVStore, CodeSignToken):
             model.objects.all().delete()
         AlertTemplate.objects.all().delete()
+        cache_db.delete(*CACHE_KEYS)

@@ -1,7 +1,9 @@
-"""Completion branches without reboot; reboot branches are explicit atomic501."""
+"""Completion branches; reboot branches publish once per boot session (NATS suite)."""
 import copy
 import hashlib
 import json
+import os
+import time
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -114,10 +116,57 @@ def run(seed, go_request, snapshot):
             response=client_for(headers).put("/api/v3/winupdates/",body,format="json")
         assert response.status_code==200
         fake.assert_awaited_once_with({"func":"rebootnow"},wait=False)
+        if os.environ.get("TRMM_TEST_NATS_URL"):
+            expected_state=state()
+            setup_completion(parent,own,missing)
+            reboot_contract(body,expected_state)
+            return
         setup_completion(parent,own,missing);before=state()
         actual=go_request("PUT","/api/v3/winupdates/",body,headers=headers)
-        assert actual==(501,{"detail":"Windows update completion requiring a reboot is not implemented."}),actual
+        assert actual==(501,{"detail":"Agent messaging is not configured."}),actual
         assert state()==before,"reboot rejection retained needs_reboot, policy creation, logs or prune"
+        count+=1
+
+    def claim_row():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT state,generation FROM qdt_winupdate_reboot WHERE agent_id=31")
+            return cursor.fetchone()
+
+    def logs_free(value):  # DebugLog ids/timestamps differ between runs
+        value=copy.deepcopy(value)
+        for row in value["debug_logs"]:row.pop("id");row["entry_time"]="<now>"
+        return value
+
+    def reboot_contract(body,expected_state):
+        # Same response/state as Django; state and claim commit before publication.
+        # Deliberate deviation: a retry in the same boot session is not republished.
+        nonlocal count
+        import psycopg
+        from psycopg import sql
+        from nats_fixture import responder
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_schema()");schema=cursor.fetchone()[0]
+        options=connection.get_connection_params();options["connect_timeout"]=2
+        def receive(message):
+            with psycopg.connect(**options) as conn,conn.cursor() as cursor:
+                cursor.execute(sql.SQL("SELECT a.needs_reboot,r.state FROM {}.agents_agent a JOIN {}.qdt_winupdate_reboot r ON r.agent_id=a.id WHERE a.id=31").format(sql.Identifier(schema),sql.Identifier(schema)))
+                row=cursor.fetchone()
+                assert row is not None and row[0]==body["needs_reboot"] and row[1] in ("claimed","published"),("completion state and claim must commit before rebootnow",row)
+            return None
+        with responder(subject,[receive]) as peer:
+            actual=go_request("PUT","/api/v3/winupdates/",body,headers=headers)
+            assert actual==(200,"ok"),actual
+            expected_state=logs_free(expected_state)
+            assert logs_free(state())==expected_state,("reboot completion state",body)
+            assert claim_row()==("published",1)
+            assert go_request("PUT","/api/v3/winupdates/",body,headers=headers)==(200,"ok")
+            assert logs_free(state())==expected_state,"retry must not log, reboot or change state again"
+            Agent.objects.filter(pk=31).update(boot_time=1.0e9)
+            assert go_request("PUT","/api/v3/winupdates/",body,headers=headers)==(200,"ok")
+            deadline=time.monotonic()+5
+            while len(peer.messages)<2 and time.monotonic()<deadline:time.sleep(0.02)
+        assert peer.messages==[{"func":"rebootnow"},{"func":"rebootnow"}],peer.messages
+        assert claim_row()==("published",2)
         count+=1
 
     try:
@@ -156,6 +205,14 @@ def run(seed, go_request, snapshot):
                         cursor.execute("DROP TRIGGER completion_reject_delete ON winupdate_winupdate")
                         cursor.execute("DROP FUNCTION completion_reject_delete()")
                     else:cursor.execute("ALTER TABLE agents_agent DROP CONSTRAINT completion_reject_reboot")
+        if os.environ.get("TRMM_TEST_NATS_URL"):
+            # Definitely unsent (invalid subject): reported, and a retry may claim again.
+            setup_completion("always");bad="update-scan-agent..invalid"
+            Agent.objects.filter(pk=31).update(agent_id=bad)
+            assert go_request("PUT","/api/v3/winupdates/",{"needs_reboot":True},headers=headers)==(503,"Unable to publish the reboot request.")
+            assert claim_row()==("failed",1) and Agent.objects.get(pk=31).needs_reboot
+            assert go_request("PUT","/api/v3/winupdates/",{"needs_reboot":True},headers=headers)[0]==503 and claim_row()==("failed",2)
+            count+=1
         print(f"Windows completion contracts: {count} comparisons passed")
         return count
     finally:

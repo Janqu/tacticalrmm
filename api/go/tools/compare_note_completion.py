@@ -163,8 +163,28 @@ def run(seed, go_request, snapshot):
             actual=callback(body)
             assert actual[0]==400 and state()==before,("malformed completion",body,actual)
             count+=1
-        setup(history=True,marker=False);before=state()
-        assert callback()[0]==501 and state()==before
+        # Legacy (unmarked, Django-produced) history with unset results: adopted
+        # once with Django's first-callback outcome; replays add no second note.
+        setup(history=True,marker=False)
+        client=APIClient();client.credentials(HTTP_AUTHORIZATION=good["Authorization"])
+        with patch.object(Agent,"nats_cmd") as bus,patch("celery.app.task.Task.apply_async") as jobs:
+            response=client.patch(f"/api/v3/100/{subject}/histresult/",payload,format="json")
+        bus.assert_not_called();jobs.assert_not_called()
+        expected=response.status_code,json.loads(response.content) if response.content else None
+        expected_domain=domain()
+        setup(history=True,marker=False)
+        assert callback()==expected and domain()==expected_domain
+        assert_completed()
+        before=state()
+        assert callback()==(200,"ok") and state()==before
+        count+=1
+        # Completed by Django before cutover (results stored, no marker): an
+        # identical replay is acknowledged without a note; a different one conflicts.
+        setup(history=True,marker=False)
+        AgentHistory.objects.filter(pk=100).update(script_results=payload["script_results"])
+        before=state()
+        assert callback()==(200,"ok") and state()==before
+        assert callback({**payload,"script_results":{**payload["script_results"],"stdout":"other"}})[0]==409 and state()==before
         count+=1
         setup(history=True);AgentHistory.objects.filter(pk=100).update(agent_id=32)
         before=state()

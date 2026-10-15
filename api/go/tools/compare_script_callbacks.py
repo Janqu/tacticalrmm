@@ -42,18 +42,18 @@ def run(seed, go_request, snapshot):
     def state():
         return {"base":snapshot(), "history":list(AgentHistory.objects.order_by("id").values()), "agents":list(Agent.objects.order_by("id").values()), "scripts":list(Script.objects.order_by("id").values()), "agent_tokens":list(Token.objects.order_by("key").values())}
 
-    def compare(body, *, deleted=False, method="PATCH", pk=31, auth=None, collector_all_output=False):
+    def compare(body, *, deleted=False, method="PATCH", pk=31, auth=None, collector_all_output=False, kind="script_run"):
         nonlocal count
         auth=headers if auth is None else auth
         path=f"/api/v3/{pk}/{subject}/histresult/"
-        setup(deleted,collector_all_output=collector_all_output)
+        setup(deleted,kind,collector_all_output=collector_all_output)
         client=APIClient();client.credentials(**{"HTTP_"+key.upper().replace("-","_"):value for key,value in auth.items()})
         with patch.object(Agent,"nats_cmd") as bus,patch("celery.app.task.Task.apply_async") as jobs:
             response=client.generic(method,path,json.dumps(body),content_type="application/json")
         bus.assert_not_called();jobs.assert_not_called()
         expected=response.status_code,json.loads(response.content) if response.content else None
         expected_state=state()
-        setup(deleted,collector_all_output=collector_all_output)
+        setup(deleted,kind,collector_all_output=collector_all_output)
         actual=go_request(method,path,body,headers=auth)
         if auth=={"Authorization":"Token "+tokens[34]}:
             assert expected==(404,{"detail":"No AgentHistory matches the given query."}),expected
@@ -87,8 +87,12 @@ def run(seed, go_request, snapshot):
         for field,value in (("agent",32),("script",None),("type","cmd_run"),("username","other"),("custom_field",None),("save_to_agent_note",True),("collector_all_output",True),("time",fixed.isoformat())):
             rejected({**output,field:value})
         rejected(output,status=404,target=other)
-        rejected(output,status=501,kind="task_run")
-        rejected(output,status=501,save_to_agent_note=True)
+        # Task histories use the same script result fields as Django.
+        compare(output,kind="task_run")
+        compare({"results":"  text\n ",**output},kind="task_run")
+        # Unmarked note history whose results are already stored is a completed
+        # Django callback: a different replay conflicts instead of adding a note.
+        rejected(output,status=409,save_to_agent_note=True)
         compare(output,collector_all_output=True)
         # fasthttp rejects an oversized declared length before reading the body.
         # Sending megabytes here instead can race its close and yield BrokenPipe
