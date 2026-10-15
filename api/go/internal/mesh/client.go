@@ -81,8 +81,10 @@ type response struct {
 	Result     string                `json:"result"`
 	Users      []meshUser            `json:"users"`
 	Nodes      map[string][]meshNode `json:"nodes"`
+	Meshes     []meshGroup           `json:"meshes"`
 	Limit      int                   `json:"limit"`
 	Skip       int                   `json:"skip"`
+	Cookie     string                `json:"cookie"`
 }
 
 func (c client) request(ctx context.Context, payload map[string]any) (response, error) {
@@ -132,7 +134,7 @@ func (c client) request(ctx context.Context, payload map[string]any) (response, 
 		}
 		// MeshCentral's successful users response omits responseid. Each call
 		// has its own connection, so the action still identifies that response.
-		usersWithoutID := action == "users" && result.ResponseID == ""
+		usersWithoutID := (action == "users" || action == "meshes") && result.ResponseID == ""
 		if result.Action != action || (result.ResponseID != "meshctrl" && !usersWithoutID) {
 			continue
 		}
@@ -146,7 +148,15 @@ func (c client) request(ctx context.Context, payload map[string]any) (response, 
 			if action == "nodes" && (result.Limit > 0 || result.Skip > 0) {
 				return result, errors.New("MeshCentral paginated node inventories are not supported")
 			}
-		} else if result.Result != "ok" && !(action == "wakedevices" && wakeAcknowledged(result.Result)) {
+		} else if action == "meshes" {
+			if result.Meshes == nil {
+				return result, errors.New("MeshCentral meshes: missing device groups")
+			}
+		} else if action == "getcookie" {
+			if result.Cookie == "" {
+				return result, fmt.Errorf("MeshCentral %s: missing cookie", action)
+			}
+		} else if result.Result != "ok" && !(action == "wakedevices" && wakeAcknowledged(result.Result)) && !(action == "runcommands" && result.Result == "OK") {
 			return result, fmt.Errorf("MeshCentral %s: rejected", action)
 		}
 		return result, nil

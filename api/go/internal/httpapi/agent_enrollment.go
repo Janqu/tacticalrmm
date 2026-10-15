@@ -152,7 +152,7 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
    needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,
    created_by,modified_by,created_time,modified_time)
    VALUES (?,?,?,?,?,?,?,?, '0.1.0', ?, false,false,false,4,30,120,false,false,false,false,'use_global','',?,?,?,?) RETURNING id`,
-			agent.AgentID, agent.Hostname, agent.Site, agent.MonitoringType, agent.Description, agent.MeshNodeID, agent.GoArch, agent.Platform, now, actor, actor, now, now).Scan(&pk).Error; err != nil {
+			agent.AgentID, agent.Hostname, agent.Site, agent.MonitoringType, agent.Description, "", agent.GoArch, agent.Platform, now, actor, actor, now, now).Scan(&pk).Error; err != nil {
 			return err
 		}
 		// Unusable password: agent credentials cannot authenticate a dashboard account.
@@ -196,7 +196,7 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 		}
 		return err
 	}
-	// Enrollment does not dispatch Python jobs. Mesh provisioning and NATS credential
-	// publication must be configured separately before enabling an installed agent.
+	// Native enrollment intentionally creates no Mesh identity. NATS credentials are
+	// published by the native authorization reconciler.
 	return c.JSON(fiber.Map{"pk": pk, "token": token})
 }

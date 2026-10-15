@@ -1244,10 +1244,6 @@ export const defaultServiceOptions = [
     label: "Windows Push Notifications User Service_35b28a",
   },
   {
-    value: "Mesh Agent",
-    label: "Mesh Agent background service",
-  },
-  {
     value: "salt-minion",
     label: "salt-minion",
   },

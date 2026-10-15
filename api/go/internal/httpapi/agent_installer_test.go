@@ -74,7 +74,7 @@ func TestInstallerArgsAreAgentOnlyByDefault(t *testing.T) {
 			t.Fatalf("installer args %q should not expose %q", got, hidden)
 		}
 	}
-	if got := installerUIArgs("https://rmm.example.test"); got != " -m installui -api https://rmm.example.test" {
+	if got := installerUIArgs("https://rmm.example.test"); got != " -m installui -nomesh" {
 		t.Fatalf("installer ui args %q", got)
 	}
 }

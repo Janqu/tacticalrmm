@@ -1,191 +1,235 @@
 <template>
-  <Card style="min-width: 35vw">
-    <q-bar class="bg-transparent text-foreground">
+  <Card class="install-agent-dialog">
+    <q-bar class="install-agent-dialog__bar bg-transparent text-foreground">
       <UserPlus class="h-4 w-4" />
-      <span class="text-base font-semibold tracking-tight">Add an agent</span>
+      <div>
+        <div class="text-base font-semibold tracking-tight">
+          Agent bereitstellen
+        </div>
+        <div class="text-caption text-grey-7">
+          Installationspaket für einen Standort vorbereiten
+        </div>
+      </div>
       <q-space />
       <UiButton variant="ghost" size="icon" aria-label="Close" v-close-popup>
         <X class="h-4 w-4" />
       </UiButton>
     </q-bar>
     <q-separator />
-    <CardHeader>
+    <CardHeader class="q-pa-none">
       <q-form @submit.prevent="addAgent">
-        <CardContent class="q-gutter-sm">
-          <q-select
-            outlined
-            dense
-            options-dense
-            label="Client"
-            v-model="client"
-            :options="client_options"
-            @update:model-value="site = sites[0]"
-          />
-        </CardContent>
-        <CardContent class="q-gutter-sm">
-          <q-select
-            dense
-            options-dense
-            outlined
-            label="Site"
-            v-model="site"
-            :options="sites"
-          />
-        </CardContent>
-        <CardContent>
-          <div class="q-gutter-sm">
-            <q-radio
-              v-model="agentOS"
-              val="windows"
-              label="Windows"
-              @update:model-value="
-                installMethod = 'manual';
-                goarch = GOARCH_AMD64;
-              "
-            />
-            <q-radio
-              v-model="agentOS"
-              val="linux"
-              label="Linux"
-              @update:model-value="
-                installMethod = 'bash';
-                goarch = GOARCH_AMD64;
-              "
-            />
-            <q-radio
-              v-model="agentOS"
-              val="darwin"
-              label="macOS"
-              @update:model-value="
-                installMethod = 'mac';
-                goarch = GOARCH_AMD64;
-              "
-            />
-            <q-radio
-              v-model="agentOS"
-              val="freebsd"
-              label="FreeBSD / OPNsense"
-              @update:model-value="
-                installMethod = 'freebsd';
-                goarch = GOARCH_AMD64;
-              "
-            />
-          </div>
-        </CardContent>
-        <CardContent>
-          <div class="q-gutter-sm">
-            <q-radio
-              v-model="agenttype"
-              val="server"
-              label="Server"
-              @update:model-value="power = false"
-            />
-            <q-radio
-              v-model="agenttype"
-              val="workstation"
-              label="Workstation"
-            />
-          </div>
-        </CardContent>
-        <CardContent>
-          <div class="q-gutter-sm">
-            <q-input
-              v-model.number="expires"
-              dense
-              type="number"
-              filled
-              label="Token expiration (hours)"
-              style="max-width: 200px"
-              stack-label
-            />
-          </div>
-        </CardContent>
-        <CardContent v-show="agentOS === 'windows'">
-          <div class="q-gutter-sm">
-            <q-checkbox v-model="rdp" dense label="Enable RDP" />
-            <Tooltip :content="&quot;Enable ICMP echo requests in the local firewall&quot;">
-              <template #trigger>
-              <q-checkbox v-model="ping" dense label="Enable Ping" />
-              </template>
-            </Tooltip>
-            <q-checkbox
-              v-model="power"
-              dense
-              v-show="agenttype === 'workstation'"
-              label="Disable sleep/hibernate"
-            />
-          </div>
-        </CardContent>
-        <CardContent>
-          Arch
-          <div class="q-gutter-sm">
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_AMD64"
-              label="64 bit"
-              v-show="
-                agentOS === 'windows' ||
-                agentOS === 'linux' ||
-                agentOS === 'freebsd'
-              "
-            />
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_AMD64"
-              label="Intel 64 bit"
-              v-show="agentOS === 'darwin'"
-            />
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_i386"
-              label="32 bit"
-              v-show="agentOS !== 'darwin' && agentOS !== 'freebsd'"
-            />
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_ARM64"
-              label="ARM 64 bit"
-              v-show="agentOS === 'linux'"
-            />
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_ARM64"
-              label="Apple Silicon (M-Series)"
-              v-show="agentOS === 'darwin'"
-            />
-            <q-radio
-              v-model="goarch"
-              :val="GOARCH_ARM32"
-              label="ARM 32 bit"
-              v-show="agentOS === 'linux'"
-            />
-          </div>
-        </CardContent>
-        <CardFooter>
-          Installation Method
-          <div class="q-gutter-sm">
-            <q-radio
-              v-model="installMethod"
-              val="manual"
-              v-show="agentOS === 'windows'"
-              label="Standard EXE"
-            />
-            <q-radio
-              v-model="installMethod"
-              val="powershell"
-              v-show="agentOS === 'windows'"
-              label="Powershell"
-            />
-            <q-radio
-              v-model="installMethod"
-              val="exe"
-              v-show="agentOS === 'windows'"
-              label="Generated EXE"
-            />
-          </div>
-        </CardFooter>
-        <CardFooter class="q-px-md q-py-md justify-end">
-          <UiButton variant="brand" type="submit">
+        <div class="install-agent-dialog__body">
+          <section class="install-section">
+            <div class="install-section__heading">
+              <span class="install-section__step">1</span>
+              <div>
+                <strong>Ziel</strong><small>Kunde und Standort auswählen</small>
+              </div>
+            </div>
+            <div class="install-grid install-grid--two">
+              <q-select
+                outlined
+                dense
+                options-dense
+                label="Kunde"
+                v-model="client"
+                :options="client_options"
+                @update:model-value="site = sites[0]"
+              />
+              <q-select
+                dense
+                options-dense
+                outlined
+                label="Standort"
+                v-model="site"
+                :options="sites"
+              />
+            </div>
+          </section>
+
+          <section class="install-section">
+            <div class="install-section__heading">
+              <span class="install-section__step">2</span>
+              <div>
+                <strong>System</strong
+                ><small>Plattform und Gerätetyp festlegen</small>
+              </div>
+            </div>
+            <div class="install-grid install-grid--four install-choices">
+              <q-radio
+                v-model="agentOS"
+                val="windows"
+                label="Windows"
+                @update:model-value="
+                  installMethod = 'manual';
+                  goarch = GOARCH_AMD64;
+                "
+              />
+              <q-radio
+                v-model="agentOS"
+                val="linux"
+                label="Linux"
+                @update:model-value="
+                  installMethod = 'bash';
+                  goarch = GOARCH_AMD64;
+                "
+              />
+              <q-radio
+                v-model="agentOS"
+                val="darwin"
+                label="macOS"
+                @update:model-value="
+                  installMethod = 'mac';
+                  goarch = GOARCH_AMD64;
+                "
+              />
+              <q-radio
+                v-model="agentOS"
+                val="freebsd"
+                label="FreeBSD / OPNsense"
+                @update:model-value="
+                  installMethod = 'freebsd';
+                  goarch = GOARCH_AMD64;
+                "
+              />
+            </div>
+            <div class="install-grid install-grid--two install-choices q-mt-sm">
+              <q-radio
+                v-model="agenttype"
+                val="server"
+                label="Server"
+                @update:model-value="power = false"
+              />
+              <q-radio
+                v-model="agenttype"
+                val="workstation"
+                label="Arbeitsplatz"
+              />
+            </div>
+          </section>
+
+          <section class="install-section">
+            <div class="install-section__heading">
+              <span class="install-section__step">3</span>
+              <div>
+                <strong>Konfiguration</strong
+                ><small>Architektur, Laufzeit und Windows-Optionen</small>
+              </div>
+            </div>
+            <div class="install-grid install-grid--two install-config">
+              <div>
+                <div class="install-label">Architektur</div>
+                <div class="install-choices install-choices--compact">
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_AMD64"
+                    label="64 Bit"
+                    v-show="
+                      agentOS === 'windows' ||
+                      agentOS === 'linux' ||
+                      agentOS === 'freebsd'
+                    "
+                  />
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_AMD64"
+                    label="Intel 64 Bit"
+                    v-show="agentOS === 'darwin'"
+                  />
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_i386"
+                    label="32 Bit"
+                    v-show="agentOS !== 'darwin' && agentOS !== 'freebsd'"
+                  />
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_ARM64"
+                    label="ARM 64 Bit"
+                    v-show="agentOS === 'linux'"
+                  />
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_ARM64"
+                    label="Apple Silicon"
+                    v-show="agentOS === 'darwin'"
+                  />
+                  <q-radio
+                    v-model="goarch"
+                    :val="GOARCH_ARM32"
+                    label="ARM 32 Bit"
+                    v-show="agentOS === 'linux'"
+                  />
+                </div>
+              </div>
+              <q-input
+                v-model.number="expires"
+                dense
+                type="number"
+                outlined
+                label="Token-Gültigkeit (Stunden)"
+                min="1"
+                max="168"
+                hint="Empfohlen: 24 Stunden"
+              />
+            </div>
+            <div v-show="agentOS === 'windows'" class="install-options q-mt-md">
+              <q-checkbox v-model="rdp" dense label="RDP aktivieren" />
+              <Tooltip
+                :content="'Enable ICMP echo requests in the local firewall'"
+              >
+                <template #trigger>
+                  <q-checkbox v-model="ping" dense label="Ping erlauben" />
+                </template>
+              </Tooltip>
+              <q-checkbox
+                v-model="power"
+                dense
+                v-show="agenttype === 'workstation'"
+                label="Energiesparmodus deaktivieren"
+              />
+            </div>
+          </section>
+
+          <section class="install-section">
+            <div class="install-section__heading">
+              <span class="install-section__step">4</span>
+              <div>
+                <strong>Installationsmethode</strong
+                ><small>Wie soll der Agent bereitgestellt werden?</small>
+              </div>
+            </div>
+            <div class="install-grid install-grid--three install-choices">
+              <q-radio
+                v-model="installMethod"
+                val="manual"
+                v-show="agentOS === 'windows'"
+                label="Setup + Token"
+              />
+              <q-radio
+                v-model="installMethod"
+                val="powershell"
+                v-show="agentOS === 'windows'"
+                label="PowerShell"
+              />
+              <q-radio
+                v-model="installMethod"
+                val="exe"
+                v-show="agentOS === 'windows'"
+                label="Generierte EXE"
+              />
+            </div>
+          </section>
+        </div>
+        <CardFooter class="install-agent-dialog__footer justify-end">
+          <UiButton variant="ghost" type="button" v-close-popup
+            >Abbrechen</UiButton
+          >
+          <UiButton
+            variant="brand"
+            type="submit"
+            :disabled="loading || !client || !site"
+          >
             <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
             <span>{{ installButtonText }}</span>
           </UiButton>
@@ -211,7 +255,6 @@ import {
   GOARCH_ARM64,
   GOARCH_ARM32,
 } from "@/constants/constants";
-import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
 
@@ -219,8 +262,15 @@ export default {
   name: "InstallAgent",
   mixins: [mixins],
   components: {
- CardHeader, CardContent, CardFooter, AgentDownload, UiButton, UserPlus, X, Loader2 ,
-    Tooltip,},
+    CardHeader,
+    CardFooter,
+    AgentDownload,
+    UiButton,
+    UserPlus,
+    X,
+    Loader2,
+    Tooltip,
+  },
   props: {
     sitepk: Number,
   },
@@ -395,22 +445,22 @@ export default {
       let text;
       switch (this.installMethod) {
         case "exe":
-          text = "Generate and download exe";
+          text = "EXE erstellen und herunterladen";
           break;
         case "powershell":
-          text = "Download powershell script";
+          text = "PowerShell-Skript herunterladen";
           break;
         case "manual":
-          text = "Show installation instructions";
+          text = "Installations-Token erstellen";
           break;
         case "bash":
-          text = "Download linux install script";
+          text = "Linux-Skript herunterladen";
           break;
         case "freebsd":
-          text = "Download FreeBSD/OPNsense install script";
+          text = "FreeBSD-Skript herunterladen";
           break;
         case "mac":
-          text = "Show installation instructions";
+          text = "Installationsanleitung anzeigen";
           break;
       }
 
@@ -422,3 +472,139 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.install-agent-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-width: 760px;
+  max-height: min(900px, calc(100vh - 32px));
+  overflow: hidden;
+}
+
+.install-agent-dialog__bar {
+  min-height: 64px;
+  gap: 12px;
+  padding: 0 20px;
+}
+
+.install-agent-dialog__body {
+  max-height: calc(100vh - 178px);
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.install-section + .install-section {
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+
+.install-section__heading {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.install-section__heading strong,
+.install-section__heading small {
+  display: block;
+}
+
+.install-section__heading small {
+  color: var(--q-grey-7);
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 1px;
+}
+
+.install-section__step {
+  align-items: center;
+  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  border-radius: 999px;
+  color: var(--q-primary);
+  display: inline-flex;
+  flex: 0 0 28px;
+  font-size: 12px;
+  font-weight: 700;
+  height: 28px;
+  justify-content: center;
+}
+
+.install-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.install-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.install-grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.install-grid--four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.install-choices :deep(.q-radio) {
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 10px;
+  margin: 0;
+  min-height: 44px;
+  padding: 5px 10px 5px 7px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.install-choices :deep(.q-radio[aria-checked="true"]) {
+  background: color-mix(in srgb, var(--q-primary) 8%, transparent);
+  border-color: color-mix(in srgb, var(--q-primary) 55%, transparent);
+}
+
+.install-choices--compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.install-choices--compact :deep(.q-radio) {
+  min-height: 40px;
+}
+
+.install-label {
+  color: var(--q-grey-7);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+
+.install-options {
+  align-items: center;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 10px 12px;
+}
+
+.install-agent-dialog__footer {
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  gap: 8px;
+  padding: 14px 20px;
+}
+
+@media (max-width: 700px) {
+  .install-agent-dialog__body {
+    padding: 16px;
+  }
+  .install-grid--two,
+  .install-grid--three,
+  .install-grid--four {
+    grid-template-columns: 1fr;
+  }
+  .install-config {
+    gap: 16px;
+  }
+}
+</style>

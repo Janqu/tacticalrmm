@@ -1,9 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
 	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
@@ -13,15 +14,21 @@ import (
 func (s *Server) registerAgentMeshCentral(app *fiber.App) {
 	app.Get("/agents/:agent_id/meshcentral/", s.authenticate, s.agentMeshURLs)
 	app.Post("/agents/:agent_id/meshcentral/recover/", s.authenticate, s.agentMeshRecover)
+	// agents/urls.py maps both paths to AgentMeshCentral (GET urls, POST recover).
+	app.Post("/agents/:agent_id/meshcentral/", s.authenticate, s.agentMeshRecover)
+	app.Get("/agents/:agent_id/meshcentral/recover/", s.authenticate, s.agentMeshURLs)
 }
 
 type meshAgentRow struct {
-	AgentID    string `gorm:"column:agent_id"`
-	Hostname   string `gorm:"column:hostname"`
-	MeshNodeID string `gorm:"column:mesh_node_id"`
-	Client     string `gorm:"column:client"`
-	Site       string `gorm:"column:site"`
-	Status     string `gorm:"column:status"`
+	AgentID    string          `gorm:"column:agent_id"`
+	Hostname   string          `gorm:"column:hostname"`
+	MeshNodeID string          `gorm:"column:mesh_node_id"`
+	Plat       string          `gorm:"column:plat"`
+	Client     string          `gorm:"column:client"`
+	Site       string          `gorm:"column:site"`
+	Status     string          `gorm:"column:status"`
+	MeshHealth json.RawMessage `gorm:"column:mesh_health"`
+	RemoteCtrl json.RawMessage `gorm:"column:remote_control"`
 }
 
 type meshCoreSettings struct {
@@ -31,7 +38,7 @@ type meshCoreSettings struct {
 	SyncMeshWithTRMM bool   `gorm:"column:sync_mesh_with_trmm"`
 }
 
-func (s *Server) meshAgent(c fiber.Ctx) (meshAgentRow, error) {
+func (s *Server) meshAgent(c fiber.Ctx, requireNode bool) (meshAgentRow, error) {
 	var agent meshAgentRow
 	id, err := agentID(c)
 	if err != nil {
@@ -47,22 +54,44 @@ func (s *Server) meshAgent(c fiber.Ctx) (meshAgentRow, error) {
 	err = db.Table("agents_agent a").
 		Joins("JOIN clients_site s ON s.id = a.site_id").
 		Joins("JOIN clients_client cl ON cl.id = s.client_id").
-		Select("a.agent_id,a.hostname,a.mesh_node_id,cl.name AS client,s.name AS site,'' AS status").
+		Select("a.agent_id,a.hostname,a.mesh_node_id,COALESCE(a.plat,'') AS plat,cl.name AS client,s.name AS site,'' AS status,a.mesh_health,a.remote_control").
 		Where("a.agent_id = ?", id).
 		Take(&agent).Error
 	if err != nil {
 		return agent, lookupError(err, "Agent")
 	}
-	if strings.TrimSpace(agent.MeshNodeID) == "" {
+	if requireNode && strings.TrimSpace(agent.MeshNodeID) == "" {
 		return agent, fiber.NewError(400, "Missing mesh node id")
 	}
 	return agent, nil
 }
 
 func (s *Server) agentMeshURLs(c fiber.Ctx) error {
-	agent, err := s.meshAgent(c)
+	agent, err := s.meshAgent(c, false)
 	if err != nil {
 		return err
+	}
+	node, nodeErr := mesh.NodeID(agent.MeshNodeID)
+	resp := fiber.Map{
+		"hostname":        agent.Hostname,
+		"control":         "",
+		"terminal":        "",
+		"file":            "",
+		"status":          agent.Status,
+		"client":          agent.Client,
+		"site":            agent.Site,
+		"plat":            agent.Plat,
+		"mesh_available":  nodeErr == nil,
+		"remote_provider": "go_agent",
+	}
+	if len(agent.MeshHealth) > 0 {
+		resp["mesh_health"] = agent.MeshHealth
+	}
+	if len(agent.RemoteCtrl) > 0 {
+		resp["remote_control"] = agent.RemoteCtrl
+	}
+	if nodeErr != nil {
+		return c.JSON(resp)
 	}
 	var core meshCoreSettings
 	if err := s.DB.WithContext(c.Context()).Table("core_coresettings").Order("id").Take(&core).Error; err != nil {
@@ -78,7 +107,7 @@ func (s *Server) agentMeshURLs(c fiber.Ctx) error {
 		return fiber.NewError(503, "MeshCentral login token could not be created.")
 	}
 	base := strings.TrimRight(core.MeshSite, "/")
-	prefix := base + "/?login=" + token + "&gotonode=" + agent.MeshNodeID
+	prefix := base + "/?login=" + token + "&gotonode=" + node
 	username := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{
 		Username:   username,
@@ -91,28 +120,27 @@ func (s *Server) agentMeshURLs(c fiber.Ctx) error {
 	}); err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{
-		"hostname": agent.Hostname,
-		"control":  prefix + "&viewmode=11&hide=31",
-		"terminal": prefix + "&viewmode=12&hide=31",
-		"file":     prefix + "&viewmode=13&hide=31",
-		"status":   agent.Status,
-		"client":   agent.Client,
-		"site":     agent.Site,
-	})
+	resp["control"] = prefix + "&viewmode=11&hide=31"
+	resp["terminal"] = prefix + "&viewmode=12&hide=31"
+	resp["file"] = prefix + "&viewmode=13&hide=31"
+	resp["remote_provider"] = "meshcentral"
+	return c.JSON(resp)
 }
 
 func (s *Server) agentMeshRecover(c fiber.Ctx) error {
-	agent, err := s.meshAgent(c)
+	agent, err := s.meshAgent(c, false)
 	if err != nil {
 		return err
 	}
 	if s.NATS == nil {
-		return fiber.NewError(501, "Agent messaging is not configured.")
+		return offlineRecoveryResponse(c)
 	}
-	reply, err := s.NATS.Request(c.Context(), agent.AgentID, map[string]any{"func": "recover", "payload": map[string]string{"mode": "mesh"}}, 90*time.Second)
-	if err != nil || pyStr(reply) != "ok" {
-		return fiber.NewError(400, "Unable to contact the agent")
+	err = s.requestAgentRestart(c.Context(), agent.AgentID)
+	if errors.Is(err, errAgentRecoveryOffline) {
+		return offlineRecoveryResponse(c)
 	}
-	return c.JSON("Repaired mesh agent on " + agent.Hostname)
+	if err != nil {
+		return c.Status(502).JSON(fiber.Map{"status": "recovery_not_confirmed"})
+	}
+	return c.JSON("Restarted agent on " + agent.Hostname)
 }

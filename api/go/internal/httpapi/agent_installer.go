@@ -127,8 +127,8 @@ func installerArgs(api, token string) string {
 	return fmt.Sprintf(" -m install -nomesh -api %s -auth %s", api, token)
 }
 
-func installerUIArgs(api string) string {
-	return fmt.Sprintf(" -m installui -api %s", api)
+func installerUIArgs(string) string {
+	return " -m installui -nomesh"
 }
 
 func (s *Server) agentInstaller(c fiber.Ctx) error {

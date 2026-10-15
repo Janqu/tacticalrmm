@@ -519,96 +519,6 @@
                   />
                 </CardContent>
               </q-tab-panel>
-                <!-- meshcentral -->             <q-tab-panel name="meshcentral">
-                <div class="text-subtitle2">MeshCentral Settings</div>
-                <q-separator />
-                <CardContent class="row" v-if="!hosted">
-                  <div class="col-4">Username:</div>
-                  <div class="col-2"></div>
-                  <q-input
-                    dense
-                    outlined
-                    v-model="settings.mesh_username"
-                    class="col-6"
-                    :rules="[
-                      (val) =>
-                        (val == val.toLowerCase() &&
-                          val != val.toUpperCase()) ||
-                        'Username must be all lowercase',
-                    ]"
-                  />
-                </CardContent>
-                <CardContent class="row" v-if="!hosted">
-                  <div class="col-4">Mesh Site:</div>
-                  <div class="col-2"></div>
-                  <q-input
-                    dense
-                    outlined
-                    v-model="settings.mesh_site"
-                    class="col-6"
-                  />
-                </CardContent>
-                <CardContent class="row" v-if="!hosted">
-                  <div class="col-4">Mesh Token:</div>
-                  <div class="col-2"></div>
-                  <q-input
-                    dense
-                    outlined
-                    v-model="settings.mesh_token"
-                    class="col-6"
-                  />
-                </CardContent>
-                <CardContent class="row" v-if="!hosted">
-                  <div class="col-4">Mesh Device Group Name:</div>
-                  <div class="col-2"></div>
-                  <q-input
-                    dense
-                    outlined
-                    v-model="settings.mesh_device_group"
-                    class="col-6"
-                  />
-                </CardContent>
-                <CardContent class="row" v-if="!hosted">
-                  <div class="col-4 flex items-center">
-                    Sync Mesh Perms with TRMM:
-                    <Tooltip>
-                      <template #trigger>
-                      <Info class="h-4 w-4 cursor-pointer" right
-                       />
-                      </template>
-                    </Tooltip>
-                  </div>
-                  <div class="col-2"></div>
-                  <q-checkbox
-                    dense
-                    :model-value="settings.sync_mesh_with_trmm"
-                    @update:model-value="confirmSyncChange"
-                    class="col-6"
-                  />
-                </CardContent>
-
-                <CardContent class="row items-center">
-                  <div class="col-4 flex items-center">
-                    Company Name:
-                    <Tooltip>
-                      <template #trigger>
-                      <Info class="h-4 w-4 q-ml-sm cursor-pointer" />
-                      </template>
-                    </Tooltip>
-                  </div>
-
-                  <div class="col-2"></div>
-
-                  <q-input
-                    dense
-                    outlined
-                    v-model="settings.mesh_company_name"
-                    class="col-6"
-                  >
-                  </q-input>
-                </CardContent>
-              </q-tab-panel>
-
                 <!-- custom fields -->             <q-tab-panel name="customfields">
                 <CustomFields />
               </q-tab-panel>
@@ -806,7 +716,6 @@
                 tab === 'general' ||
                 tab === 'emailalerts' ||
                 tab === 'smsalerts' ||
-                tab === 'meshcentral' ||
                 tab === 'retention'
               "
               variant="brand"
@@ -851,7 +760,6 @@ import {
   Trash2,
   Mail,
   MessageSquare,
-  Server,
   ListTree,
   Key,
   Link as LinkIcon,
@@ -908,7 +816,6 @@ export default {
     Trash2,
     Mail,
     MessageSquare,
-    Server,
     ListTree,
     Key,
     LinkIcon,
@@ -951,7 +858,6 @@ export default {
         { value: "general", label: "General", icon: Settings },
         { value: "emailalerts", label: "Email Alerts", icon: Mail },
         { value: "smsalerts", label: "SMS Alerts", icon: MessageSquare },
-        { value: "meshcentral", label: "MeshCentral", icon: Server },
         { value: "customfields", label: "Custom Fields", icon: ListTree },
         { value: "keystore", label: "Key Store", icon: Key },
         { value: "urlactions", label: "URL Actions", icon: LinkIcon },
@@ -1040,19 +946,6 @@ export default {
           value: template.id,
         }));
       });
-    },
-    confirmSyncChange(newValue) {
-      this.$q
-        .dialog({
-          title: "Are you sure?",
-          message:
-            "This operation may take several minutes to complete in the background and can be very CPU/disk intensive, depending on your hardware and number of agents. Please allow time for the sync to fully complete.",
-          ok: { label: "Yes", color: "primary" },
-          cancel: { label: "No", color: "negative" },
-        })
-        .onOk(() => {
-          this.settings.sync_mesh_with_trmm = newValue;
-        });
     },
     showResetPatchPolicy() {
       this.$q.dialog({

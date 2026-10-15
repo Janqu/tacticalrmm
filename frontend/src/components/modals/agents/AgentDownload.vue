@@ -2,7 +2,7 @@
   <Card style="min-width: 70vw">
     <CardHeader class="row">
       <CardFooter class="justify-start">
-        <div class="text-h6">Installation Instructions</div>
+        <div class="text-h6">Agent installieren</div>
       </CardFooter>
       <div class="flex-1 min-w-0" />
       <CardFooter class="justify-end">
@@ -11,8 +11,8 @@
     </CardHeader>
     <CardFooter>
       <p v-if="info.plat === 'windows'" class="text-subtitle1">
-        Download the installer, start it as administrator and paste the token below into the installer UI.
-        The command is available for scripted installs.
+        1. Signierten Agent herunterladen und als Administrator starten.<br />
+        2. Diesen Installations-Token in das Agent-Setup einfügen.
       </p>
       <p v-else-if="info.plat === 'darwin'" class="text-subtitle1">
         Run the following command from a terminal
@@ -24,10 +24,11 @@
         <UiButton variant="ghost" @click="copyValueToClip(info.data.cmd)"><Copy class="h-4 w-4" />Copy to clipboard</UiButton>
       </p>
       <p v-if="info.data.token">
+        <strong>Installations-Token</strong>
         <q-field outlined :color="$q.dark.isActive ? 'white' : 'black'">
           <code>{{ info.data.token }}</code>
         </q-field>
-        <UiButton variant="ghost" @click="copyValueToClip(info.data.token)"><Copy class="h-4 w-4" />Copy token</UiButton>
+        <UiButton variant="default" @click="copyValueToClip(info.data.token)"><Copy class="h-4 w-4" />Token kopieren</UiButton>
       </p>
       <q-expansion-item
         switch-toggle-side
@@ -68,13 +69,11 @@
       </q-expansion-item>
       <br />
       <p v-if="info.plat === 'windows'">
-        Note: The auth token above is valid for
-        {{ info.expires }} hours.<br />The installer executable itself is
-        generic and can be reused for future installations.<br />If the token
-        expires, simply generate a new installation command rather than
-        downloading the installer again.
+        Der Token ist {{ info.expires }} Stunden gültig. Die signierte Agent-EXE
+        ist generisch und kann wiederverwendet werden; nach Ablauf genügt ein
+        neuer Token.
       </p>
-      <UiButton variant="default" v-if="info.plat === 'windows'" type="a" :href="info.data.url">Download Agent</UiButton>
+      <UiButton variant="default" v-if="info.plat === 'windows'" type="a" :href="info.data.url">Signierten Agent herunterladen</UiButton>
     </CardFooter>
   </Card>
 </template>
