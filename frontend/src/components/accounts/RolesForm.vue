@@ -33,6 +33,13 @@
             </div>
           </CardContent>
 
+          <div class="text-subtitle2">Mobile Geräte</div>
+          <Separator />
+          <CardContent class="row">
+            <q-checkbox v-model="localRole.can_view_mdm" label="Mobile Geräte und Protokolle ansehen" />
+            <q-checkbox v-model="localRole.can_manage_mdm" label="Mobile Geräte vormerken und bearbeiten" />
+          </CardContent>
+
           <div class="text-subtitle2">Reporting</div>
           <Separator />
           <CardContent class="row">
@@ -85,7 +92,7 @@
               />
               <q-checkbox
                 v-model="localRole.can_use_mesh"
-                label="Use MeshCentral"
+                label="Use Native Remote Control"
               />
               <q-checkbox
                 v-model="localRole.can_uninstall_agents"
@@ -402,6 +409,10 @@
                 v-model="localRole.can_manage_winsvcs"
                 label="Manage Windows Services"
               />
+              <q-checkbox
+                v-model="localRole.can_manage_usb"
+                label="USB-Geräte anzeigen und sperren"
+              />
             </div>
           </CardContent>
 
@@ -487,6 +498,8 @@ Separator,TacticalDropdown, UiButton, ShieldCheck, X, Loader2 },
       : ref({
           name: "",
           is_superuser: false,
+          can_view_mdm: false,
+          can_manage_mdm: false,
           // agent perms
           can_list_agents: false,
           can_recover_agents: false,
@@ -503,6 +516,7 @@ Separator,TacticalDropdown, UiButton, ShieldCheck, X, Loader2 },
           can_run_scripts: false,
           can_run_bulk: false,
           can_manage_winsvcs: false,
+          can_manage_usb: false,
           can_list_agent_history: false,
           can_send_wol: false,
           // software perms

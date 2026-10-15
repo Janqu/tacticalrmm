@@ -49,6 +49,7 @@ func TestPushTransport(t *testing.T) {
 	}
 	var mu sync.Mutex
 	mode := "ok"
+	expectedScope := "https://www.googleapis.com/auth/firebase.messaging"
 	oauthCalls := 0
 	sendCalls := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +85,7 @@ func TestPushTransport(t *testing.T) {
 			if err := json.Unmarshal(encoded, &claims); err != nil {
 				t.Error(err)
 			}
-			if claims["iss"] != credentials["client_email"] || claims["scope"] != "https://www.googleapis.com/auth/firebase.messaging" || claims["aud"] != sender.tokenURL || claims["exp"].(float64)-claims["iat"].(float64) != 3600 {
+			if claims["iss"] != credentials["client_email"] || claims["scope"] != expectedScope || claims["aud"] != sender.tokenURL || claims["exp"].(float64)-claims["iat"].(float64) != 3600 {
 				t.Errorf("JWT claims invalid")
 			}
 			fmt.Fprint(w, `{"access_token":"mock-bearer","expires_in":3600,"token_type":"Bearer"}`)
@@ -173,9 +174,29 @@ func TestPushTransport(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "device-token") {
 		t.Fatal("request cancellation leaked token", err)
 	}
+	android, err := NewAndroidClient(path)
+	if err != nil || android == nil {
+		t.Fatal("Android credential load failed", err)
+	}
+	if android.baseURL != "https://androidmanagement.googleapis.com/v1/" {
+		t.Fatal("unexpected Android endpoint")
+	}
+	mu.Lock()
+	expectedScope = "https://www.googleapis.com/auth/androidmanagement"
+	mu.Unlock()
+	android.account.client, android.account.tokenURL = server.Client(), server.URL+"/token"
+	if _, err := android.account.oauthToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPushCredentialsDisabledAndInvalid(t *testing.T) {
+	if client, err := NewAndroidClient(""); client != nil || err != nil {
+		t.Fatal("blank Android config must disable connector")
+	}
+	if client, err := NewAndroidClient(filepath.Join(t.TempDir(), "absent.json")); client != nil || err == nil {
+		t.Fatal("configured missing Android credentials must fail closed")
+	}
 	for _, path := range []string{"", filepath.Join(t.TempDir(), "absent.json")} {
 		sender, err := NewPushSender(path)
 		if err != nil || sender != nil {

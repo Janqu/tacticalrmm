@@ -1,0 +1,12 @@
+# Optional Android Enterprise pilot. Credentials stay in a read-only server file.
+services:
+  api:
+    environment:
+      QDT_ANDROID_CREDENTIALS_FILE: /run/qdt-rmm/android-service-account.json
+    volumes:
+      - type: bind
+        source: ${QDT_ANDROID_CREDENTIALS_SOURCE:?Set the Android service-account JSON path}
+        target: /run/qdt-rmm/android-service-account.json
+        read_only: true
+        bind:
+          create_host_path: false

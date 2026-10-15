@@ -4,6 +4,9 @@ import "time"
 
 // Role maps accounts.Role, including its audit fields and permission flags.
 type Role struct {
+	CanViewMDM                  bool       `gorm:"column:can_view_mdm" json:"can_view_mdm"`
+	CanManageMDM                bool       `gorm:"column:can_manage_mdm" json:"can_manage_mdm"`
+	CanManageUSB                bool       `gorm:"column:can_manage_usb" json:"can_manage_usb"`
 	ID                          int64      `gorm:"primaryKey" json:"id"`
 	Name                        string     `json:"name"`
 	CreatedBy                   *string    `json:"created_by"`
@@ -85,6 +88,12 @@ func (Role) TableName() string { return "accounts_role" }
 
 func (r *Role) Allows(permission string) bool {
 	switch permission {
+	case "can_view_mdm":
+		return r.CanViewMDM
+	case "can_manage_mdm":
+		return r.CanManageMDM
+	case "can_manage_usb":
+		return r.CanManageUSB
 	case "can_list_agents":
 		return r.CanListAgents
 	case "can_use_mesh":
