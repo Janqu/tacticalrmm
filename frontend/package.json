@@ -17,6 +17,7 @@
     "@pelotech/guacamole-common-js": "1.6.0",
     "@quasar/extras": "1.16.17",
     "@tailwindcss/postcss": "4.3.3",
+    "@tanstack/vue-table": "^8.21.3",
     "@vueuse/core": "11.2.0",
     "@vueuse/integrations": "11.2.0",
     "@vueuse/shared": "11.2.0",

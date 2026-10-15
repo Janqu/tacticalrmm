@@ -3,44 +3,35 @@
     <Card style="width: 60vw; max-width: 90vw; min-height: 40vh">
       <q-bar>
         User Sessions for {{ user.username }}
-        <q-space />
+        <div class="flex-1"></div>
         <Tooltip :content="&quot;Close&quot;">
           <template #trigger>
           <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup ><X class="h-4 w-4" /></UiButton>
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 24}px` }"
-        class="tbl-sticky"
+        row-key="id"
         :rows="sessions"
         :columns="columns"
         :loading="loading"
-        :pagination="{ rowsPerPage: 0, sortBy: 'display', descending: true }"
-        row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        :page-size="0"
+        :page-size-options="[0, 25, 50]"
+        class="px-3 pb-3"
+        empty-message="Keine aktiven Sitzungen"
       >
         <template #top>
-          <q-space />
-          <UiButton variant="destructive" size="sm" @click="removeAllSessions">Remove All Sessions</UiButton>
+          <div class="flex items-center justify-end px-3 pt-3">
+            <UiButton variant="destructive" size="sm" @click="removeAllSessions">Remove All Sessions</UiButton>
+          </div>
         </template>
-        <template #body="props">
-          <q-tr>
-              <!-- rows -->           <td>{{ formatDate(props.row.created) }}</td>
-            <td>{{ formatDate(props.row.expiry) }}</td>
-            <td>
-              <UiButton variant="destructive" size="sm" @click="removeSession(props.row)">Disconnect</UiButton>
-            </td>
-          </q-tr>
+        <template #cell-created="{ row }">{{ formatDate(row.created) }}</template>
+        <template #cell-expiry="{ row }">{{ formatDate(row.expiry) }}</template>
+        <template #cell-action="{ row }">
+          <UiButton variant="destructive" size="sm" @click="removeSession(row)">Disconnect</UiButton>
         </template>
-      </q-table>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -49,7 +40,7 @@
 // composition imports
 import { onMounted, ref } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useDialogPluginComponent, useQuasar, type QTableColumn } from "quasar";
+import { useDialogPluginComponent, useQuasar } from "quasar";
 import { notifySuccess } from "@/utils/notify";
 import { formatDate } from "@/utils/format";
 import {
@@ -62,9 +53,10 @@ import {
 import type { SSOUser } from "@/ee/sso/types/sso";
 import type { AuthToken } from "@/types/accounts";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import UiButton from "@/components/ui/Button.vue";
 
-const columns: QTableColumn[] = [
+const columns = [
   {
     name: "created",
     label: "Created",
@@ -84,7 +76,7 @@ const columns: QTableColumn[] = [
     label: "",
     field: "action",
     align: "left",
-    sortable: true,
+    sortable: false,
   },
 ];
 
