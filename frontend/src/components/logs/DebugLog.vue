@@ -5,105 +5,85 @@
       <div class="flex-1 min-w-0" />
       <UiButton variant="ghost" v-close-popup><X class="h-4 w-4" /><q-tooltip content-class="bg-white text-primary">Close</q-tooltip></UiButton>
     </div>
-    <q-table
-      :table-class="{
-        'table-bgcolor': !$q.dark.isActive,
-        'table-bgcolor-dark': $q.dark.isActive,
-      }"
-      class="tabs-tbl-sticky"
-      :style="{
-        'max-height': tabHeight ? tabHeight : `${$q.screen.height - 33}px`,
-      }"
+    <DataTable
+      dense
       :rows="debugLog"
       :columns="columns"
-      :title="modal ? 'Debug Logs' : ''"
-      :pagination="{ sortBy: 'entry_time', descending: true, rowsPerPage: 0 }"
+      row-key="id"
       :loading="loading"
-      :filter="filter"
-      virtual-scroll
-      dense
-      binary-state-sort
-      :rows-per-page-options="[0]"
+      :filter="filter ?? ''"
+      :page-size="0"
+      :page-size-options="[0, 50, 100]"
+      sort-by="entry_time"
+      descending
     >
-      <template v-slot:top>
-        <UiButton variant="ghost" size="icon" aria-label="refresh" v-if="agent" class="pr-2" @click="getDebugLog"><RefreshCw class="h-4 w-4" /></UiButton>
-        <tactical-dropdown
-          v-if="!agent"
-          class="pr-2"
-          style="width: 250px"
-          v-model="agentFilter"
-          label="Agents Filter"
-          :options="agentOptions"
-          mapOptions
-          outlined
-          clearable
-          filterable
-        />
-        <tactical-dropdown
-          class="pr-2"
-          style="width: 250px"
-          v-model="logTypeFilter"
-          label="Log Type Filter"
-          :options="logTypeOptions"
-          mapOptions
-          outlined
-          clearable
-        />
-        <q-radio
-          v-model="logLevelFilter"
-          :color="dash_info_color"
-          val="info"
-          label="Info"
-        />
-        <q-radio
-          v-model="logLevelFilter"
-          :color="dash_negative_color"
-          val="critical"
-          label="Critical"
-        />
-        <q-radio
-          v-model="logLevelFilter"
-          :color="dash_negative_color"
-          val="error"
-          label="Error"
-        />
-        <q-radio
-          v-model="logLevelFilter"
-          :color="dash_warning_color"
-          val="warning"
-          label="Warning"
-        />
-        <div class="flex-1 min-w-0" />
-        <q-input
-          v-model="filter"
-          outlined
-          label="Search"
-          dense
-          clearable
-          class="pr-2"
+      <template #top>
+        <div class="flex items-center gap-2 pb-2 flex-wrap">
+          <UiButton variant="ghost" size="icon" aria-label="refresh" v-if="agent" class="pr-2" @click="getDebugLog"><RefreshCw class="h-4 w-4" /></UiButton>
+          <tactical-dropdown
+            v-if="!agent"
+            class="pr-2"
+            style="width: 250px"
+            v-model="agentFilter"
+            label="Agents Filter"
+            :options="agentOptions"
+            mapOptions
+            outlined
+            clearable
+            filterable
+          />
+          <tactical-dropdown
+            class="pr-2"
+            style="width: 250px"
+            v-model="logTypeFilter"
+            label="Log Type Filter"
+            :options="logTypeOptions"
+            mapOptions
+            outlined
+            clearable
+          />
+          <q-radio
+            v-model="logLevelFilter"
+            :color="dash_info_color"
+            val="info"
+            label="Info"
+          />
+          <q-radio
+            v-model="logLevelFilter"
+            :color="dash_negative_color"
+            val="critical"
+            label="Critical"
+          />
+          <q-radio
+            v-model="logLevelFilter"
+            :color="dash_negative_color"
+            val="error"
+            label="Error"
+          />
+          <q-radio
+            v-model="logLevelFilter"
+            :color="dash_warning_color"
+            val="warning"
+            label="Warning"
+          />
+          <div class="flex-1 min-w-0" />
+          <Search class="h-4 w-4 text-primary" />
+          <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Debug log durchsuchen" />
+          <export-table-btn :data="debugLog" :columns="columns" />
+        </div>
+        <div
+          v-if="Array.isArray(debugLog) && debugLog.length === 1000"
+          class="flex items-center gap-2 pb-2 text-sm text-warning"
         >
-          <template v-slot:prepend>
-            <Search class="text-primary" />
-          </template>
-        </q-input>
-        <export-table-btn :data="debugLog" :columns="columns" />
+          <AlertTriangle class="h-4 w-4" />
+          Results are limited to 1000 rows.
+        </div>
       </template>
 
-      <template v-slot:top-row>
-        <q-tr v-if="Array.isArray(debugLog) && debugLog.length === 1000">
-          <q-td colspan="100%">
-            <AlertTriangle />
-            Results are limited to 1000 rows.
-          </q-td>
-        </q-tr>
+      <template #cell-entry_time="{ value }">
+        {{ formatDate(value) }}
       </template>
-
-      <template v-slot:body-cell-entry_time="props">
-        <q-td :props="props">
-          {{ formatDate(props.value) }}
-        </q-td>
-      </template>
-    </q-table>
+    </DataTable>
   </Card>
 </template>
 
@@ -119,6 +99,8 @@ import TacticalDropdown from "@/components/ui/TacticalDropdown.vue";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
 import { useDashboardStore, useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Search, AlertTriangle } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -173,9 +155,8 @@ const columns = [
 export default {
   name: "LogModal",
   components: {
-
-
-
+    DataTable,
+    Input,
 
     UiButton,
 

@@ -10,16 +10,36 @@ export function columnValue(column, row) {
 export function toColumnDefs(columns = []) {
   return columns.map((column) => ({
     id: column.name,
-    header: column.label ?? column.name,
+    // An absent label means an empty header, as in Quasar; showing the column
+    // name would print "statusicon" above an icon column.
+    header: column.label ?? "",
     accessorFn: (row) => columnValue(column, row),
-    enableSorting: column.sortable !== false,
+    // Quasar only sorts a column that opts in, so the default is off. Getting
+    // this backwards made icon and checkbox columns sortable.
+    enableSorting: column.sortable === true,
     enableGlobalFilter: column.searchable !== false,
+    // A column may bring its own comparator; Quasar's returns a boolean or a
+    // number, TanStack needs -1/0/1.
+    sortingFn: typeof column.sort === "function" ? comparator(column.sort, column) : undefined,
     meta: {
       align: column.align ?? "left",
       format: column.format,
       column,
     },
   }));
+}
+
+function comparator(sort, column) {
+  return (rowA, rowB) => {
+    const left = columnValue(column, rowA.original);
+    const right = columnValue(column, rowB.original);
+    const result = sort(left, right, rowA.original, rowB.original);
+    if (typeof result === "number") return result;
+    // Quasar's boolean form answers "is a after b"; false must not mean equal,
+    // or the order collapses, so the mirrored call decides the other side.
+    if (result === true) return 1;
+    return sort(right, left, rowB.original, rowA.original) === true ? -1 : 0;
+  };
 }
 
 // Quasar treats 0 as "all rows on one page"; TanStack needs a real page size.

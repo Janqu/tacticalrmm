@@ -22,111 +22,67 @@
       </q-bar>
       <q-separator />
       <CardContent>
-        <q-table
-          style="max-height: 35vh"
-          :table-class="{
-            'table-bgcolor': !$q.dark.isActive,
-            'table-bgcolor-dark': $q.dark.isActive,
-          }"
-          class="tabs-tbl-sticky"
+        <DataTable
+          dense
           :rows="data"
           :columns="columns"
-          v-model:pagination="pagination"
-          :rows-per-page-options="[0]"
           row-key="id"
-          binary-state-sort
-          dense
-          virtual-scroll
           hide-pagination
-          no-data-label="There are no agents in this policy"
+          sort-by="status"
+          empty-message="There are no agents in this policy"
         >
-            <!-- header slots -->         <template v-slot:header-cell-statusicon="props">
-            <q-th auto-width :props="props"></q-th>
+          <template #cell-agent="{ row }">{{ row.hostname }}</template>
+          <template #cell-statusicon="{ row }">
+            <template v-if="row.status === 'passing'">
+              <Tooltip :content="&quot;Passing&quot;">
+                <template #trigger>
+                <CheckCircle2 style="font-size: 1.3rem" />
+                </template>
+              </Tooltip>
+            </template>
+            <template v-else-if="row.status === 'failing'">
+              <Info v-if="row.alert_severity === 'info'" style="font-size: 1.3rem" />
+              <AlertTriangle v-else-if="row.alert_severity === 'warning'" style="font-size: 1.3rem" />
+              <AlertOctagon v-else style="font-size: 1.3rem" />
+            </template>
           </template>
-            <!-- body slots -->         <template v-slot:body="props">
-            <q-tr :props="props">
-                <!-- tds -->               <!-- agent hostname -->             <q-td>{{ props.row.hostname }}</q-td>
-                <!-- status icon -->             <q-td v-if="props.row.status === 'passing'">
-                <Tooltip :content="&quot;Passing&quot;">
-                  <template #trigger>
-                  <CheckCircle2 style="font-size: 1.3rem" />
-                  </template>
-                </Tooltip>
-              </q-td>
-              <q-td v-else-if="props.row.status === 'failing'">
-                <Info v-if="props.row.alert_severity === 'info'" style="font-size: 1.3rem" />
-                <AlertTriangle v-else-if="props.row.alert_severity === 'warning'" style="font-size: 1.3rem" />
-                <AlertOctagon v-else
-                   style="font-size: 1.3rem" />
-              </q-td>
-              <q-td v-else></q-td>
-                <!-- status text -->
-              <q-td v-if="props.row.sync_status === 'syncing'">Synchronization in progress</q-td>
-              <q-td v-else-if="props.row.sync_status === 'syncuncertain'">Synchronization outcome unknown — check agent before retrying</q-td>
-              <q-td v-else-if="props.row.status === 'pending'"
-                >Awaiting First Synchronization</q-td
-              >
-              <q-td v-else-if="props.row.sync_status === 'notsynced'"
-                >Will sync on next agent checkin</q-td
-              >
-              <q-td v-else-if="props.row.sync_status === 'synced'"
-                >Synced with agent</q-td
-              >
-              <q-td v-else-if="props.row.sync_status === 'pendingdeletion'"
-                >Pending deletion on agent</q-td
-              >
-              <q-td v-else-if="props.row.sync_status === 'initial'"
-                >Waiting for task creation on agent</q-td
-              >
-              <q-td v-else></q-td>
-                <!-- more info -->             <q-td v-if="props.row.check_type === 'ping'">
-                <span
-                  style="cursor: pointer; text-decoration: underline"
-                  @click="pingInfo(props.row)"
-                  class="ping-cell text-primary"
-                  >output</span
-                >
-              </q-td>
-              <q-td
-                v-else-if="
-                  props.row.check_type === 'script' ||
-                  props.row.retcode ||
-                  props.row.stdout ||
-                  props.row.stderr
-                "
-              >
-                <span
-                  style="cursor: pointer; text-decoration: underline"
-                  @click="showScriptOutput(props.row)"
-                  class="script-cell text-primary"
-                  >output</span
-                >
-              </q-td>
-              <q-td v-else-if="props.row.check_type === 'eventlog'">
-                <span
-                  style="cursor: pointer; text-decoration: underline"
-                  @click="showEventInfo(props.row)"
-                  class="eventlog-cell text-primary"
-                  >output</span
-                >
-              </q-td>
-              <q-td
-                v-else-if="
-                  props.row.check_type === 'cpuload' ||
-                  props.row.check_type === 'memory'
-                "
-                >{{ props.row.history_info }}</q-td
-              >
-              <q-td v-else-if="props.row.more_info">{{
-                props.row.more_info
-              }}</q-td>
-              <q-td v-else>Awaiting Output</q-td>
-                <!-- last run -->             <q-td>{{
-                props.row.last_run ? formatDate(props.row.last_run) : "Never"
-              }}</q-td>
-            </q-tr>
+          <template #cell-status="{ row }">
+            <template v-if="row.sync_status === 'syncing'">Synchronization in progress</template>
+            <template v-else-if="row.sync_status === 'syncuncertain'">Synchronization outcome unknown — check agent before retrying</template>
+            <template v-else-if="row.status === 'pending'">Awaiting First Synchronization</template>
+            <template v-else-if="row.sync_status === 'notsynced'">Will sync on next agent checkin</template>
+            <template v-else-if="row.sync_status === 'synced'">Synced with agent</template>
+            <template v-else-if="row.sync_status === 'pendingdeletion'">Pending deletion on agent</template>
+            <template v-else-if="row.sync_status === 'initial'">Waiting for task creation on agent</template>
           </template>
-        </q-table>
+          <template #cell-moreinfo="{ row }">
+            <span
+              v-if="row.check_type === 'ping'"
+              style="cursor: pointer; text-decoration: underline"
+              @click="pingInfo(row)"
+              class="ping-cell text-primary"
+              >output</span
+            >
+            <span
+              v-else-if="row.check_type === 'script' || row.retcode || row.stdout || row.stderr"
+              style="cursor: pointer; text-decoration: underline"
+              @click="showScriptOutput(row)"
+              class="script-cell text-primary"
+              >output</span
+            >
+            <span
+              v-else-if="row.check_type === 'eventlog'"
+              style="cursor: pointer; text-decoration: underline"
+              @click="showEventInfo(row)"
+              class="eventlog-cell text-primary"
+              >output</span
+            >
+            <template v-else-if="row.check_type === 'cpuload' || row.check_type === 'memory'">{{ row.history_info }}</template>
+            <template v-else-if="row.more_info">{{ row.more_info }}</template>
+            <template v-else>Awaiting Output</template>
+          </template>
+          <template #cell-datetime="{ row }">{{ row.last_run ? formatDate(row.last_run) : "Never" }}</template>
+        </DataTable>
       </CardContent>
     </Card>
   </q-dialog>
@@ -145,6 +101,7 @@ import UiButton from "@/components/ui/Button.vue";
 import { useConfigStore } from "@/stores";
 import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 
 export default {
   name: "PolicyStatus",
@@ -170,7 +127,7 @@ CheckCircle2,
 
 CardContent,
 Card,UiButton, RefreshCw, X ,
-    Tooltip,},
+    Tooltip, DataTable,},
   emits: ["hide", "ok", "cancel"],
   props: {
     item: {
@@ -205,7 +162,7 @@ Card,UiButton, RefreshCw, X ,
           align: "left",
           sortable: true,
         },
-        { name: "statusicon", align: "left" },
+        { name: "statusicon", label: "", align: "left", sortable: false },
         {
           name: "status",
           label: "Status",
@@ -228,11 +185,6 @@ Card,UiButton, RefreshCw, X ,
           sortable: true,
         },
       ],
-      pagination: {
-        rowsPerPage: 0,
-        sortBy: "status",
-        descending: false,
-      },
     };
   },
   computed: {

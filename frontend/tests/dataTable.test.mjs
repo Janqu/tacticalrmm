@@ -6,16 +6,17 @@ const { toColumnDefs, resolvePageSize, pageSizeLabel, selectedRows, selectionSta
   await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
 const columns = [
-  { name: "hostname", label: "Gerät" },
-  { name: "site", label: "Standort", field: (row) => row.site?.name, align: "left" },
+  { name: "hostname", label: "Gerät", sortable: true },
+  { name: "site", label: "Standort", field: (row) => row.site?.name, align: "left", sortable: true },
   { name: "size", label: "Größe", align: "right", format: (value) => `${value} B` },
   { name: "actions", label: "", sortable: false, searchable: false },
+  { name: "statusicon" },
 ];
 const row = { hostname: "SRV01", site: { name: "Zentrale" }, size: 42 };
 
 test("quasar columns keep their field, alignment and sortability", () => {
   const defs = toColumnDefs(columns);
-  assert.deepEqual(defs.map((d) => d.id), ["hostname", "site", "size", "actions"]);
+  assert.deepEqual(defs.map((d) => d.id), ["hostname", "site", "size", "actions", "statusicon"]);
   assert.equal(defs[0].accessorFn(row), "SRV01");
   // A field function is as valid as a field name, exactly as before.
   assert.equal(defs[1].accessorFn(row), "Zentrale");
@@ -23,6 +24,32 @@ test("quasar columns keep their field, alignment and sortability", () => {
   assert.equal(defs[0].enableSorting, true);
   assert.equal(defs[3].enableSorting, false);
   assert.equal(defs[3].enableGlobalFilter, false);
+  // Sorting is opt-in, as in Quasar: a column without the flag stays unsorted,
+  // which keeps icon and checkbox columns out of the sort.
+  assert.equal(defs[2].enableSorting, false);
+  assert.equal(defs[4].enableSorting, false);
+  // A missing label means an empty header, not the column name.
+  assert.equal(defs[4].header, "");
+});
+
+test("a column comparator survives both of quasar's return shapes", () => {
+  const rows = [{ load: "5" }, { load: "40" }, { load: "7" }];
+  const wrap = (row) => ({ original: row });
+  const numeric = toColumnDefs([
+    { name: "load", label: "Last", sortable: true, sort: (a, b) => parseFloat(a) - parseFloat(b) },
+  ])[0];
+  const sorted = [...rows].sort((a, b) => numeric.sortingFn(wrap(a), wrap(b)));
+  assert.deepEqual(sorted.map((r) => r.load), ["5", "7", "40"], "numbers, not strings");
+
+  // Quasar also allows a boolean comparator; false must not read as equal.
+  const boolean = toColumnDefs([
+    { name: "load", label: "Last", sortable: true, sort: (a, b) => parseFloat(b) < parseFloat(a) },
+  ])[0];
+  const byBool = [...rows].sort((a, b) => boolean.sortingFn(wrap(a), wrap(b)));
+  assert.deepEqual(byBool.map((r) => r.load), ["5", "7", "40"]);
+  assert.equal(boolean.sortingFn(wrap({ load: "5" }), wrap({ load: "5" })), 0, "equal stays equal");
+
+  assert.equal(toColumnDefs([{ name: "plain", sortable: true }])[0].sortingFn, undefined);
 });
 
 test("a page size of zero means every row on one page", () => {

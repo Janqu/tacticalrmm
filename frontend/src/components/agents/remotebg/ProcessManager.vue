@@ -1,22 +1,17 @@
 <template>
-  <q-table
+  <DataTable
     dense
-    :table-class="{
-      'table-bgcolor': !$q.dark.isActive,
-      'table-bgcolor-dark': $q.dark.isActive,
-    }"
-    class="remote-bg-tbl-sticky"
-    :style="{ 'max-height': `${$q.screen.height - 36}px` }"
     :rows="processes"
     :columns="columns"
-    :pagination="{ rowsPerPage: 0, sortBy: 'cpu_percent', descending: true }"
-    :filter="filter"
+    :filter="filter ?? ''"
     row-key="id"
-    binary-state-sort
-    :rows-per-page-options="[0]"
+    :page-size="0"
+    :page-size-options="[0, 50, 100]"
+    sort-by="cpu_percent"
+    descending
     :loading="loading"
   >
-    <template v-slot:top>
+    <template #top>
       <div class="gap-4 flex flex-center items-center">
         <UiButton variant="ghost" v-if="isPolling" @click="stopPoll"><Square class="h-4 w-4" />Stop Live Refresh</UiButton>
         <UiButton variant="ghost" v-else
@@ -60,40 +55,29 @@
 
         <div class="flex-1 min-w-0" />
 
-        <q-input v-model="filter" outlined label="Search" dense clearable>
-          <template v-slot:prepend>
-            <Search />
-          </template>
-        </q-input>
+        <Search class="h-4 w-4" />
+        <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Search processes" />
       </div>
     </template>
-    <template v-slot:body="props">
-      <q-tr :props="props" class="cursor-pointer">
-        <q-menu context-menu auto-close>
-          <q-list dense style="min-width: 200px">
-            <q-item
-              clickable
-              @click="killProcess(props.row.pid, props.row.name)"
-            >
-              <q-item-section side>
-                <Trash2 class="h-3 w-3" />
-              </q-item-section>
-              <q-item-section>End Process</q-item-section>
-            </q-item>
-            <Separator />
-            <q-item clickable>
-              <q-item-section>Close</q-item-section>
-            </q-item>
-          </q-list>
-        </q-menu>
-        <q-td>{{ props.row.name }}</q-td>
-        <q-td>{{ props.row.cpu_percent }}%</q-td>
-        <q-td>{{ bytes2Human(props.row.membytes) }}</q-td>
-        <q-td>{{ props.row.username }}</q-td>
-        <q-td>{{ props.row.pid }}</q-td>
-      </q-tr>
+    <template #row-menu="{ row }">
+      <q-menu context-menu auto-close>
+        <q-list dense style="min-width: 200px">
+          <q-item clickable @click="killProcess(row.pid, row.name)">
+            <q-item-section side>
+              <Trash2 class="h-3 w-3" />
+            </q-item-section>
+            <q-item-section>End Process</q-item-section>
+          </q-item>
+          <Separator />
+          <q-item clickable>
+            <q-item-section>Close</q-item-section>
+          </q-item>
+        </q-list>
+      </q-menu>
     </template>
-  </q-table>
+    <template #cell-cpu_percent="{ row }">{{ row.cpu_percent }}%</template>
+    <template #cell-membytes="{ row }">{{ bytes2Human(row.membytes) }}</template>
+  </DataTable>
 </template>
 
 <script>
@@ -106,6 +90,8 @@ import {
 import { bytes2Human } from "@/utils/format";
 import { notifySuccess } from "@/utils/notify";
 import Separator from "@/components/ui/Separator.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { Cpu, MemoryStick, Search, Trash2 } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
@@ -150,7 +136,8 @@ const columns = [
 
 export default {
   components: {
-
+    DataTable,
+    Input,
 
 
 
