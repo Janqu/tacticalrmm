@@ -4,9 +4,13 @@ package agentbus
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"math"
 	"net"
+	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -25,7 +29,39 @@ var (
 
 const maxReplyBytes = 1 << 20
 
-type Client struct{ URL, User, Password string }
+type Client struct {
+	URL, User, Password                string
+	TLSCAFile, TLSCertFile, TLSKeyFile string
+}
+
+// VerifiedTLS reports whether the broker identity and this client certificate
+// can be verified before a security-sensitive stream is enabled.
+func (c *Client) VerifiedTLS() bool {
+	if c == nil {
+		return false
+	}
+	endpoint, err := url.Parse(c.URL)
+	if err != nil || endpoint.Scheme != "tls" || c.TLSCAFile == "" || c.TLSCertFile == "" || c.TLSKeyFile == "" {
+		return false
+	}
+	caPEM, err := os.ReadFile(c.TLSCAFile)
+	if err != nil {
+		return false
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return false
+	}
+	_, err = tls.LoadX509KeyPair(c.TLSCertFile, c.TLSKeyFile)
+	return err == nil
+}
+
+func (c *Client) tlsOptions() ([]nats.Option, error) {
+	if !c.VerifiedTLS() {
+		return nil, ErrUnavailable
+	}
+	return []nats.Option{nats.RootCAs(c.TLSCAFile), nats.ClientCert(c.TLSCertFile, c.TLSKeyFile)}, nil
+}
 
 // PublishError records whether bytes may have been sent. Ambiguous failures must
 // not be automatically retried: broker acknowledgement is not agent execution.
@@ -167,7 +203,16 @@ func (c *Client) Request(ctx context.Context, subject string, payload map[string
 func (c *Client) connect(ctx context.Context) (*nats.Conn, func() bool, error) {
 	connectCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	dialer := &connectDialer{ctx: connectCtx}
-	nc, err := nats.Connect(c.URL, nats.UserInfo(c.User, c.Password), nats.Timeout(3*time.Second), nats.NoReconnect(), nats.SetCustomDialer(dialer))
+	options := []nats.Option{nats.UserInfo(c.User, c.Password), nats.Timeout(3 * time.Second), nats.NoReconnect(), nats.SetCustomDialer(dialer)}
+	if endpoint, _ := url.Parse(c.URL); endpoint != nil && endpoint.Scheme == "tls" {
+		tlsOptions, err := c.tlsOptions()
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		options = append(options, tlsOptions...)
+	}
+	nc, err := nats.Connect(c.URL, options...)
 	if dialer.stop != nil {
 		dialer.stop()
 	}

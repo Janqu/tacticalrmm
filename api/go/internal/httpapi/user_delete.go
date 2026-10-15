@@ -74,5 +74,8 @@ func (s *Server) deleteUser(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if status == 200 { // the user may be an agent's NATS identity
+		s.reloadNATSAuth(c.Context())
+	}
 	return c.Status(status).JSON(response)
 }

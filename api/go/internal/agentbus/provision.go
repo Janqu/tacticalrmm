@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -40,6 +41,7 @@ type passwordHash struct {
 type Provisioner struct {
 	path, serviceUser, servicePassword string
 	hashes                             map[string]passwordHash
+	reload                             chan chan error
 }
 
 // NewProvisioner configures the atomic NATS authorization include writer.
@@ -47,12 +49,13 @@ func NewProvisioner(path, serviceUser, servicePassword string) (*Provisioner, er
 	if path == "" || serviceUser == "" || servicePassword == "" || len(servicePassword) > 72 {
 		return nil, errors.New("invalid NATS provisioning configuration")
 	}
-	return &Provisioner{path: path, serviceUser: serviceUser, servicePassword: servicePassword, hashes: make(map[string]passwordHash)}, nil
+	return &Provisioner{path: path, serviceUser: serviceUser, servicePassword: servicePassword, hashes: make(map[string]passwordHash), reload: make(chan chan error)}, nil
 }
 
-// Run reconciles every two seconds. Call Sync before starting the broker, then
-// Run in one goroutine; methods must not be called concurrently. The broker must
-// reload the include on replacement. Database failure preserves the last config.
+// Run reconciles every two seconds and on Reload. Call Sync before starting the
+// broker, then Run in one goroutine; Sync must not be called concurrently with
+// Run (Reload is safe). The broker must reload the include on replacement.
+// Database failure preserves the last config.
 func (p *Provisioner) Run(ctx context.Context, db *gorm.DB, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
@@ -63,12 +66,32 @@ func (p *Provisioner) Run(ctx context.Context, db *gorm.DB, logger *slog.Logger)
 		select {
 		case <-ctx.Done():
 			return
+		case reply := <-p.reload:
+			reply <- p.Sync(ctx, db)
 		case <-ticker.C:
 			if err := p.Sync(ctx, db); err != nil && ctx.Err() == nil {
 				// Do not log database errors or credentials from generated configuration.
 				logger.Error("NATS credential synchronization failed")
 			}
 		}
+	}
+}
+
+// Reload synchronizes immediately on the Run goroutine (serialized with the
+// periodic synchronization) and returns its result: reload_nats() after a
+// committed change to which agents may authenticate.
+func (p *Provisioner) Reload(ctx context.Context) error {
+	reply := make(chan error, 1)
+	select {
+	case p.reload <- reply:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-reply:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -95,7 +118,16 @@ func (p *Provisioner) write(credentials []brokerCredential) error {
 		digest := sha256.Sum256([]byte(password))
 		cached, ok := p.hashes[name]
 		if !ok || cached.digest != digest {
-			hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+			// Agent credentials are 160-bit DRF tokens; 64-hex service credentials
+			// are 256-bit random secrets. These are not human passwords.
+			// MinCost avoids a broker-wide reauthentication stall on a 600-agent reload.
+			cost := bcrypt.DefaultCost
+			if (name != p.serviceUser && len(password) == 40) || (name == p.serviceUser && len(password) == 64) {
+				if _, err := hex.DecodeString(password); err == nil {
+					cost = bcrypt.MinCost
+				}
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(password), cost)
 			if err != nil {
 				return brokerUser{}, errors.New("cannot hash NATS credential")
 			}
@@ -126,7 +158,7 @@ func (p *Provisioner) write(credentials []brokerCredential) error {
 		// ponytail: shared unpredictable reply inboxes until telemetry and RPC use
 		// separate subjects; allow_responses would let self-published requests
 		// grant arbitrary cross-agent publication rights.
-		agent.Permissions = &brokerPermissions{Publish: []string{id, "_INBOX.>"}, Subscribe: []string{id}}
+		agent.Permissions = &brokerPermissions{Publish: []string{id, id + ".terminal.*", id + ".remote.*", "_INBOX.>"}, Subscribe: []string{id}}
 		users = append(users, agent)
 	}
 	// NATS config accepts JSON but not Go JSON HTML escapes such as \u003e.

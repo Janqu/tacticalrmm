@@ -57,6 +57,7 @@ func (s *Server) updateAccount(c fiber.Ctx) error {
 	if rootProtected {
 		return c.Status(400).JSON("The root user cannot be modified from the UI")
 	}
+	s.reloadNATSAuth(c.Context()) // is_active/username gate an agent's NATS identity
 	return c.JSON("ok")
 }
 

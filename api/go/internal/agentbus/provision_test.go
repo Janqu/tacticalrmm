@@ -50,7 +50,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	}
 	for _, u := range users[1:] {
 		perm := u.Permissions
-		if len(perm.Publish) != 2 || perm.Publish[0] != u.User || perm.Publish[1] != "_INBOX.>" || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
+		if len(perm.Publish) != 4 || perm.Publish[0] != u.User || perm.Publish[1] != u.User+".terminal.*" || perm.Publish[2] != u.User+".remote.*" || perm.Publish[3] != "_INBOX.>" || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
 			t.Fatal("cross-agent permissions")
 		}
 	}

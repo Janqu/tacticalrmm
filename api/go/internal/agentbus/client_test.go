@@ -3,9 +3,16 @@ package agentbus
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/url"
 	"os"
@@ -17,6 +24,52 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/ugorji/go/codec"
 )
+
+func testTLSFiles(t *testing.T) (string, string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "qdt-test"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ca, cert, keyPath := dir+"/ca.pem", dir+"/client.pem", dir+"/client-key.pem"
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return ca, cert, keyPath
+}
+
+func TestClientVerifiedTLS(t *testing.T) {
+	ca, cert, key := testTLSFiles(t)
+	for _, tc := range []struct {
+		client Client
+		valid  bool
+	}{
+		{Client{URL: "nats://nats:4222", TLSCAFile: ca, TLSCertFile: cert, TLSKeyFile: key}, false},
+		{Client{URL: "tls://nats:4222"}, false},
+		{Client{URL: "tls://nats:4222", TLSCAFile: ca, TLSCertFile: cert, TLSKeyFile: key}, true},
+		{Client{URL: "tls://nats:4222", TLSCAFile: ca, TLSCertFile: cert, TLSKeyFile: key + "-missing"}, false},
+	} {
+		if got := tc.client.VerifiedTLS(); got != tc.valid {
+			t.Fatalf("VerifiedTLS()=%v want %v for %#v", got, tc.valid, tc.client)
+		}
+	}
+}
 
 // Minimal local protocol peer; no real broker, credentials or agents involved.
 func fakePeer(t *testing.T, mode string, reply []byte) (string, <-chan map[string]any) {
