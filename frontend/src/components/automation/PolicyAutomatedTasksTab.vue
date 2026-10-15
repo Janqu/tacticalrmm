@@ -159,6 +159,7 @@ import PolicyStatus from "@/components/automation/modals/PolicyStatus.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import { Smartphone, Mail, Bell, Database, Play, Pencil, Trash2, RefreshCw, Check } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
+import { openDialog } from "@/composables/dialog";
 
 export default {
   components: {
@@ -299,25 +300,19 @@ export default {
         });
     },
     showAddTask() {
-      this.$q
-        .dialog({
-          component: AutomatedTaskForm,
-          componentProps: {
-            parent: { policy: this.selectedPolicy },
-          },
-        })
-        .onOk(this.getTasks);
+      openDialog(AutomatedTaskForm, {
+        componentProps: {
+          parent: { policy: this.selectedPolicy },
+        },
+      }).onOk(this.getTasks);
     },
     showEditTask(task) {
-      this.$q
-        .dialog({
-          component: AutomatedTaskForm,
-          componentProps: {
-            task: task,
-            parent: { policy: this.selectedPolicy },
-          },
-        })
-        .onOk(this.getTasks);
+      openDialog(AutomatedTaskForm, {
+        componentProps: {
+          task: task,
+          parent: { policy: this.selectedPolicy },
+        },
+      }).onOk(this.getTasks);
     },
     showStatus(task) {
       this.$q.dialog({

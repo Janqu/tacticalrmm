@@ -168,6 +168,7 @@ import AlertTemplateForm from "@/components/modals/alerts/AlertTemplateForm.vue"
 import AlertExclusions from "@/components/modals/alerts/AlertExclusions.vue";
 import AlertTemplateRelated from "@/components/modals/alerts/AlertTemplateRelated.vue";
 import { useConfigStore } from "@/stores";
+import { openDialog } from "@/composables/dialog";
 import Card from "@/components/ui/Card.vue";
 import DataTable from "@/components/ui/DataTable.vue";
 import { Power, Server, CheckCheck, ListChecks, Pencil, Trash2, Sliders, Check } from "lucide-vue-next"
@@ -332,26 +333,19 @@ export default {
         });
     },
     showEditTemplateModal(template) {
-      this.$q
-        .dialog({
-          component: AlertTemplateForm,
-          componentProps: {
-            alertTemplate: template,
-          },
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(AlertTemplateForm, {
+        componentProps: {
+          alertTemplate: template,
+        },
+      }).onOk(() => {
+        this.refresh();
+      });
     },
     showAddTemplateModal() {
       this.clearRow();
-      this.$q
-        .dialog({
-          component: AlertTemplateForm,
-        })
-        .onOk(() => {
-          this.refresh();
-        });
+      openDialog(AlertTemplateForm).onOk(() => {
+        this.refresh();
+      });
     },
     showAlertExclusions(template) {
       this.$q

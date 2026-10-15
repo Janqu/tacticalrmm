@@ -144,8 +144,7 @@ export default {
     }
 
     function showInstallSoftwareModal() {
-      $q.dialog({
-        component: InstallSoftware,
+      openDialog(InstallSoftware, {
         componentProps: {
           agent_id: selectedAgent.value,
         },

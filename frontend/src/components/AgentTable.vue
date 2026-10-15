@@ -299,6 +299,7 @@ import { date } from "quasar";
 import EditAgent from "@/components/modals/agents/EditAgent.vue";
 import PendingActions from "@/components/logs/PendingActions.vue";
 import ProxmoxOverview from "@/components/agents/ProxmoxOverview.vue";
+import { openDialog } from "@/composables/dialog";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
 import { runURLAction } from "@/api/core";
 import { runTakeControl, runRemoteBackground } from "@/api/agents";
@@ -557,8 +558,7 @@ export default {
       }, 500);
     },
     showPendingActionsModal(agent) {
-      this.$q.dialog({
-        component: PendingActions,
+      openDialog(PendingActions, {
         componentProps: {
           agent: agent,
         },
@@ -610,17 +610,14 @@ export default {
       }
     },
     showEditAgent(agent_id) {
-      this.$q
-        .dialog({
-          component: EditAgent,
-          componentProps: {
-            agent_id: agent_id,
-          },
-        })
-        .onOk(() => {
-          this.refreshDashboard();
-          useAgentsStore().refreshSummaryTab = true;
-        });
+      openDialog(EditAgent, {
+        componentProps: {
+          agent_id: agent_id,
+        },
+      }).onOk(() => {
+        this.refreshDashboard();
+        useAgentsStore().refreshSummaryTab = true;
+      });
     },
   },
   computed: {

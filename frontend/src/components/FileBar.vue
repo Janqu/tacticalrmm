@@ -466,9 +466,7 @@ export default {
       });
     },
     showPendingActions() {
-      this.$q.dialog({
-        component: PendingActions,
-      });
+      openDialog(PendingActions);
     },
     showDeployments() {
       openDialog(DeploymentTable);

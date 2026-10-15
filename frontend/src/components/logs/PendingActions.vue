@@ -1,105 +1,104 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card class="q-dialog-plugin" style="height: 70vh; min-width: 70vw">
       <div class="flex items-center gap-2 px-4 py-2 min-h-10 text-sm">
-        <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getPendingActions" class="mr-2"><RefreshCw class="h-4 w-4" /></UiButton>
-        {{
-          agent
-            ? `Pending Actions for ${agent.hostname}`
-            : "All Pending Actions"
-        }}
-        <div class="flex-1 min-w-0" />
-        <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-      </div>
-      <DataTable
-        dense
-        :rows="filteredActions"
-        :columns="columns"
-        :visible-columns="visibleColumns"
-        sort-by="status"
-        row-key="id"
-        :page-size="0"
-        :page-size-options="[0, 50, 100]"
-        empty-message="No Pending Actions"
-        :loading="loading"
-        row-class="cursor-pointer"
-      >
-        <template v-slot:top>
+          <UiButton variant="ghost" size="icon" aria-label="refresh" @click="getPendingActions" class="mr-2"><RefreshCw class="h-4 w-4" /></UiButton>
+          {{
+            agent
+              ? `Pending Actions for ${agent.hostname}`
+              : "All Pending Actions"
+          }}
           <div class="flex-1 min-w-0" />
-          <q-btn
-            :label="
-              showCompleted
-                ? `Hide ${completedCount} Completed`
-                : `Show ${completedCount} Completed`
-            "
-            :icon="showCompleted ? 'visibility_off' : 'visibility'"
-            @click="showCompleted = !showCompleted"
-            dense
-            flat
-          />
-        </template>
-
-        <template #row-menu="{ row }">
-          <q-menu context-menu auto-close>
-            <q-list dense>
-              <q-item
-                :disable="
-                  row.status === 'completed' ||
-                  row.action_type === 'agentinstall'
-                "
-                clickable
-                @click="cancelPendingAction(row)"
-              >
-                <q-item-section side>
-                  <Trash2 class="h-3 w-3" />
-                </q-item-section>
-                <q-item-section>Cancel Action</q-item-section>
-              </q-item>
-              <Separator />
-              <q-item clickable v-close-popup>
-                <q-item-section>Close</q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-        </template>
-
-        <template #cell-type="{ row }">
-          <Power v-if="row.action_type === 'schedreboot'" class="h-4 w-4" />
-          <RefreshCw v-else-if="row.action_type === 'agentupdate'" class="h-4 w-4" />
-          <Download v-else-if="row.action_type === 'chocoinstall'" class="h-4 w-4" />
-        </template>
-
-        <template #cell-due="{ row }">
-          <template v-if="row.status !== 'completed'">
-            <span v-if="row.action_type === 'agentupdate'">{{
-              getNextAgentUpdateTime()
-            }}</span>
-            <span v-else>{{
-              row.action_type === "schedreboot"
-                ? formatDate(row.due)
-                : row.due
-            }}</span>
+          <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+        </div>
+        <DataTable
+          dense
+          :rows="filteredActions"
+          :columns="columns"
+          :visible-columns="visibleColumns"
+          sort-by="status"
+          row-key="id"
+          :page-size="0"
+          :page-size-options="[0, 50, 100]"
+          empty-message="No Pending Actions"
+          :loading="loading"
+          row-class="cursor-pointer"
+        >
+          <template v-slot:top>
+            <div class="flex-1 min-w-0" />
+            <q-btn
+              :label="
+                showCompleted
+                  ? `Hide ${completedCount} Completed`
+                  : `Show ${completedCount} Completed`
+              "
+              :icon="showCompleted ? 'visibility_off' : 'visibility'"
+              @click="showCompleted = !showCompleted"
+              dense
+              flat
+            />
           </template>
-          <template v-else>Completed</template>
-        </template>
 
-        <template #cell-details="{ row }">
-          <UiButton
-            v-if="row.action_type === 'chocoinstall' && row.status === 'completed'"
-            variant="default"
-            size="sm"
-            @click="showOutput(row.details.output)"
-          ><Eye class="h-4 w-4" />View output</UiButton>
-        </template>
-      </DataTable>
-    </Card>
-  </q-dialog>
+          <template #row-menu="{ row }">
+            <q-menu context-menu auto-close>
+              <q-list dense>
+                <q-item
+                  :disable="
+                    row.status === 'completed' ||
+                    row.action_type === 'agentinstall'
+                  "
+                  clickable
+                  @click="cancelPendingAction(row)"
+                >
+                  <q-item-section side>
+                    <Trash2 class="h-3 w-3" />
+                  </q-item-section>
+                  <q-item-section>Cancel Action</q-item-section>
+                </q-item>
+                <Separator />
+                <q-item clickable v-close-popup>
+                  <q-item-section>Close</q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </template>
+
+          <template #cell-type="{ row }">
+            <Power v-if="row.action_type === 'schedreboot'" class="h-4 w-4" />
+            <RefreshCw v-else-if="row.action_type === 'agentupdate'" class="h-4 w-4" />
+            <Download v-else-if="row.action_type === 'chocoinstall'" class="h-4 w-4" />
+          </template>
+
+          <template #cell-due="{ row }">
+            <template v-if="row.status !== 'completed'">
+              <span v-if="row.action_type === 'agentupdate'">{{
+                getNextAgentUpdateTime()
+              }}</span>
+              <span v-else>{{
+                row.action_type === "schedreboot"
+                  ? formatDate(row.due)
+                  : row.due
+              }}</span>
+            </template>
+            <template v-else>Completed</template>
+          </template>
+
+          <template #cell-details="{ row }">
+            <UiButton
+              v-if="row.action_type === 'chocoinstall' && row.status === 'completed'"
+              variant="default"
+              size="sm"
+              @click="showOutput(row.details.output)"
+            ><Eye class="h-4 w-4" />View output</UiButton>
+          </template>
+        </DataTable>
+      </Card>
 </template>
 
 <script>
 // composition imports
 import { ref, computed, onMounted } from "vue";
-import { useQuasar, useDialogPluginComponent } from "quasar";
+import { useQuasar } from "quasar";
+import { useDialogComponent, openDialog } from "@/composables/dialog";
 import {
   fetchPendingActions,
   fetchAgentPendingActions,
@@ -108,6 +107,7 @@ import {
 import { getNextAgentUpdateTime } from "@/utils/format";
 import { notifySuccess } from "@/utils/notify";
 import PreDialog from "@/components/ui/PreDialog.vue";
+import AreYouSureDialog from "@/components/ui/AreYouSureDialog.vue";
 import { useConfigStore } from "@/stores";
 import Separator from "@/components/ui/Separator.vue";
 import Card from "@/components/ui/Card.vue";
@@ -183,15 +183,16 @@ export default {
 
     Card,
     Separator,
+    AreYouSureDialog,
   },
   name: "PendingActions",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   props: {
     agent: Object,
   },
   setup(props) {
-    // setup quasar dialog plugin
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    // setup dialog
+    const { onDialogHide } = useDialogComponent();
     const $q = useQuasar();
 
     // vuex store
@@ -246,10 +247,12 @@ export default {
     }
 
     function cancelPendingAction(action) {
-      $q.dialog({
-        title: "Delete this pending action?",
-        cancel: true,
-        ok: { label: "Delete", color: "negative" },
+      openDialog(AreYouSureDialog, {
+        componentProps: {
+          title: "Are you sure?",
+          message: "Delete this pending action?",
+          okLabel: "Delete",
+        },
       }).onOk(async () => {
         loading.value = true;
         try {
@@ -284,8 +287,7 @@ export default {
       // non-reactive data
       columns,
 
-      // quasar dialog
-      dialogRef,
+      // dialog
       onDialogHide,
     };
   },

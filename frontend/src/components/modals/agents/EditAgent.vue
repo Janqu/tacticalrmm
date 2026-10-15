@@ -1,22 +1,21 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card style="min-width: 800px">
-      <q-splitter v-model="splitterModel">
-        <template v-slot:before>
-          <q-tabs dense v-model="tab" vertical class="text-primary">
-            <q-tab name="general" label="General" />
-            <q-tab name="customfields" label="Custom Fields" />
-            <q-tab name="patch" label="Patches" />
-            <q-tab name="policies" label="Automation Policies" />
-          </q-tabs>
-        </template>
-        <template v-slot:after>
-          <q-form @submit.prevent="editAgent">
-            <CardHeader class="row items-center">
-              <div class="text-h6">Edit {{ agent.hostname }}</div>
-              <div class="flex-1 min-w-0" />
-              <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-            </CardHeader>
+    <q-splitter v-model="splitterModel">
+      <template v-slot:before>
+        <q-tabs dense v-model="tab" vertical class="text-primary">
+          <q-tab name="general" label="General" />
+          <q-tab name="customfields" label="Custom Fields" />
+          <q-tab name="patch" label="Patches" />
+          <q-tab name="policies" label="Automation Policies" />
+        </q-tabs>
+      </template>
+      <template v-slot:after>
+        <q-form @submit.prevent="editAgent">
+          <CardHeader class="row items-center">
+            <div class="text-h6">Edit {{ agent.hostname }}</div>
+            <div class="flex-1 min-w-0" />
+            <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
+          </CardHeader>
             <div class="scroll" style="height: 65vh; max-height: 65vh">
               <q-tab-panels
                 v-model="tab"
@@ -24,7 +23,7 @@
                 transition-prev="jump-up"
                 transition-next="jump-up"
               >
-                                
+                              
                 <q-tab-panel name="general">
                   <CardContent class="row">
                     <div class="col-2">Site:</div>
@@ -176,7 +175,7 @@
                   </CardContent>
                 </q-tab-panel>
 
-                                      
+                                    
                 <q-tab-panel name="customfields">
                   <div class="text-subtitle" v-if="customFields.length === 0">
                     No agent custom fields found. Go to **Settings > Global
@@ -190,12 +189,12 @@
                   </CardContent>
                 </q-tab-panel>
 
-                              
+                            
                 <q-tab-panel name="patch">
                   <PatchPolicyForm :agent="agent" />
                 </q-tab-panel>
 
-                                            
+                                          
                 <q-tab-panel name="policies">
                   <div class="text-subtitle2">Policies</div>
                   <q-list separator padding dense>
@@ -392,13 +391,12 @@
         </template>
       </q-splitter>
     </Card>
-  </q-dialog>
 </template>
 
 <script>
 import { useDashboardStore } from "@/stores/dashboard";
 import { mapState as piniaMapState } from "pinia";
-import { useDialogPluginComponent } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import { Loader2, Signal } from "lucide-vue-next";;
 import mixins from "@/mixins/mixins";
 import PatchPolicyForm from "@/components/modals/agents/PatchPolicyForm.vue";
@@ -413,7 +411,7 @@ import CardHeader from "@/components/ui/CardHeader.vue";
 
 export default {
   name: "EditAgent",
-  emits: [...useDialogPluginComponent.emits],
+  emits: ["ok", "hide"],
   components: {
 
 
@@ -426,15 +424,15 @@ Card,PatchPolicyForm, CustomField, TacticalDropdown, UiButton, Loader2 },
     agent_id: !String,
   },
   setup() {
-    // quasar dialog setup
-    const { dialogRef, onDialogHide } = useDialogPluginComponent();
+    // dialog setup
+    const { onDialogOK, onDialogHide } = useDialogComponent();
 
     return {
       // methods
       capitalize,
 
       // dialog
-      dialogRef,
+      onDialogOK,
       onDialogHide,
     };
   },
@@ -574,8 +572,7 @@ Card,PatchPolicyForm, CustomField, TacticalDropdown, UiButton, Loader2 },
           ),
         })
         .then(() => {
-          this.$refs.dialogRef.hide();
-          this.$emit("ok");
+          this.onDialogOK();
           this.notifySuccess("Agent was edited!");
         })
         .finally(() => {

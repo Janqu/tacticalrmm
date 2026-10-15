@@ -1,236 +1,235 @@
 <template>
-  <q-dialog ref="dialogRef" @hide="onDialogHide" persistent maximized>
     <Card class="qdt-ai-chat-card">
-      <q-splitter
-        v-model="splitter"
-        unit="px"
-        :limits="[240, 400]"
-        class="qdt-ai-chat-splitter"
-      >
-          <!-- Sidebar: sessions -->       <template v-slot:before>
-          <div class="qdt-ai-chat-sidebar column">
-            <div class="row items-center q-pa-sm">
-              <span class="text-subtitle2 text-weight-medium">Sessions</span>
-              <q-space />
-              <Tooltip :content="&quot;New session&quot;">
-                <template #trigger>
-                <UiButton variant="ghost" size="icon" aria-label="add" @click="newSession"><Plus class="h-4 w-4" /></UiButton>
-                </template>
-              </Tooltip>
-            </div>
-            <q-separator />
-            <q-scroll-area class="col">
-              <q-list dense padding>
-                <q-item
-                  v-for="session in sessions"
-                  :key="session.id"
-                  clickable
-                  :active="session.id === sessionId"
-                  active-class="qdt-ai-chat-session-active"
-                  @click="selectSession(session)"
-                >
-                  <q-item-section>
-                    <q-item-label lines="1">
-                      {{ session.title || "New chat" }}
-                    </q-item-label>
-                    <q-item-label caption lines="1">
-                      {{ formatSessionDate(session.updated_at) }}
-                    </q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <Tooltip :content="&quot;Delete session&quot;">
-                      <template #trigger>
-                      <UiButton variant="ghost" size="icon" aria-label="delete" @click.stop="deleteSession(session)"><Trash2 class="h-4 w-4" /></UiButton>
-                      </template>
-                    </Tooltip>
-                  </q-item-section>
-                </q-item>
-                <q-item v-if="!sessions.length && !loadingSessions">
-                  <q-item-section class="text-grey-6 text-caption">
-                    No saved sessions yet.
-                  </q-item-section>
-                </q-item>
-              </q-list>
-              <q-inner-loading :showing="loadingSessions" color="primary" />
-            </q-scroll-area>
-          </div>
-        </template>
-
-          <!-- Main chat area -->       <template v-slot:after>
-          <div class="column fit">
-              <!-- Header -->           <CardContent class="qdt-ai-chat-header row items-center">
-              <div class="row items-center">
-                <Bot class="h-4 w-4 q-mr-sm text-primary" />
-                <span class="text-h6 text-weight-medium">AI Assistant</span>
-                <span class="text-caption q-ml-sm text-grey-6">
-                  · {{ providerLabel }}
-                </span>
+        <q-splitter
+          v-model="splitter"
+          unit="px"
+          :limits="[240, 400]"
+          class="qdt-ai-chat-splitter"
+        >
+            <!-- Sidebar: sessions -->       <template v-slot:before>
+            <div class="qdt-ai-chat-sidebar column">
+              <div class="row items-center q-pa-sm">
+                <span class="text-subtitle2 text-weight-medium">Sessions</span>
+                <q-space />
+                <Tooltip :content="&quot;New session&quot;">
+                  <template #trigger>
+                  <UiButton variant="ghost" size="icon" aria-label="add" @click="newSession"><Plus class="h-4 w-4" /></UiButton>
+                  </template>
+                </Tooltip>
               </div>
-              <q-space />
-              <Tooltip :content="&quot;Close&quot;">
-                <template #trigger>
-                <UiButton variant="ghost" size="icon" aria-label="close" v-close-popup><X class="h-4 w-4" /></UiButton>
-                </template>
-              </Tooltip>
-            </CardContent>
-            <q-separator />
-
-              <!-- Security notice -->           <q-banner class="qdt-ai-chat-banner" dense>
-              <template v-slot:avatar>
-                <Shield class="text-amber-500" />
-              </template>
-              <div class="text-caption">
-                Data is processed externally by {{ providerLabel }}. Do not enter
-                passwords, API keys, personal data or sensitive endpoint information.
-                The assistant can read device state and will ask for confirmation
-                before any action that changes something.
-              </div>
-            </q-banner>
-
-              <!-- Chat history -->           <q-scroll-area ref="scrollArea" class="qdt-ai-chat-scroll col">
-              <div v-if="!history.length" class="qdt-ai-chat-empty">
-                <MessageSquare class="h-[48px] w-[48px]" />
-                <div class="text-h6 text-grey-6 q-mt-md">
-                  How can I help you with QDT RMM?
-                </div>
-                <div class="text-caption text-grey-5 q-mt-xs q-px-lg">
-                  Ask about agents, checks, automation, scripts or best practices. I
-                  can read your fleet and suggest actions, but I will ask before
-                  changing anything.
-                </div>
-                <div class="row q-gutter-sm q-mt-lg justify-center">
-                  <q-chip
-                    v-for="(suggestion, idx) in suggestions"
-                    :key="idx"
+              <q-separator />
+              <q-scroll-area class="col">
+                <q-list dense padding>
+                  <q-item
+                    v-for="session in sessions"
+                    :key="session.id"
                     clickable
-                    color="primary"
-                    text-color="white"
-                    icon="lightbulb_outline"
-                    @click="useSuggestion(suggestion)"
+                    :active="session.id === sessionId"
+                    active-class="qdt-ai-chat-session-active"
+                    @click="selectSession(session)"
                   >
-                    {{ suggestion }}
-                  </q-chip>
+                    <q-item-section>
+                      <q-item-label lines="1">
+                        {{ session.title || "New chat" }}
+                      </q-item-label>
+                      <q-item-label caption lines="1">
+                        {{ formatSessionDate(session.updated_at) }}
+                      </q-item-label>
+                    </q-item-section>
+                    <q-item-section side>
+                      <Tooltip :content="&quot;Delete session&quot;">
+                        <template #trigger>
+                        <UiButton variant="ghost" size="icon" aria-label="delete" @click.stop="deleteSession(session)"><Trash2 class="h-4 w-4" /></UiButton>
+                        </template>
+                      </Tooltip>
+                    </q-item-section>
+                  </q-item>
+                  <q-item v-if="!sessions.length && !loadingSessions">
+                    <q-item-section class="text-grey-6 text-caption">
+                      No saved sessions yet.
+                    </q-item-section>
+                  </q-item>
+                </q-list>
+                <q-inner-loading :showing="loadingSessions" color="primary" />
+              </q-scroll-area>
+            </div>
+          </template>
+
+            <!-- Main chat area -->       <template v-slot:after>
+            <div class="column fit">
+                <!-- Header -->           <CardContent class="qdt-ai-chat-header row items-center">
+                <div class="row items-center">
+                  <Bot class="h-4 w-4 q-mr-sm text-primary" />
+                  <span class="text-h6 text-weight-medium">AI Assistant</span>
+                  <span class="text-caption q-ml-sm text-grey-6">
+                    · {{ providerLabel }}
+                  </span>
                 </div>
-              </div>
-
-              <div v-else class="q-pa-md">
-                <q-chat-message
-                  v-for="(msg, idx) in visibleHistory"
-                  :key="idx"
-                  :text="[msg.content]"
-                  :sent="msg.role === 'user'"
-                  :bg-color="messageBgColor(msg.role)"
-                  :text-color="messageTextColor(msg.role)"
-                  class="q-mb-sm"
-                >
-                  <template v-slot:name>
-                    <span class="text-caption text-weight-medium">
-                      {{ msg.role === "user" ? "You" : "AI Assistant" }}
-                    </span>
+                <q-space />
+                <Tooltip :content="&quot;Close&quot;">
+                  <template #trigger>
+                  <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
                   </template>
-                  <template v-if="msg.role === 'assistant'" v-slot:stamp>
-                    <UiButton variant="ghost" size="sm" @click="copyToClipboard(msg.content)"><Copy class="h-4 w-4" />Copy</UiButton>
-                  </template>
-                </q-chat-message>
+                </Tooltip>
+              </CardContent>
+              <q-separator />
 
-                  <!-- Executed tools -->               <div
-                  v-for="(tool, idx) in executedTools"
-                  :key="`tool-${idx}`"
-                  class="q-mb-sm"
-                >
-                  <Card class="qdt-tool-card">
-                    <CardContent class="q-py-sm q-px-md">
-                      <div class="row items-center">
-                        <component :is="tool.outcome.ok ? 'check_circle' : 'error'" class="h-3 w-3 q-mr-sm" />
-                        <span class="text-caption text-weight-medium">
-                          {{ tool.name }}
-                        </span>
-                        <q-space />
-                        <UiButton variant="ghost" size="icon" aria-label="expand_more" @click="tool.expanded = !tool.expanded"><ChevronDown class="h-4 w-4" /></UiButton>
-                      </div>
-                      <q-slide-transition>
-                        <div v-show="tool.expanded">
-                          <pre class="qdt-tool-json">{{ formatToolOutcome(tool) }}</pre>
+                <!-- Security notice -->           <q-banner class="qdt-ai-chat-banner" dense>
+                <template v-slot:avatar>
+                  <Shield class="text-amber-500" />
+                </template>
+                <div class="text-caption">
+                  Data is processed externally by {{ providerLabel }}. Do not enter
+                  passwords, API keys, personal data or sensitive endpoint information.
+                  The assistant can read device state and will ask for confirmation
+                  before any action that changes something.
+                </div>
+              </q-banner>
+
+                <!-- Chat history -->           <q-scroll-area ref="scrollArea" class="qdt-ai-chat-scroll col">
+                <div v-if="!history.length" class="qdt-ai-chat-empty">
+                  <MessageSquare class="h-[48px] w-[48px]" />
+                  <div class="text-h6 text-grey-6 q-mt-md">
+                    How can I help you with QDT RMM?
+                  </div>
+                  <div class="text-caption text-grey-5 q-mt-xs q-px-lg">
+                    Ask about agents, checks, automation, scripts or best practices. I
+                    can read your fleet and suggest actions, but I will ask before
+                    changing anything.
+                  </div>
+                  <div class="row q-gutter-sm q-mt-lg justify-center">
+                    <q-chip
+                      v-for="(suggestion, idx) in suggestions"
+                      :key="idx"
+                      clickable
+                      color="primary"
+                      text-color="white"
+                      icon="lightbulb_outline"
+                      @click="useSuggestion(suggestion)"
+                    >
+                      {{ suggestion }}
+                    </q-chip>
+                  </div>
+                </div>
+
+                <div v-else class="q-pa-md">
+                  <q-chat-message
+                    v-for="(msg, idx) in visibleHistory"
+                    :key="idx"
+                    :text="[msg.content]"
+                    :sent="msg.role === 'user'"
+                    :bg-color="messageBgColor(msg.role)"
+                    :text-color="messageTextColor(msg.role)"
+                    class="q-mb-sm"
+                  >
+                    <template v-slot:name>
+                      <span class="text-caption text-weight-medium">
+                        {{ msg.role === "user" ? "You" : "AI Assistant" }}
+                      </span>
+                    </template>
+                    <template v-if="msg.role === 'assistant'" v-slot:stamp>
+                      <UiButton variant="ghost" size="sm" @click="copyToClipboard(msg.content)"><Copy class="h-4 w-4" />Copy</UiButton>
+                    </template>
+                  </q-chat-message>
+
+                    <!-- Executed tools -->               <div
+                    v-for="(tool, idx) in executedTools"
+                    :key="`tool-${idx}`"
+                    class="q-mb-sm"
+                  >
+                    <Card class="qdt-tool-card">
+                      <CardContent class="q-py-sm q-px-md">
+                        <div class="row items-center">
+                          <component :is="tool.outcome.ok ? 'check_circle' : 'error'" class="h-3 w-3 q-mr-sm" />
+                          <span class="text-caption text-weight-medium">
+                            {{ tool.name }}
+                          </span>
+                          <q-space />
+                          <UiButton variant="ghost" size="icon" aria-label="expand_more" @click="tool.expanded = !tool.expanded"><ChevronDown class="h-4 w-4" /></UiButton>
                         </div>
-                      </q-slide-transition>
-                    </CardContent>
-                  </Card>
-                </div>
+                        <q-slide-transition>
+                          <div v-show="tool.expanded">
+                            <pre class="qdt-tool-json">{{ formatToolOutcome(tool) }}</pre>
+                          </div>
+                        </q-slide-transition>
+                      </CardContent>
+                    </Card>
+                  </div>
 
                                                    
-                <div
-                  v-for="(tool, idx) in pendingToolCalls"
-                  :key="`pending-${idx}`"
-                  class="q-mb-md"
-                >
-                  <Card class="qdt-pending-tool-card">
-                    <CardHeader class="q-py-sm q-px-md">
-                      <div class="row items-center q-mb-sm">
-                        <AlertTriangle class="h-3 w-3 text-amber-500 q-mr-sm" />
-                        <span class="text-weight-medium">Confirmation required</span>
-                      </div>
-                      <p class="text-caption q-mb-sm">
-                        {{ tool.description }}
-                      </p>
-                      <div class="text-caption text-grey-7 q-mb-sm">
-                        Tool: <code>{{ tool.name }}</code>
-                      </div>
-                      <pre class="qdt-tool-json q-mb-sm">{{ formatArguments(tool.arguments) }}</pre>
-                      <div class="row q-gutter-sm">
-                        <UiButton variant="default" size="sm" :loading="loading && confirmingTool === tool" @click="confirmTool(tool)">Confirm and run</UiButton>
-                        <UiButton variant="ghost" size="sm" @click="rejectTool(tool)">Cancel</UiButton>
-                      </div>
-                    </CardHeader>
-                  </Card>
+                  <div
+                    v-for="(tool, idx) in pendingToolCalls"
+                    :key="`pending-${idx}`"
+                    class="q-mb-md"
+                  >
+                    <Card class="qdt-pending-tool-card">
+                      <CardHeader class="q-py-sm q-px-md">
+                        <div class="row items-center q-mb-sm">
+                          <AlertTriangle class="h-3 w-3 text-amber-500 q-mr-sm" />
+                          <span class="text-weight-medium">Confirmation required</span>
+                        </div>
+                        <p class="text-caption q-mb-sm">
+                          {{ tool.description }}
+                        </p>
+                        <div class="text-caption text-grey-7 q-mb-sm">
+                          Tool: <code>{{ tool.name }}</code>
+                        </div>
+                        <pre class="qdt-tool-json q-mb-sm">{{ formatArguments(tool.arguments) }}</pre>
+                        <div class="row q-gutter-sm">
+                          <UiButton variant="default" size="sm" :loading="loading && confirmingTool === tool" @click="confirmTool(tool)">Confirm and run</UiButton>
+                          <UiButton variant="ghost" size="sm" @click="rejectTool(tool)">Cancel</UiButton>
+                        </div>
+                      </CardHeader>
+                    </Card>
+                  </div>
                 </div>
-              </div>
 
-              <q-inner-loading :showing="loading" color="primary" />
-            </q-scroll-area>
+                <q-inner-loading :showing="loading" color="primary" />
+              </q-scroll-area>
 
                                    
-            <q-separator />
-            <CardFooter class="qdt-ai-chat-footer">
-              <div class="row items-center q-gutter-sm">
-                <q-input
-                  v-model="prompt"
-                  outlined
-                  dense
-                  autogrow
-                  :disable="loading || pendingToolCalls.length > 0"
-                  :maxlength="MAX_MESSAGE_LENGTH"
-                  placeholder="Type your question..."
-                  class="col"
-                  @keyup.enter.exact="send"
-                >
-                  <template v-slot:hint>
-                    <span :class="charsLeftClass">
-                      {{ prompt.length }}/{{ MAX_MESSAGE_LENGTH }}
-                    </span>
-                  </template>
-                </q-input>
-                <UiButton variant="default" size="icon" aria-label="send" :disable="!canSend" :loading="loading" @click="send"><Send class="h-4 w-4" /></UiButton>
-              </div>
-              <div class="row justify-between items-center q-mt-sm">
-                <div class="text-caption text-grey-6">
-                  Session: {{ shortSessionId }} · Messages: {{ history.length }}/{{ MAX_MESSAGES }}
+              <q-separator />
+              <CardFooter class="qdt-ai-chat-footer">
+                <div class="row items-center q-gutter-sm">
+                  <q-input
+                    v-model="prompt"
+                    outlined
+                    dense
+                    autogrow
+                    :disable="loading || pendingToolCalls.length > 0"
+                    :maxlength="MAX_MESSAGE_LENGTH"
+                    placeholder="Type your question..."
+                    class="col"
+                    @keyup.enter.exact="send"
+                  >
+                    <template v-slot:hint>
+                      <span :class="charsLeftClass">
+                        {{ prompt.length }}/{{ MAX_MESSAGE_LENGTH }}
+                      </span>
+                    </template>
+                  </q-input>
+                  <UiButton variant="default" size="icon" aria-label="send" :disable="!canSend" :loading="loading" @click="send"><Send class="h-4 w-4" /></UiButton>
                 </div>
-                <div class="row q-gutter-sm">
-                  <UiButton variant="ghost" size="sm" :disable="!history.length || loading" @click="clearHistory"><Eraser class="h-4 w-4" />Clear history</UiButton>
+                <div class="row justify-between items-center q-mt-sm">
+                  <div class="text-caption text-grey-6">
+                    Session: {{ shortSessionId }} · Messages: {{ history.length }}/{{ MAX_MESSAGES }}
+                  </div>
+                  <div class="row q-gutter-sm">
+                    <UiButton variant="ghost" size="sm" :disable="!history.length || loading" @click="clearHistory"><Eraser class="h-4 w-4" />Clear history</UiButton>
+                  </div>
                 </div>
-              </div>
-            </CardFooter>
-          </div>
-        </template>
-      </q-splitter>
-    </Card>
-  </q-dialog>
+              </CardFooter>
+            </div>
+          </template>
+        </q-splitter>
+      </Card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import { useQuasar, useDialogPluginComponent, copyToClipboard, date } from "quasar";
+import { useQuasar, copyToClipboard, date } from "quasar";
+import { useDialogComponent } from "@/composables/dialog";
 import {
   sendChatMessage,
   fetchChatSessions,
@@ -260,9 +259,8 @@ function generateSessionId(): string {
     return v.toString(16);
   });
 }
-defineEmits([...useDialogPluginComponent.emits]);
-const { dialogRef, onDialogHide: pluginOnDialogHide } =
-  useDialogPluginComponent();
+defineEmits(["ok", "hide"]);
+const { onDialogHide } = useDialogComponent();
 
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_MESSAGES = 50;
@@ -525,10 +523,6 @@ function rejectTool(tool: PendingToolCall) {
 onMounted(() => {
   loadSessions();
 });
-
-function onDialogHide() {
-  pluginOnDialogHide();
-}
 </script>
 
 <style scoped>
