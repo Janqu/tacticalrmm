@@ -16,35 +16,23 @@ For details, see: https://license.tacticalrmm.com/ee
           </template>
         </Tooltip>
       </q-bar>
-      <q-table
+      <DataTable
         dense
-        :table-class="{
-          'table-bgcolor': !$q.dark.isActive,
-          'table-bgcolor-dark': $q.dark.isActive,
-        }"
-        :style="{ 'max-height': `${$q.screen.height - 24}px` }"
-        class="tbl-sticky"
+        row-key="id"
         :rows="user.social_accounts"
         :columns="columns"
         :loading="loading"
-        :pagination="{ rowsPerPage: 0, sortBy: 'display', descending: true }"
-        row-key="id"
-        binary-state-sort
-        virtual-scroll
-        :rows-per-page-options="[0]"
+        :page-size="0"
+        :page-size-options="[0, 25, 50]"
+        class="px-3 pb-3"
+        empty-message="Keine verknüpften Konten"
       >
-        <template #body="props">
-          <q-tr>
-              <!-- rows -->           <td>{{ props.row.display }}</td>
-            <td>{{ props.row.provider }}</td>
-            <td>{{ formatDate(props.row.last_login) }}</td>
-            <td>{{ formatDate(props.row.date_joined) }}</td>
-            <td>
-              <UiButton variant="destructive" size="sm" @click="removeSSOAccount(props.row)">Disconnect</UiButton>
-            </td>
-          </q-tr>
+        <template #cell-last_login="{ row }">{{ formatDate(row.last_login) }}</template>
+        <template #cell-date_joined="{ row }">{{ formatDate(row.date_joined) }}</template>
+        <template #cell-action="{ row }">
+          <UiButton variant="destructive" size="sm" @click="removeSSOAccount(row)">Disconnect</UiButton>
         </template>
-      </q-table>
+      </DataTable>
     </Card>
   </q-dialog>
 </template>
@@ -63,6 +51,7 @@ import { formatDate } from "@/utils/format";
 import type { SSOAccount, SSOUser } from "../types/sso";
 import Card from "@/components/ui/Card.vue";
 import UiButton from "@/components/ui/Button.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 
 const columns: QTableColumn[] = [
   {

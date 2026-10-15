@@ -11,44 +11,27 @@
         </Tooltip>
       </q-bar>
       <div v-if="evtLogData.check_result.extra_details !== null">
-        <q-table
+        <DataTable
           dense
-          style="height: 65vh"
-          :table-class="{
-            'table-bgcolor': !$q.dark.isActive,
-            'table-bgcolor-dark': $q.dark.isActive,
-          }"
-          class="tabs-tbl-sticky"
-          :filter="filter"
+          row-key="uid"
           :rows="evtLogData.check_result.extra_details.log"
           :columns="columns"
-          v-model:pagination="pagination"
-          row-key="uid"
-          binary-state-sort
-          virtual-scroll
-          :rows-per-page-options="[0]"
-          no-data-label="No event logs"
+          :filter="filter ?? ''"
+          :page-size="0"
+          :page-size-options="[0, 50, 100]"
+          empty-message="No event logs"
         >
-          <template v-slot:top>
-            <q-space />
-            <q-input
-              v-model="filter"
-              outlined
-              label="Search"
-              dense
-              clearable
-              class="q-pr-sm"
-            >
-              <template v-slot:prepend>
-                <Search class="text-primary" />
-              </template>
-            </q-input>
-            <export-table-btn
-              :data="evtLogData.check_result.extra_details.log"
-              :columns="columns"
-            />
+          <template #top>
+            <div class="flex items-center justify-end gap-2 pb-2">
+              <Search class="h-4 w-4 text-primary" />
+              <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Ereignisprotokoll durchsuchen" />
+              <export-table-btn
+                :data="evtLogData.check_result.extra_details.log"
+                :columns="columns"
+              />
+            </div>
           </template>
-        </q-table>
+        </DataTable>
       </div>
       <div v-else>Check has not run yet</div>
     </Card>
@@ -62,6 +45,8 @@ import { useDialogPluginComponent } from "quasar";
 
 //ui imports
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import Card from "@/components/ui/Card.vue";
 import { Search } from "lucide-vue-next"
@@ -102,6 +87,8 @@ const columns = [
 export default {
   name: "EventLogCheckOutput",
   components: {
+    DataTable,
+    Input,
 
 
  UiButton,

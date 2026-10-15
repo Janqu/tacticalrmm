@@ -11,43 +11,33 @@
         </Tooltip>
       </q-bar>
       <CardContent>
-        <q-table
-          class="remote-bg-tbl-sticky"
-          :table-class="{
-            'table-bgcolor': !$q.dark.isActive,
-            'table-bgcolor-dark': $q.dark.isActive,
-          }"
+        <DataTable
           dense
+          row-key="name"
           :rows="chocos"
           :columns="columns"
-          v-model:pagination="pagination"
-          :filter="filter"
-          binary-state-sort
-          hide-bottom
-          virtual-scroll
-          :rows-per-page-options="[0]"
-          row-key="name"
+          :filter="filter ?? ''"
+          :page-size="50"
+          :page-size-options="[50, 100, 0]"
+          empty-message="Keine Pakete gefunden"
         >
-          <template v-slot:top-left>
-            <q-input v-model="filter" outlined label="Search" dense clearable>
-              <template v-slot:prepend>
-                <Search />
-              </template>
-            </q-input>
+          <template #top>
+            <div class="flex items-center gap-2 pb-2">
+              <Search class="h-4 w-4 text-primary" />
+              <Input v-model="filter" class="w-64" placeholder="Search" aria-label="Pakete durchsuchen" />
+            </div>
           </template>
-          <template v-slot:body="props">
-            <q-tr :props="props">
-              <q-td auto-width>
-                <UiButton variant="ghost" size="icon" aria-label="add" @click="installSoftware(props.row.name)"><Plus class="h-4 w-4" /></UiButton>
-              </q-td>
-              <q-td @click="showDescription(props.row.name)">
-                <span style="cursor: pointer; text-decoration: underline">{{
-                  props.row.name
-                }}</span>
-              </q-td>
-            </q-tr>
+          <template #cell-install="{ row }">
+            <UiButton variant="ghost" size="icon" aria-label="add" @click="installSoftware(row.name)">
+              <Plus class="h-4 w-4" />
+            </UiButton>
           </template>
-        </q-table>
+          <template #cell-name="{ row }">
+            <button type="button" class="cursor-pointer underline" @click="showDescription(row.name)">
+              {{ row.name }}
+            </button>
+          </template>
+        </DataTable>
       </CardContent>
     </Card>
   </q-dialog>
@@ -56,6 +46,8 @@
 <script>
 import { ref, onMounted } from "vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import Input from "@/components/ui/Input.vue";
 import { useDialogPluginComponent, useQuasar } from "quasar";
 import { fetchChocosSoftware, installAgentSoftware } from "@/api/software";
 import { notifySuccess } from "@/utils/notify";
@@ -77,6 +69,8 @@ const columns = [
 ];
 export default {
   components: {
+    DataTable,
+    Input,
 
 
 
