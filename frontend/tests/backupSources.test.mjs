@@ -98,6 +98,8 @@ test("save completion only closes its own device and editor session", async () =
         showEditor: { value: true }, lines: (v) => String(v || "").split("\n").filter(Boolean),
         buildSchedule: () => "", saveBackupProfile: save, editBackupProfile: (_, payload) => save(payload),
         notifySuccess: () => { notices++; }, load: async () => { reloads++; },
+        // saveProfile refuses an incomplete schedule before it reaches the API.
+        scheduleProblem: () => "", editorError: { value: "" },
       };
       vm.createContext(context);
       vm.runInContext(fn("saveProfile"), context);
@@ -112,4 +114,28 @@ test("save completion only closes its own device and editor session", async () =
       assert.equal(notices, action === "unchanged" ? 1 : 0);
     }
   }
+});
+
+test("an incomplete schedule is refused before the profile is sent", async () => {
+  let submitted = false;
+  const context = {
+    editingProfile: { value: null },
+    selectedAgent: { value: "agent-a" },
+    editor: { value: { name: "A", paths: "/a", schedule_kind: "weekly", schedule_weekdays: [] } },
+    showEditor: { value: true },
+    lines: (v) => String(v || "").split("\n").filter(Boolean),
+    buildSchedule: () => "",
+    saveBackupProfile: async () => { submitted = true; },
+    editBackupProfile: async () => { submitted = true; },
+    notifySuccess: () => {},
+    load: async () => {},
+    scheduleProblem: (value) => (value.schedule_kind === "weekly" && !value.schedule_weekdays.length ? "Mindestens einen Wochentag auswählen." : ""),
+    editorError: { value: "" },
+  };
+  vm.createContext(context);
+  vm.runInContext(fn("saveProfile"), context);
+  await vm.runInContext("saveProfile()", context);
+  assert.equal(submitted, false);
+  assert.match(context.editorError.value, /Wochentag/);
+  assert.equal(context.showEditor.value, true);
 });

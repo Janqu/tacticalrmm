@@ -4,19 +4,11 @@
       <p class="text-muted-foreground">Gesicherte Dateien ansehen und auswählen. Der Quell-Agent muss mit seinem Backup-Schlüssel erreichbar sein.</p>
       <label class="block space-y-1">
         <span>Sicherungskopie</span>
-        <select v-model="source" :disabled="restoring" class="h-9 w-full rounded-md border border-input bg-background px-3" @change="changeSource">
-          <option value="primary">Primäre Sicherung</option>
-          <option value="replica">Zweitkopie</option>
-        </select>
+        <Select v-model="source" :options="sourceOptions" :disabled="restoring" @update:model-value="changeSource" />
       </label>
       <label v-if="run.profile" class="block space-y-1">
         <span>Wiederherstellen auf</span>
-        <select v-model="target" :disabled="restoring" class="h-9 w-full rounded-md border border-input bg-background px-3" @change="changeTarget">
-          <option value="">Quellgerät{{ run.agent_hostname ? ` (${run.agent_hostname})` : "" }}</option>
-          <option v-for="candidate in recoveryAgents" :key="candidate.agent_id" :value="candidate.agent_id">
-            {{ candidate.hostname }} · {{ candidate.site }}
-          </option>
-        </select>
+        <Select v-model="target" :options="targetOptions" :disabled="restoring" @update:model-value="changeTarget" />
         <span class="block text-xs text-muted-foreground">
           Suche, Vorschau und Wiederherstellung laufen über dieses Gerät. Es braucht den Backup-Schlüssel des Profils.
         </span>
@@ -41,7 +33,7 @@
           </label>
           <label class="block space-y-1">
             <span class="text-xs">Schlüsseldatei (leer lassen, wenn im Profil hinterlegt)</span>
-            <textarea v-model="keyPackage" :disabled="keyBusy" maxlength="4096" rows="3" class="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"></textarea>
+            <Textarea v-model="keyPackage" :disabled="keyBusy" maxlength="4096" rows="3" class="font-mono text-xs" />
           </label>
           <UiButton type="submit" size="sm" :disabled="keyBusy || keyPassword.length < 12">Importieren</UiButton>
         </form>
@@ -61,7 +53,13 @@
         <p v-else-if="!files.length && !error" class="p-4 text-muted-foreground">Keine Dateien gefunden.</p>
         <ul v-else class="max-h-56 divide-y overflow-auto">
           <li v-for="file in files" :key="file.path" class="flex items-start gap-2 p-2">
-            <input v-model="selected" type="checkbox" :value="file.path" :aria-label="`${file.path} auswählen`" :disabled="restoring || (selected.length >= 1000 && !selected.includes(file.path))" class="mt-1 h-4 w-4 shrink-0" />
+            <Checkbox
+              class="mt-1"
+              :aria-label="`${file.path} auswählen`"
+              :model-value="selected.includes(file.path)"
+              :disabled="restoring || (selected.length >= 1000 && !selected.includes(file.path))"
+              @update:model-value="(checked) => toggleFile(file.path, checked)"
+            />
             <div class="min-w-0 flex-1">
               <button type="button" class="break-all text-left text-primary underline-offset-2 hover:underline" :disabled="restoring" @click="previewFile(file)">{{ file.path }}</button>
               <p class="text-xs text-muted-foreground">{{ bytes(file.size) }} · {{ file.modified }}</p>
@@ -104,12 +102,15 @@
 </template>
 
 <script setup>
-import { onMounted, onBeforeUnmount, ref } from "vue";
+import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { backupProfileKey, fetchBackupRecoveryAgents, inspectBackupRun, restoreBackupRun } from "@/api/qdtBackup";
 import { notifySuccess } from "@/utils/notify";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import UiButton from "@/components/ui/Button.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
+import Select from "@/components/ui/Select.vue";
+import Textarea from "@/components/ui/Textarea.vue";
 import BackupVerification from "@/components/agents/BackupVerification.vue";
 import BackupRestoreJobs from "@/components/agents/BackupRestoreJobs.vue";
 
@@ -117,6 +118,10 @@ const props = defineProps({ run: { type: Object, required: true } });
 const emit = defineEmits(["close"]);
 const source = ref("primary");
 const target = ref("");
+const sourceOptions = [
+  { label: "Primäre Sicherung", value: "primary" },
+  { label: "Zweitkopie", value: "replica" },
+];
 const recoveryAgents = ref([]);
 const restoreJobs = ref(null);
 const keyBusy = ref(false);
@@ -180,6 +185,22 @@ function changeSource() {
   selected.value = [];
   clearPreview();
   search();
+}
+
+const targetOptions = computed(() => [
+  { label: `Quellgerät${props.run.agent_hostname ? ` (${props.run.agent_hostname})` : ""}`, value: "" },
+  ...recoveryAgents.value.map((candidate) => ({
+    label: `${candidate.hostname} · ${candidate.site}`,
+    value: candidate.agent_id,
+  })),
+]);
+
+// The checkbox primitive carries a single value; the selection stays an array.
+function toggleFile(path, checked) {
+  const next = new Set(selected.value);
+  if (checked) next.add(path);
+  else next.delete(path);
+  selected.value = Array.from(next);
 }
 
 function changeTarget() {

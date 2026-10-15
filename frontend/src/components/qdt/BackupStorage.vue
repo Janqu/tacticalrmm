@@ -1,41 +1,39 @@
 <template>
   <q-dialog ref="dialogRef" @hide="onDialogHide">
     <Card class="q-dialog-plugin qdt-backup-storage">
-      <q-bar>
-        <HardDrive class="h-4 w-4 q-mr-sm" />
-        <span>QDT · Backup S3 Speicher</span>
-        <q-space />
+      <div class="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <HardDrive class="h-4 w-4" />
+        <span class="text-sm font-semibold">QDT · Backup S3 Speicher</span>
+        <div class="flex-1"></div>
         <UiButton variant="ghost" size="icon" aria-label="close" @click="onDialogHide"><X class="h-4 w-4" /></UiButton>
-      </q-bar>
+      </div>
 
-      <q-linear-progress v-if="loading" indeterminate color="primary" />
+      <div v-if="loading" class="h-1 w-full overflow-hidden bg-muted" role="status" aria-label="Wird geladen">
+        <div class="h-full w-1/3 animate-pulse bg-primary"></div>
+      </div>
 
-      <q-form @submit.prevent="save">
-        <CardContent class="q-gutter-md">
-          <q-banner dense class="bg-grey-2 text-grey-9">
+      <form @submit.prevent="save">
+        <CardContent class="space-y-3">
+          <p class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
             Agenten verbinden sich nur mit diesem RMM-Server. S3-Zugangsdaten bleiben serverseitig.
-          </q-banner>
-          <q-input dense outlined v-model.trim="settings.endpoint" label="Endpoint" placeholder="https://s3.example.com" />
-          <div class="row q-col-gutter-md">
-            <div class="col-12 col-md-6">
-              <q-input dense outlined v-model.trim="settings.region" label="Region" placeholder="eu-central-1" />
+          </p>
+          <label class="space-y-1 text-sm"><span>Endpoint</span><Input v-model.trim="settings.endpoint" placeholder="https://s3.example.com" /></label>
+          <div class="grid gap-3 md:grid-cols-2">
+            <div>
+              <label class="space-y-1 text-sm"><span>Region</span><Input v-model.trim="settings.region" placeholder="eu-central-1" /></label>
             </div>
-            <div class="col-12 col-md-6">
-              <q-input dense outlined v-model.trim="settings.bucket" label="Bucket" />
+            <div>
+              <label class="space-y-1 text-sm"><span>Bucket</span><Input v-model.trim="settings.bucket" /></label>
             </div>
           </div>
-          <q-input dense outlined v-model.trim="settings.prefix" label="Prefix" placeholder="rmm-backups" />
-          <q-input dense outlined v-model.trim="settings.access_key" label="Access Key" />
-          <q-input
-            dense
-            outlined
-            type="password"
-            v-model="settings.secret_key"
-            :label="secretLabel"
-            autocomplete="new-password"
-          />
+          <label class="space-y-1 text-sm"><span>Prefix</span><Input v-model.trim="settings.prefix" placeholder="rmm-backups" /></label>
+          <label class="space-y-1 text-sm"><span>Access Key</span><Input v-model.trim="settings.access_key" /></label>
+          <label class="space-y-1 text-sm">
+            <span>{{ secretLabel }}</span>
+            <Input v-model="settings.secret_key" type="password" autocomplete="new-password" />
+          </label>
 
-          <q-separator />
+          <Separator />
 
           <section class="space-y-2 rounded-md border p-3 text-sm" aria-label="Löschschutz prüfen">
             <UiButton variant="outline" type="button" :disabled="checkingProtection" @click="checkProtection">Löschschutz-Konfiguration prüfen</UiButton>
@@ -47,33 +45,33 @@
             </div>
           </section>
 
-          <div class="row q-col-gutter-md qdt-backup-stats">
-            <div class="col-6 col-md-3">
-              <div class="text-caption text-grey-7">Profile</div>
-              <div class="text-h6">{{ stats.profiles || 0 }}</div>
+          <div class="qdt-backup-stats grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div>
+              <div class="text-xs text-muted-foreground">Profile</div>
+              <div class="text-lg font-semibold">{{ stats.profiles || 0 }}</div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-caption text-grey-7">Runs</div>
-              <div class="text-h6">{{ stats.runs || 0 }}</div>
+            <div>
+              <div class="text-xs text-muted-foreground">Runs</div>
+              <div class="text-lg font-semibold">{{ stats.runs || 0 }}</div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-caption text-grey-7">Blobs</div>
-              <div class="text-h6">{{ stats.blobs || 0 }}</div>
+            <div>
+              <div class="text-xs text-muted-foreground">Blobs</div>
+              <div class="text-lg font-semibold">{{ stats.blobs || 0 }}</div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-caption text-grey-7">Lokal</div>
-              <div class="text-h6">{{ bytes(stats.total_bytes) }}</div>
+            <div>
+              <div class="text-xs text-muted-foreground">Lokal</div>
+              <div class="text-lg font-semibold">{{ bytes(stats.total_bytes) }}</div>
             </div>
           </div>
         </CardContent>
 
-        <q-separator />
+        <Separator />
 
-        <CardFooter class="row items-center">
-          <q-chip dense :color="settings.enabled ? 'positive' : 'grey'" text-color="white">
+        <CardFooter class="flex items-center gap-2">
+          <Badge :variant="settings.enabled ? 'success' : 'secondary'">
             {{ settings.enabled ? "Aktiv" : "Inaktiv" }}
-          </q-chip>
-          <q-space />
+          </Badge>
+          <div class="flex-1"></div>
           <UiButton variant="ghost" type="button" :disabled="testing" @click="testConnection">
             <CheckCircle class="h-4 w-4" />
             Testen
@@ -88,7 +86,7 @@
             Speichern
           </UiButton>
         </CardFooter>
-      </q-form>
+      </form>
     </Card>
   </q-dialog>
 </template>
@@ -103,10 +101,13 @@ import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import UiButton from "@/components/ui/Button.vue";
+import Badge from "@/components/ui/Badge.vue";
+import Input from "@/components/ui/Input.vue";
+import Separator from "@/components/ui/Separator.vue";
 
 export default {
   name: "BackupStorage",
-  components: { Card, CardContent, CardFooter, CheckCircle, HardDrive, Save, Trash2, UiButton, X },
+  components: { Badge, Card, CardContent, CardFooter, CheckCircle, HardDrive, Input, Save, Separator, Trash2, UiButton, X },
   emits: [...useDialogPluginComponent.emits],
   setup() {
     const $q = useQuasar();

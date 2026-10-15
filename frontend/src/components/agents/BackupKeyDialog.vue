@@ -25,12 +25,7 @@
         </label>
         <label v-if="recoveryAgents.length" class="block space-y-1">
           <span class="text-xs">Erstellen über</span>
-          <select v-model="exportAgent" :disabled="busy" class="h-9 w-full rounded-md border border-input bg-background px-3">
-            <option value="">Originalgerät</option>
-            <option v-for="candidate in recoveryAgents" :key="candidate.agent_id" :value="candidate.agent_id">
-              {{ candidate.hostname }} · {{ candidate.site }}
-            </option>
-          </select>
+          <Select v-model="exportAgent" :options="exportAgentOptions" :disabled="busy" />
           <span class="block text-xs text-muted-foreground">
             Ein anderes Gerät kommt infrage, wenn es den Schlüssel bereits hat und das Originalgerät fehlt.
           </span>
@@ -78,7 +73,7 @@
           Wiederherstellung auf einem Ersatzgerät möglich.
         </p>
         <!-- Sealed envelope, shown as plain text only. -->
-        <textarea :value="keyPackage" readonly rows="4" class="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"></textarea>
+        <Textarea :model-value="keyPackage" readonly rows="4" class="font-mono text-xs" />
         <div class="flex flex-wrap gap-2">
           <UiButton variant="outline" size="sm" @click="copyPackage">In die Zwischenablage</UiButton>
           <UiButton variant="outline" size="sm" @click="savePackage">Als Datei speichern</UiButton>
@@ -97,13 +92,15 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { copyToClipboard } from "quasar";
 import { backupProfileKey, fetchBackupRecoveryAgents } from "@/api/qdtBackup";
 import { notifySuccess } from "@/utils/notify";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import UiButton from "@/components/ui/Button.vue";
+import Select from "@/components/ui/Select.vue";
+import Textarea from "@/components/ui/Textarea.vue";
 
 const props = defineProps({ profile: { type: Object, required: true } });
 const emit = defineEmits(["close", "saved"]);
@@ -117,6 +114,14 @@ const recoveryAgents = ref([]);
 const busy = ref(false);
 const error = ref("");
 const message = ref("");
+
+const exportAgentOptions = computed(() => [
+  { label: "Originalgerät", value: "" },
+  ...recoveryAgents.value.map((candidate) => ({
+    label: `${candidate.hostname} · ${candidate.site}`,
+    value: candidate.agent_id,
+  })),
+]);
 
 // Mirrors the API limits: 12 to 1024 bytes, and a typo in a password nobody can
 // reset must not reach the device.

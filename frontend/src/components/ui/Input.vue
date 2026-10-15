@@ -11,6 +11,9 @@ const props = defineProps<{
   readonly?: boolean;
   autocomplete?: string;
   class?: HTMLAttributes["class"];
+  // Vue applies v-model modifiers only for native elements; a component has to
+  // honour them itself, otherwise v-model.number stores the raw string.
+  modelModifiers?: { number?: boolean; trim?: boolean };
 }>();
 
 const emit = defineEmits<{
@@ -30,7 +33,14 @@ const classes = computed(() =>
 
 function onInput(e: Event) {
   const target = e.target as HTMLInputElement;
-  emit("update:modelValue", target.value);
+  let value: string | number = target.value;
+  if (props.modelModifiers?.trim) value = value.trim();
+  if (props.modelModifiers?.number) {
+    const parsed = Number(value);
+    // An unparsable entry keeps the typed text, exactly like Vue's own cast.
+    value = value === "" || Number.isNaN(parsed) ? value : parsed;
+  }
+  emit("update:modelValue", value);
 }
 </script>
 

@@ -168,7 +168,7 @@
         </label>
 
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="editor.enabled" type="checkbox" class="h-4 w-4 rounded border-input" />
+          <Checkbox v-model="editor.enabled" />
           Aktiv
         </label>
 
@@ -182,14 +182,7 @@
           <div v-if="sources.length" class="space-y-2 rounded-lg border p-3" :aria-busy="sourcesLoading">
             <div class="flex flex-wrap items-center gap-2">
               <Input v-model="sourceSearch" class="min-w-40 flex-1" aria-label="Backup-Quellen durchsuchen" placeholder="Quelle oder Pfad suchen…" />
-              <select v-model="sourceType" aria-label="Quellentyp" class="min-h-11 rounded-md border border-input bg-background px-3 text-sm">
-                <option value="">Alle Typen</option>
-                <option value="files">Dateien / Laufwerke</option>
-                <option value="database">Datenbanken</option>
-                <option value="image">Systemimages</option>
-                <option value="zfs">ZFS</option>
-                <option value="proxmox">Proxmox</option>
-              </select>
+              <Select v-model="sourceType" :options="sourceTypeOptions" class="min-h-11 w-44" />
               <span class="text-xs tabular-nums text-muted-foreground" aria-live="polite">{{ visibleSources.length }} Quellen · {{ selectedSources.length }} gewählt</span>
             </div>
             <p v-for="(notice, index) in sourceNotices" :key="index" role="status" class="rounded-md border border-destructive/30 p-3 text-sm text-destructive">
@@ -198,7 +191,12 @@
             <div class="max-h-64 space-y-1 overflow-auto">
               <div v-for="source in visibleSources" :key="source.path" class="flex flex-wrap items-start gap-2 rounded-md p-2 hover:bg-muted/50">
                 <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-3 py-2">
-                  <input v-model="selectedSources" type="checkbox" class="mt-1 h-4 w-4 shrink-0 rounded border-input focus-visible:ring-2 focus-visible:ring-ring" :value="source.path" :disabled="Boolean(source.problem) && !selectedSources.includes(source.path)" @change="syncSelectedSources" />
+                  <Checkbox
+                    class="mt-1"
+                    :model-value="selectedSources.includes(source.path)"
+                    :disabled="Boolean(source.problem) && !selectedSources.includes(source.path)"
+                    @update:model-value="(checked) => toggleSource(source.path, checked)"
+                  />
                   <span class="min-w-0 flex-1">
                     <span class="flex items-center gap-2 font-medium">
                       <Folder v-if="source.kind === 'folder'" aria-hidden="true" class="h-4 w-4 shrink-0" />
@@ -235,7 +233,7 @@
               </div>
             </div>
           </div>
-          <textarea id="backup-paths" v-model="editor.paths" class="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring" placeholder="C:\\Daten" @input="syncSourceSelection"></textarea>
+          <Textarea id="backup-paths" v-model="editor.paths" class="min-h-20" placeholder="C:\\Daten" @update:model-value="syncSourceSelection" />
         </div>
 
         <p v-if="(editor.paths || '').includes('proxmox:')" class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
@@ -262,7 +260,7 @@
 
         <label class="space-y-1 text-sm">
           <span>Ausschlüsse</span>
-          <textarea v-model="editor.excludes" class="min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring" placeholder="*.tmp"></textarea>
+          <Textarea v-model="editor.excludes" placeholder="*.tmp" />
         </label>
 
         <fieldset class="space-y-3 rounded-md border p-3">
@@ -270,9 +268,7 @@
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="space-y-1 text-sm">
               <span>Intervall</span>
-              <select v-model="editor.schedule_kind" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-                <option v-for="option in scheduleOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
+              <Select v-model="editor.schedule_kind" :options="scheduleOptions" />
             </label>
             <label v-if="editor.schedule_kind && editor.schedule_kind !== 'hourly'" class="space-y-1 text-sm">
               <span>Uhrzeit</span>
@@ -282,9 +278,7 @@
 
           <label v-if="editor.schedule_kind && editor.schedule_kind !== 'hourly'" class="space-y-1 text-sm">
             <span>Zeitzone</span>
-            <select v-model="editor.schedule_timezone" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-              <option v-for="zone in timezoneOptions" :key="zone" :value="zone">{{ zone }}</option>
-            </select>
+            <Select v-model="editor.schedule_timezone" :options="timezoneOptions" />
             <span class="block text-xs text-muted-foreground">Sommer- und Winterzeit folgen dieser Zone; gespeichert und angezeigt wird der Lauf in UTC.</span>
           </label>
 
@@ -292,7 +286,10 @@
             <span class="font-medium">Wochentage</span>
             <div class="flex flex-wrap gap-2">
               <label v-for="day in weekdayOptions" :key="day.value" class="flex min-h-11 items-center gap-2 rounded-md border px-3">
-                <input v-model="editor.schedule_weekdays" type="checkbox" :value="day.value" class="h-4 w-4 rounded border-input" />
+                <Checkbox
+                  :model-value="editor.schedule_weekdays.includes(day.value)"
+                  @update:model-value="(checked) => toggleWeekday(day.value, checked)"
+                />
                 {{ day.label }}
               </label>
             </div>
@@ -304,7 +301,7 @@
               <Input v-model="editor.schedule_month_day" type="number" min="1" max="31" :disabled="editor.schedule_month_last" />
             </label>
             <label class="flex items-center gap-2 pt-6 text-sm">
-              <input v-model="editor.schedule_month_last" type="checkbox" class="h-4 w-4 rounded border-input" />
+              <Checkbox v-model="editor.schedule_month_last" />
               Letzter Tag des Monats
             </label>
           </div>
@@ -316,11 +313,10 @@
         <fieldset class="space-y-3 rounded-md border p-3">
           <legend class="px-1 text-sm font-medium">Schattenkopie und Ziel</legend>
           <label class="flex items-start gap-2 text-sm">
-            <input
-              :checked="editor.vss_mode === 'required'"
-              type="checkbox"
-              class="mt-1 h-4 w-4 rounded border-input"
-              @change="editor.vss_mode = $event.target.checked ? 'required' : 'off'"
+            <Checkbox
+              class="mt-1"
+              :model-value="editor.vss_mode === 'required'"
+              @update:model-value="(checked) => (editor.vss_mode = checked ? 'required' : 'off')"
             />
             <span>
               Aus Schattenkopie sichern (VSS)
@@ -333,10 +329,7 @@
 
           <label class="space-y-1 text-sm">
             <span>Speicherziel</span>
-            <select v-model="editor.storage" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-              <option :value="null">Standard (Serverspeicher)</option>
-              <option v-for="storage in storages" :key="storage.id" :value="storage.id">{{ storage.name }}</option>
-            </select>
+            <Select v-model="editor.storage" :options="storageOptions" />
             <span v-if="!storages.length" class="block text-xs text-muted-foreground">
               Keine benannten Ziele verfügbar oder keine Berechtigung für die Speicherverwaltung.
             </span>
@@ -348,19 +341,11 @@
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="space-y-1 text-sm">
               <span>Kopie auf Gerät</span>
-              <select v-model="editor.replica_agent" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-                <option value="">Keine Zweitkopie</option>
-                <option v-for="candidate in replicaAgents" :key="candidate.agent_id" :value="candidate.agent_id">
-                  {{ candidate.hostname }}
-                </option>
-              </select>
+              <Select v-model="editor.replica_agent" :options="replicaAgentOptions" />
             </label>
             <label v-if="editor.replica_agent" class="space-y-1 text-sm">
               <span>Übertragung</span>
-              <select v-model="editor.replica_mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-                <option value="server">Über den Server</option>
-                <option value="lan">Direkt im LAN</option>
-              </select>
+              <Select v-model="editor.replica_mode" :options="replicaModeOptions" />
             </label>
           </div>
           <label v-if="editor.replica_agent" class="space-y-1 text-sm">
@@ -377,10 +362,7 @@
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="space-y-1 text-sm">
               <span>Regel</span>
-              <select v-model="editor.retention_mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-                <option value="days">Nach Tagen</option>
-                <option value="versions">Nach Sicherungsständen</option>
-              </select>
+              <Select v-model="editor.retention_mode" :options="retentionModeOptions" />
             </label>
             <label v-if="editor.retention_mode === 'versions'" class="space-y-1 text-sm">
               <span>Stände behalten (1-10000)</span>
@@ -428,11 +410,30 @@ import { useClientsStore, useConfigStore, useDashboardStore } from "@/stores";
 import { notifySuccess } from "@/utils/notify";
 import Badge from "@/components/ui/Badge.vue";
 import Dialog from "@/components/ui/Dialog.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
 import Input from "@/components/ui/Input.vue";
+import Select from "@/components/ui/Select.vue";
+import Textarea from "@/components/ui/Textarea.vue";
 import UiButton from "@/components/ui/Button.vue";
 import BackupRestoreDialog from "@/components/agents/BackupRestoreDialog.vue";
 import BackupKeyDialog from "@/components/agents/BackupKeyDialog.vue";
 
+const sourceTypeOptions = [
+  { label: "Alle Typen", value: "" },
+  { label: "Dateien / Laufwerke", value: "files" },
+  { label: "Datenbanken", value: "database" },
+  { label: "Systemimages", value: "image" },
+  { label: "ZFS", value: "zfs" },
+  { label: "Proxmox", value: "proxmox" },
+];
+const replicaModeOptions = [
+  { label: "Über den Server", value: "server" },
+  { label: "Direkt im LAN", value: "lan" },
+];
+const retentionModeOptions = [
+  { label: "Nach Tagen", value: "days" },
+  { label: "Nach Sicherungsständen", value: "versions" },
+];
 const scheduleOptions = [
   { label: "Aus", value: "" },
   { label: "Stündlich", value: "hourly" },
@@ -466,6 +467,31 @@ const visibleSources = computed(() => sources.value.filter((source) => {
 }));
 let sourceRequest = 0;
 let loadRequest = 0;
+const storageOptions = computed(() => [
+  { label: "Standard (Serverspeicher)", value: null },
+  ...storages.value.map((storage) => ({ label: storage.name, value: storage.id })),
+]);
+const replicaAgentOptions = computed(() => [
+  { label: "Keine Zweitkopie", value: "" },
+  ...replicaAgents.value.map((candidate) => ({ label: candidate.hostname, value: candidate.agent_id })),
+]);
+
+// Checkbox primitives are single values; these keep the array models intact.
+function toggleSource(path, checked) {
+  const next = new Set(selectedSources.value);
+  if (checked) next.add(path);
+  else next.delete(path);
+  selectedSources.value = Array.from(next);
+  syncSelectedSources();
+}
+
+function toggleWeekday(day, checked) {
+  const next = new Set(editor.value.schedule_weekdays || []);
+  if (checked) next.add(day);
+  else next.delete(day);
+  editor.value.schedule_weekdays = Array.from(next).sort((a, b) => a - b);
+}
+
 const browsePathValue = ref("");
 const browseEntries = ref([]);
 const storages = ref([]);

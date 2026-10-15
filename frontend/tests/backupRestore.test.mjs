@@ -14,6 +14,8 @@ function setup(inspect = async () => ({ files: null, total: 0 }), run = { id: 17
   const context = {
     AbortController, TextDecoder, Uint8Array, atob,
     ref: value => ({ value }), defineProps: () => ({ run }),
+    // Lazy getter is enough for the derived option lists under test.
+    computed: (getter) => ({ get value() { return getter(); } }),
     defineEmits: () => name => emitted.push(name),
     defineExpose() {},
     onMounted() {}, onBeforeUnmount: fn => { cleanup = fn; },

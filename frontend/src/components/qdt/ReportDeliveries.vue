@@ -257,11 +257,7 @@
             </div>
 
             <label class="flex cursor-pointer items-center gap-3 rounded-md border border-border p-3">
-              <input
-                v-model="form.enabled"
-                type="checkbox"
-                class="h-4 w-4 rounded border-input text-brand focus:ring-2 focus:ring-ring focus:ring-offset-2"
-              />
+              <Checkbox v-model="form.enabled" />
               <span class="text-sm font-medium">Versand aktiv</span>
             </label>
 
@@ -301,6 +297,7 @@ import {
   Loader2,
 } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
 import Card from "@/components/ui/Card.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
 import CardTitle from "@/components/ui/CardTitle.vue";
