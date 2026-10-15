@@ -104,6 +104,28 @@ InstallMesh() {
         fi
     fi
 
+    # Wayland clipboard needs wl-copy/wl-paste; X11 path uses xclip.
+    # Callers: InstallMesh from generate_linux_install.
+    # User: "Kannst du die Zwischenablagen Probleme noch lösen ?"
+    if ! command -v wl-copy >/dev/null 2>&1 || ! command -v wl-paste >/dev/null 2>&1 || ! command -v xclip >/dev/null 2>&1; then
+        echo "Installing mesh clipboard tools (wl-clipboard / xclip)..."
+        if command -v apt-get >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y wl-clipboard xclip || true
+        elif command -v dnf >/dev/null 2>&1; then
+            dnf install -y wl-clipboard xclip || true
+        elif command -v yum >/dev/null 2>&1; then
+            yum install -y wl-clipboard xclip || true
+        elif command -v zypper >/dev/null 2>&1; then
+            zypper --non-interactive install -y wl-clipboard xclip || true
+        elif command -v pacman >/dev/null 2>&1; then
+            pacman -Sy --noconfirm --needed wl-clipboard xclip || true
+        elif command -v apk >/dev/null 2>&1; then
+            apk add --no-cache wl-clipboard xclip || true
+        else
+            echo "WARN: install wl-clipboard and xclip manually for Mesh clipboard support"
+        fi
+    fi
+
     meshTmpDir='/root/meshtemp'
     mkdir -p $meshTmpDir
 

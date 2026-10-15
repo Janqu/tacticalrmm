@@ -44,7 +44,9 @@ APP_VER = "0.0.205"
 # https://github.com/amidaware/rmmagent
 LATEST_AGENT_VER = "2.11.0"
 
-MESH_VER = "1.2.4"
+# npm meshcentral@1.2.5 — includes automatic-clipboard fix (#7260) and current agent builds.
+# Callers: install.sh / update.sh / docker tactical-meshcentral. User: "weiter"
+MESH_VER = "1.2.5"
 
 NATS_SERVER_VER = "2.14.4"
 
