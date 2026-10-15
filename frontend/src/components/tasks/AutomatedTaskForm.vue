@@ -38,19 +38,28 @@
             </CardContent>
             <CardContent v-show="!isAgentTask">
               Supported Platforms
-              <q-option-group
-                v-model="state.task_supported_platforms"
-                :options="plat_options"
-                type="checkbox"
-                inline
-              />
+              <div class="flex flex-row flex-wrap items-center gap-3">
+                <Checkbox
+                  v-for="plat in plat_options"
+                  :key="plat.value"
+                  :label="plat.label"
+                  :model-value="state.task_supported_platforms.includes(plat.value)"
+                  @update:model-value="
+                    (checked) =>
+                      toggleArrayValue(
+                        state.task_supported_platforms,
+                        plat.value,
+                        checked,
+                      )
+                  "
+                />
+              </div>
             </CardContent>
             <CardContent>
-              <q-checkbox
-                dense
+              <Checkbox
                 label="Collector Task"
                 v-model="collector"
-                class="q-pb-sm"
+                labelClass="q-pb-sm"
                 @update:model-value="
                   state.custom_field = null;
                   state.collector_all_output = false;
@@ -71,12 +80,11 @@
                 "
                 filterable
               />
-              <q-checkbox
+              <Checkbox
                 v-if="collector"
-                dense
                 label="Save all output"
                 v-model="state.collector_all_output"
-                class="q-py-sm"
+                labelClass="q-py-sm"
               />
             </CardContent>
             <CardContent>
@@ -102,9 +110,9 @@
             <q-form @submit.prevent="addAction">
               <div class="row q-pa-sm q-gutter-x-xs items-center">
                 <div class="text-subtitle2 col-12">Action Type:</div>
-                <q-option-group
+                <RadioGroup
                   class="col-12"
-                  inline
+                  orientation="horizontal"
                   v-model="actionType"
                   :options="[
                     { label: 'Script', value: 'script' },
@@ -153,37 +161,26 @@
                   new-value-mode="add"
                 />
 
-                <q-input
+                <label
                   v-if="actionType === 'script'"
-                  class="col-2"
-                  filled
-                  dense
-                  v-model.number="defaultTimeout"
-                  type="number"
-                  label="Timeout (seconds)"
-                />
+                  class="col-2 space-y-1 text-sm"
+                >
+                  <span>Timeout (seconds)</span>
+                  <Input v-model.number="defaultTimeout" type="number" />
+                </label>
 
-                <q-input
-                  v-if="actionType === 'cmd'"
-                  label="Command"
-                  v-model="command"
-                  dense
-                  filled
-                  class="col-5"
-                />
-                <q-input
-                  v-if="actionType === 'cmd'"
-                  class="col-2"
-                  filled
-                  dense
-                  v-model.number="defaultTimeout"
-                  type="number"
-                  label="Timeout (seconds)"
-                />
-                <q-option-group
+                <label v-if="actionType === 'cmd'" class="col-5 space-y-1 text-sm">
+                  <span>Command</span>
+                  <Input v-model="command" />
+                </label>
+                <label v-if="actionType === 'cmd'" class="col-2 space-y-1 text-sm">
+                  <span>Timeout (seconds)</span>
+                  <Input v-model.number="defaultTimeout" type="number" />
+                </label>
+                <RadioGroup
                   v-if="actionType === 'cmd'"
                   class="col-4 q-pl-sm"
-                  inline
+                  orientation="horizontal"
                   v-model="shell"
                   :options="[
                     { label: 'CMD', value: 'cmd' },
@@ -196,23 +193,19 @@
               </div>
             </q-form>
             <div v-if="shell === 'custom'" class="col-5">
-              <q-input
-                v-model="custom_shell"
-                outlined
-                label="Custom shell"
-                stack-label
-                placeholder="/usr/bin/python3"
-              />
+              <label class="space-y-1 text-sm">
+                <span>Custom shell</span>
+                <Input v-model="custom_shell" placeholder="/usr/bin/python3" />
+              </label>
             </div>
             <div class="text-subtitle2 q-pa-sm">
               Actions:
               <Tooltip :content="&quot;Continue task if an action fails&quot;">
                 <template #trigger>
-                <q-checkbox
-                class="float-right"
+                <Checkbox
+                labelClass="float-right"
                 label="Continue on Errors"
-                v-model="state.continue_on_error"
-                dense />
+                v-model="state.continue_on_error" />
                 </template>
               </Tooltip>
             </div>
@@ -273,12 +266,10 @@
           <div class="scroll" style="height: 60vh; max-height: 60vh">
             <q-form @submit.prevent ref="taskDetailForm">
               <CardContent>
-                <q-option-group
+                <RadioGroup
                   v-model="state.task_type"
-                  label="Task run type"
                   :options="taskTypeOptions"
-                  dense
-                  inline
+                  orientation="horizontal"
                   @update:model-value="$refs.taskDetailForm.resetValidation()"
                 />
               </CardContent>
@@ -308,17 +299,13 @@
                   :rules="[(val) => !!val || '*Required']"
                 />
 
-                  <!-- expires on input -->               <q-input
-                  v-if="!isPosix"
-                  class="col-6 q-pa-sm"
-                  type="datetime-local"
-                  dense
-                  stack-label
-                  label="Expires on"
-                  filled
-                  v-model="state.expire_date"
-                  hint="Agent timezone will be used"
-                />
+                  <!-- expires on input -->               <label v-if="!isPosix" class="col-6 q-pa-sm space-y-1 text-sm">
+                  <span>Expires on</span>
+                  <Input type="datetime-local" v-model="state.expire_date" />
+                  <span class="block text-xs text-muted-foreground"
+                    >Agent timezone will be used</span
+                  >
+                </label>
               </CardContent>
 
               <CardContent v-if="
@@ -380,22 +367,32 @@
 
                 <div class="col-12 q-pa-sm">
                     <!-- day of week input -->                 Run on Days:
-                  <q-option-group
-                    :rules="[(val) => val.length > 0 || '*Required']"
-                    inline
-                    dense
-                    :options="dayOfWeekOptions"
-                    type="checkbox"
-                    v-model="state.run_time_bit_weekdays"
-                  />
+                  <div class="flex flex-row flex-wrap items-center gap-3">
+                    <Checkbox
+                      v-for="day in dayOfWeekOptions"
+                      :key="day.value"
+                      :label="day.label"
+                      :model-value="
+                        state.run_time_bit_weekdays.includes(day.value)
+                      "
+                      @update:model-value="
+                        (checked) =>
+                          toggleArrayValue(
+                            state.run_time_bit_weekdays,
+                            day.value,
+                            checked,
+                          )
+                      "
+                    />
+                  </div>
                 </div>
               </CardContent>
 
                 <!-- monthly options -->             <CardContent v-if="state.task_type === 'monthly'" class="row">
-                  <!-- type of monthly schedule -->               <q-option-group
+                  <!-- type of monthly schedule -->               <RadioGroup
                   class="col-12 q-pa-sm"
                   v-model="monthlyType"
-                  inline
+                  orientation="horizontal"
                   :options="[
                     { label: 'On Days', value: 'days' },
                     { label: 'On Weeks', value: 'weeks' },
@@ -635,11 +632,10 @@
                   ]"
                 />
 
-                <q-checkbox
+                <Checkbox
                   v-if="!isPosix"
-                  :disable="!state.task_repetition_interval"
-                  class="col-6 q-pa-sm"
-                  dense
+                  :disabled="!state.task_repetition_interval"
+                  labelClass="col-6 q-pa-sm"
                   v-model="state.stop_task_at_duration_end"
                   label="Stop all tasks at the end of duration"
                 />
@@ -673,11 +669,10 @@
                   <q-tooltip>Must set an expire date</q-tooltip>
                 </q-checkbox>
                 <div class="col-6"></div>
-                <q-checkbox
+                <Checkbox
                   v-if="!isPosix"
-                  :disable="state.task_type === 'runonce'"
-                  class="col-6 q-pa-sm"
-                  dense
+                  :disabled="state.task_type === 'runonce'"
+                  labelClass="col-6 q-pa-sm"
                   v-model="state.run_asap_after_missed"
                   label="Run task ASAP after a scheduled start is missed"
                 />
@@ -768,7 +763,10 @@ import Card from "@/components/ui/Card.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
-import { GripVertical, FileText, Terminal } from "lucide-vue-next"
+import Input from "@/components/ui/Input.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
+import RadioGroup from "@/components/ui/RadioGroup.vue";
+import { GripVertical, FileText, Terminal, X, Plus } from "lucide-vue-next"
 import UiButton from "@/components/ui/Button.vue";;
 
 // static data
@@ -868,7 +866,8 @@ export default defineComponent({
 
  CardHeader, CardContent, CardFooter,
  Card, TacticalDropdown, draggable ,
-    Tooltip,},
+    Tooltip,
+    Input, Checkbox, RadioGroup, X, Plus,},
   name: "AddAutomatedTask",
   emits: [...useDialogPluginComponent.emits],
   props: {
@@ -990,6 +989,13 @@ export default defineComponent({
       localTask.run_time_bit_weekdays = allWeekDaysCheckbox.value
         ? dayOfWeekOptions.map((day) => day.value)
         : [];
+    }
+
+    // Checkbox primitives are single values; this keeps the array models intact.
+    function toggleArrayValue(list, value, checked) {
+      const index = list.indexOf(value);
+      if (checked && index === -1) list.push(value);
+      else if (!checked && index !== -1) list.splice(index, 1);
     }
 
     // function for adding script and commands to be run from task
@@ -1245,6 +1251,7 @@ export default defineComponent({
       toggleMonths,
       toggleMonthDays,
       toggleWeekDays,
+      toggleArrayValue,
 
       // quasar dialog
       dialogRef,

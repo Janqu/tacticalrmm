@@ -28,23 +28,14 @@
         >
           <Card>
             <CardHeader>
-              <q-input
-                label="Name"
-                class="q-mb-none"
-                outlined
-                dense
-                v-model="template.name"
-                :rules="[(val) => !!val || '*Required']"
-              />
+              <label class="space-y-1 text-sm">
+                <span>Name</span>
+                <Input v-model="template.name" required />
+              </label>
             </CardHeader>
 
             <CardContent>
-              <q-toggle
-                v-model="template.is_active"
-                color="green"
-                label="Enabled"
-                left-label
-              />
+              <Switch v-model="template.is_active" label="Enabled" />
             </CardContent>
 
             <div class="q-pl-md text-subtitle1">
@@ -52,13 +43,10 @@
             </div>
 
             <CardContent>
-              <q-input
-                label="Email From address"
-                class="q-mb-sm"
-                outlined
-                dense
-                v-model="template.email_from"
-              />
+              <label class="q-mb-sm space-y-1 text-sm">
+                <span>Email From address</span>
+                <Input v-model="template.email_from" />
+              </label>
             </CardContent>
 
             <CardContent class="row">
@@ -138,12 +126,11 @@
             </div>
 
             <CardHeader>
-              <q-option-group
+              <RadioGroup
                 v-model="template.action_type"
                 class="q-pb-sm"
-                :options="actionTypeOptions"
-                dense
-                inline
+                :options="actionTypeRadioOptions"
+                orientation="horizontal"
               />
 
               <tactical-dropdown
@@ -213,18 +200,17 @@
                 new-value-mode="add"
               />
 
-              <q-input
+              <label
                 v-if="template.action_type !== 'rest'"
-                class="q-mb-sm"
-                label="Failure script timeout (seconds)"
-                outlined
-                type="number"
-                v-model.number="template.action_timeout"
-                dense
-                :rules="[
-                  (val) => !!val || 'Failure script timeout is required',
-                ]"
-              />
+                class="q-mb-sm space-y-1 text-sm"
+              >
+                <span>Failure script timeout (seconds)</span>
+                <Input
+                  v-model.number="template.action_timeout"
+                  type="number"
+                  required
+                />
+              </label>
             </CardHeader>
 
             <div class="q-pl-md text-subtitle1">
@@ -238,12 +224,11 @@
             </div>
 
             <CardContent>
-              <q-option-group
+              <RadioGroup
                 v-model="template.resolved_action_type"
                 class="q-pb-sm"
-                :options="actionTypeOptions"
-                dense
-                inline
+                :options="actionTypeRadioOptions"
+                orientation="horizontal"
               />
 
               <tactical-dropdown
@@ -312,18 +297,17 @@
                 new-value-mode="add"
               />
 
-              <q-input
+              <label
                 v-if="template.resolved_action_type !== 'rest'"
-                class="q-mb-sm"
-                label="Resolved script timeout (seconds)"
-                outlined
-                type="number"
-                v-model.number="template.resolved_action_timeout"
-                dense
-                :rules="[
-                  (val) => !!val || 'Resolved script timeout is required',
-                ]"
-              />
+                class="q-mb-sm space-y-1 text-sm"
+              >
+                <span>Resolved script timeout (seconds)</span>
+                <Input
+                  v-model.number="template.resolved_action_timeout"
+                  type="number"
+                  required
+                />
+              </label>
             </CardContent>
 
             <div class="q-pl-md text-subtitle1">
@@ -339,26 +323,11 @@
             </div>
 
             <CardFooter>
-              <q-toggle
-                v-model="template.agent_script_actions"
-                label="Agents"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.agent_script_actions" label="Agents" />
 
-              <q-toggle
-                v-model="template.check_script_actions"
-                label="Checks"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.check_script_actions" label="Checks" />
 
-              <q-toggle
-                v-model="template.task_script_actions"
-                label="Tasks"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.task_script_actions" label="Tasks" />
             </CardFooter>
           </Card>
         </q-step>
@@ -403,16 +372,14 @@
               />
             </CardHeader>
             <CardContent>
-              <q-input
-                label="Alert again if not resolved after (days)"
-                outlined
-                type="number"
-                v-model.number="template.agent_periodic_alert_days"
-                dense
-                :rules="[
-                  (val) => val >= 0 || 'Periodic days must be 0 or greater',
-                ]"
-              />
+              <label class="space-y-1 text-sm">
+                <span>Alert again if not resolved after (days)</span>
+                <Input
+                  v-model.number="template.agent_periodic_alert_days"
+                  type="number"
+                  min="0"
+                />
+              </label>
             </CardContent>
 
             <div class="q-pl-md text-subtitle1">
@@ -427,18 +394,8 @@
               </Tooltip>
             </div>
             <CardFooter>
-              <q-toggle
-                v-model="template.agent_email_on_resolved"
-                label="Email"
-                color="green"
-                left-label
-              />
-              <q-toggle
-                v-model="template.agent_text_on_resolved"
-                label="Text"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.agent_email_on_resolved" label="Email" />
+              <Switch v-model="template.agent_text_on_resolved" label="Text" />
             </CardFooter>
           </Card>
         </q-step>
@@ -533,16 +490,14 @@
             </CardContent>
 
             <CardContent>
-              <q-input
-                label="Alert again if not resolved after (days)"
-                outlined
-                type="number"
-                v-model.number="template.check_periodic_alert_days"
-                dense
-                :rules="[
-                  (val) => val >= 0 || 'Periodic days must be 0 or greater',
-                ]"
-              />
+              <label class="space-y-1 text-sm">
+                <span>Alert again if not resolved after (days)</span>
+                <Input
+                  v-model.number="template.check_periodic_alert_days"
+                  type="number"
+                  min="0"
+                />
+              </label>
             </CardContent>
 
             <div class="q-pl-md text-subtitle1">
@@ -557,18 +512,8 @@
               </Tooltip>
             </div>
             <CardFooter>
-              <q-toggle
-                v-model="template.check_email_on_resolved"
-                label="Email"
-                color="green"
-                left-label
-              />
-              <q-toggle
-                v-model="template.check_text_on_resolved"
-                label="Text"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.check_email_on_resolved" label="Email" />
+              <Switch v-model="template.check_text_on_resolved" label="Text" />
             </CardFooter>
           </Card>
         </q-step>
@@ -663,16 +608,14 @@
             </CardContent>
 
             <CardContent>
-              <q-input
-                label="Alert again if not resolved (days)"
-                outlined
-                type="number"
-                v-model.number="template.task_periodic_alert_days"
-                dense
-                :rules="[
-                  (val) => val >= 0 || 'Periodic days must be 0 or greater',
-                ]"
-              />
+              <label class="space-y-1 text-sm">
+                <span>Alert again if not resolved (days)</span>
+                <Input
+                  v-model.number="template.task_periodic_alert_days"
+                  type="number"
+                  min="0"
+                />
+              </label>
             </CardContent>
 
             <div class="q-pl-md text-subtitle1">
@@ -687,18 +630,8 @@
               </Tooltip>
             </div>
             <CardFooter>
-              <q-toggle
-                v-model="template.task_email_on_resolved"
-                label="Email"
-                color="green"
-                left-label
-              />
-              <q-toggle
-                v-model="template.task_text_on_resolved"
-                label="Text"
-                color="green"
-                left-label
-              />
+              <Switch v-model="template.task_email_on_resolved" label="Email" />
+              <Switch v-model="template.task_text_on_resolved" label="Text" />
             </CardFooter>
           </Card>
         </q-step>
@@ -747,6 +680,9 @@ import { isValidEmail } from "@/utils/validation";
 import UiButton from "@/components/ui/Button.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import TacticalDropdown from "@/components/ui/TacticalDropdown.vue";
+import Input from "@/components/ui/Input.vue";
+import RadioGroup from "@/components/ui/RadioGroup.vue";
+import Switch from "@/components/ui/Switch.vue";
 
 // types
 import type { AlertTemplate, AlertSeverity } from "@/types/alerts";
@@ -938,6 +874,21 @@ const actionTypeOptions = computed(() => {
 
   return modifiedOptions;
 });
+
+// RadioGroup reads a disabled flag, Quasar used "disable"
+const actionTypeRadioOptions = computed(() =>
+  (
+    actionTypeOptions.value as {
+      label: string;
+      value: string;
+      disable?: boolean;
+    }[]
+  ).map((option) => ({
+    label: option.label,
+    value: option.value,
+    disabled: option.disable === true,
+  })),
+);
 
 const stepper = ref<QStepper | null>(null);
 function toggleAddEmail() {

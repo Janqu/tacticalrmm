@@ -19,55 +19,47 @@
             label="Standort"
             :rules="[(val) => !!val || 'Standort ist erforderlich']"
           />
-          <q-input
-            outlined
-            dense
-            v-model="form.name"
-            label="Name"
-            :rules="[(val) => !!val || 'Name ist erforderlich']"
-          />
-          <q-select
-            outlined
-            dense
-            emit-value
-            map-options
-            v-model="form.device_type"
-            :options="typeOptions"
-            label="Typ"
-          />
+          <label class="space-y-1 text-sm">
+            <span>Name</span>
+            <Input v-model="form.name" required />
+          </label>
+          <label class="space-y-1 text-sm">
+            <span>Typ</span>
+            <Select v-model="form.device_type" :options="typeOptions" />
+          </label>
           <div class="row q-col-gutter-sm">
             <div class="col-8">
-              <q-input
-                outlined
-                dense
-                v-model="form.ip"
-                label="IP-Adresse oder Hostname"
-                :rules="[(val) => !!val || 'IP ist erforderlich']"
-              />
+              <label class="space-y-1 text-sm">
+                <span>IP-Adresse oder Hostname</span>
+                <Input v-model="form.ip" required />
+              </label>
             </div>
             <div class="col-4">
-              <q-input outlined dense type="number" v-model.number="form.port" label="Port" />
+              <label class="space-y-1 text-sm">
+                <span>Port</span>
+                <Input v-model.number="form.port" type="number" />
+              </label>
             </div>
           </div>
-          <q-input
-            outlined
-            dense
-            v-model="form.community"
-            label="SNMP Community"
-            hint="Wird maskiert angezeigt; unverändert lassen behält den gespeicherten Wert."
-          />
-          <q-input outlined dense v-model="form.description" label="Beschreibung" />
-          <q-input
-            outlined
-            dense
-            type="number"
-            v-model.number="form.offline_minutes"
-            label="Offline nach (Minuten ohne Antwort)"
-          />
-          <q-toggle v-model="form.enabled" label="Aktiv" />
+          <label class="space-y-1 text-sm">
+            <span>SNMP Community</span>
+            <Input v-model="form.community" />
+            <span class="block text-xs text-muted-foreground">
+              Wird maskiert angezeigt; unverändert lassen behält den gespeicherten Wert.
+            </span>
+          </label>
+          <label class="space-y-1 text-sm">
+            <span>Beschreibung</span>
+            <Input v-model="form.description" />
+          </label>
+          <label class="space-y-1 text-sm">
+            <span>Offline nach (Minuten ohne Antwort)</span>
+            <Input v-model.number="form.offline_minutes" type="number" />
+          </label>
+          <Switch v-model="form.enabled" label="Aktiv" />
           <Tooltip>
             <template #trigger>
-            <q-toggle v-model="form.email_alerts" label="E-Mail bei Alarm" />
+            <Switch v-model="form.email_alerts" label="E-Mail bei Alarm" />
             </template>
           </Tooltip>
           <Tooltip>
@@ -98,16 +90,16 @@
               class="row q-col-gutter-xs q-mb-xs items-center"
             >
               <div class="col-3">
-                <q-input outlined dense v-model="row.metric" label="Name" />
+                <label class="space-y-1 text-sm"><span>Name</span><Input v-model="row.metric" /></label>
               </div>
               <div class="col-3">
-                <q-input outlined dense v-model="row.oid" label="OID" />
+                <label class="space-y-1 text-sm"><span>OID</span><Input v-model="row.oid" /></label>
               </div>
               <div class="col-3">
-                <q-input outlined dense v-model="row.max_oid" label="Max-OID" />
+                <label class="space-y-1 text-sm"><span>Max-OID</span><Input v-model="row.max_oid" /></label>
               </div>
               <div class="col-2">
-                <q-input outlined dense v-model="row.scale" label="Faktor" />
+                <label class="space-y-1 text-sm"><span>Faktor</span><Input v-model="row.scale" /></label>
               </div>
               <div class="col-1 text-right">
                 <UiButton variant="ghost" size="icon" aria-label="close" @click="mapRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
@@ -135,24 +127,19 @@
               class="row q-col-gutter-xs q-mb-xs items-center"
             >
               <div class="col-4">
-                <q-input outlined dense v-model="row.metric" label="Name / Präfix" />
+                <label class="space-y-1 text-sm"><span>Name / Präfix</span><Input v-model="row.metric" /></label>
               </div>
               <div class="col-2">
-                <q-input outlined dense v-model="row.warning" label="Warnung" />
+                <label class="space-y-1 text-sm"><span>Warnung</span><Input v-model="row.warning" /></label>
               </div>
               <div class="col-2">
-                <q-input outlined dense v-model="row.error" label="Alarm" />
+                <label class="space-y-1 text-sm"><span>Alarm</span><Input v-model="row.error" /></label>
               </div>
               <div class="col-3">
-                <q-select
-                  outlined
-                  dense
-                  emit-value
-                  map-options
-                  v-model="row.direction"
-                  :options="directionOptions"
-                  label="Richtung"
-                />
+                <label class="space-y-1 text-sm">
+                  <span>Richtung</span>
+                  <Select v-model="row.direction" :options="directionOptions" />
+                </label>
               </div>
               <div class="col-1 text-right">
                 <UiButton variant="ghost" size="icon" aria-label="close" @click="thresholdRows.splice(i, 1)"><X class="h-4 w-4" /></UiButton>
@@ -182,6 +169,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from "vue";
+import { X, Compass, Plus } from "lucide-vue-next";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import { useDialogPluginComponent } from "quasar";
 import { useSiteDropdown } from "@/composables/clients";
@@ -192,6 +180,9 @@ import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import CardHeader from "@/components/ui/CardHeader.vue";
 import UiButton from "@/components/ui/Button.vue";
+import Input from "@/components/ui/Input.vue";
+import Select from "@/components/ui/Select.vue";
+import Switch from "@/components/ui/Switch.vue";
 
 const props = defineProps({
   device: Object,

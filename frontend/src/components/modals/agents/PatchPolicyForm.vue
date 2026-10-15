@@ -11,67 +11,27 @@
     <CardContent class="row">
       <div class="col-3">Critical:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.critical"
-        :options="severityOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.critical" :options="severityOptions" />
     </CardContent>
     <CardContent class="row">
       <div class="col-3">Important:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.important"
-        :options="severityOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.important" :options="severityOptions" />
     </CardContent>
     <CardContent class="row">
       <div class="col-3">Moderate:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.moderate"
-        :options="severityOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.moderate" :options="severityOptions" />
     </CardContent>
     <CardContent class="row">
       <div class="col-3">Low:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.low"
-        :options="severityOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.low" :options="severityOptions" />
     </CardContent>
     <CardContent class="row">
       <div class="col-3">Other:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.other"
-        :options="severityOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.other" :options="severityOptions" />
     </CardContent>
                                   
     <div class="text-subtitle2">Installation Schedule</div>
@@ -79,79 +39,31 @@
     <CardContent class="row">
       <div class="col-3">Schedule Frequency:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.run_time_frequency"
-        :options="frequencyOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.run_time_frequency" :options="frequencyOptions" />
     </CardContent>
     <CardContent class="row" v-if="winupdatepolicy.run_time_frequency === 'monthly'">
       <div class="col-3">Day of month to run:</div>
       <div class="col-4"></div>
-      <q-select
+      <Select
         v-show="winupdatepolicy.run_time_frequency !== 'inherit'"
-        dense
         class="col-5"
-        outlined
         v-model="winupdatepolicy.run_time_day"
         :options="monthDays"
-        emit-value
-        map-options
       />
     </CardContent>
     <CardContent class="row" v-show="winupdatepolicy.run_time_frequency !== 'inherit'">
       <div class="col-3">Scheduled Time:</div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.run_time_hour"
-        :options="timeOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.run_time_hour" :options="timeOptions" />
     </CardContent>
     <CardContent v-if="winupdatepolicy.run_time_frequency === 'daily'" v-show="winupdatepolicy.run_time_frequency !== 'inherit'">
       <div class="gap-2">
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="0"
-          label="Monday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="1"
-          label="Tuesday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="2"
-          label="Wednesday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="3"
-          label="Thursday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="4"
-          label="Friday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="5"
-          label="Saturday"
-        />
-        <q-checkbox
-          v-model="winupdatepolicy.run_time_days"
-          :val="6"
-          label="Sunday"
+        <Checkbox
+          v-for="day in weekdayOptions"
+          :key="day.value"
+          :label="day.label"
+          :model-value="(winupdatepolicy.run_time_days || []).includes(day.value)"
+          @update:model-value="(checked) => toggleRunTimeDay(day.value, checked)"
         />
       </div>
     </CardContent>
@@ -161,47 +73,34 @@
     <CardContent class="row">
       <div class="col-3"></div>
       <div class="col-4"></div>
-      <q-select
-        dense
-        class="col-5"
-        outlined
-        v-model="winupdatepolicy.reboot_after_install"
-        :options="rebootOptions"
-        emit-value
-        map-options
-      />
+      <Select class="col-5" v-model="winupdatepolicy.reboot_after_install" :options="rebootOptions" />
     </CardContent>
                            
     <div class="text-subtitle2">Failed Patches</div>
     <Separator />
     <CardContent class="row" v-if="!policy">
       <div class="col-5">
-        <q-checkbox
-          v-model="winupdatepolicy.reprocess_failed_inherit"
-          label="Inherit failed patch settings"
-        />
+        <Checkbox v-model="winupdatepolicy.reprocess_failed_inherit" label="Inherit failed patch settings" />
       </div>
     </CardContent>
     <CardContent class="row" v-show="!winupdatepolicy.reprocess_failed_inherit">
       <div class="col-5">
-        <q-checkbox
-          v-model="winupdatepolicy.reprocess_failed"
-          label="Reprocess failed patches"
-        />
+        <Checkbox v-model="winupdatepolicy.reprocess_failed" label="Reprocess failed patches" />
       </div>
 
       <div class="col-3">
-        <q-input
-          dense
-          v-model.number="winupdatepolicy.reprocess_failed_times"
-          type="number"
-          filled
-          label="Times"
-          :rules="[(val) => val > 0 || 'Must be greater than 0']"
-        />
+        <label class="space-y-1 text-sm">
+          <span>Times</span>
+          <Input
+            v-model.number="winupdatepolicy.reprocess_failed_times"
+            type="number"
+            min="1"
+            required
+          />
+        </label>
       </div>
       <div class="col-3"></div>
-      <q-checkbox
+      <Checkbox
         v-model="winupdatepolicy.email_if_fail"
         label="Send an email when patch installation fails"
       />
@@ -222,13 +121,16 @@ import Separator from "@/components/ui/Separator.vue";
 import CardContent from "@/components/ui/CardContent.vue";
 import CardFooter from "@/components/ui/CardFooter.vue";
 import UiButton from "@/components/ui/Button.vue";
+import Input from "@/components/ui/Input.vue";
+import Select from "@/components/ui/Select.vue";
+import Checkbox from "@/components/ui/Checkbox.vue";
 
 export default {
   components: {
-
-
     UiButton,
-
+    Input,
+    Select,
+    Checkbox,
     CardContent, CardFooter,
     Separator,
   },
@@ -275,9 +177,24 @@ export default {
       ],
       timeOptions: scheduledTimes,
       monthDays,
+      weekdayOptions: [
+        { label: "Monday", value: 0 },
+        { label: "Tuesday", value: 1 },
+        { label: "Wednesday", value: 2 },
+        { label: "Thursday", value: 3 },
+        { label: "Friday", value: 4 },
+        { label: "Saturday", value: 5 },
+        { label: "Sunday", value: 6 },
+      ],
     };
   },
   methods: {
+    toggleRunTimeDay(day, checked) {
+      const next = new Set(this.winupdatepolicy.run_time_days || []);
+      if (checked) next.add(day);
+      else next.delete(day);
+      this.winupdatepolicy.run_time_days = Array.from(next).sort((a, b) => a - b);
+    },
     submit() {
       this.$q.loading.show();
 
