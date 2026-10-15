@@ -154,41 +154,42 @@
                 </q-item>
               </q-list>
             </q-menu>
-            <q-table
+            <DataTable
               class="col"
               :rows="tableRows"
               :columns="columns"
               row-key="name"
-              flat
               dense
               hide-pagination
-              no-data-label="No values found"
+              :page-size="0"
+              :page-size-options="[0, 50, 100]"
+              empty-message="No values found"
               :loading="loading"
-              :pagination="{ rowsPerPage: 0 }"
+              :max-height="''"
             >
-              <template #body-cell-name="props">
-                <q-td :props="props" class="registry-cell">
+              <template #cell-name="{ row }">
+                <div class="registry-cell">
                   <div class="registry-item">
-                    <component :is="`img:${props.row.type === 'REG_MULTI_SZ' || props.row.type === 'REG_SZ' || props.row.type === 'REG_EXPAND_SZ' ? stringType : binaryType}`" class="h-[14px] w-[14px] registry-icon" />
+                    <component :is="`img:${row.type === 'REG_MULTI_SZ' || row.type === 'REG_SZ' || row.type === 'REG_EXPAND_SZ' ? stringType : binaryType}`" class="h-[14px] w-[14px] registry-icon" />
                     <q-input
-                      v-if="editingValueName === props.row.name"
+                      v-if="editingValueName === row.name"
                       v-model="editValueName"
                       dense
                       ref="editInputRef"
-                      @keyup.enter="finishRenameValue(props.row, 'enter')"
-                      @blur="finishRenameValue(props.row, 'blur')"
+                      @keyup.enter="finishRenameValue(row, 'enter')"
+                      @blur="finishRenameValue(row, 'blur')"
                       outlined
                       style="max-width: 200px"
                       @click.stop
                     />
                     <div
                       v-else
-                      @dblclick="openModifyDialog(props.row)"
+                      @dblclick="openModifyDialog(row)"
                       class="registry-name"
                     >
-                      <div class="cell-text">{{ props.row.name }}</div>
-                      <div v-if="props.row.name" class="cell-hover">
-                        {{ props.row.name }}
+                      <div class="cell-text">{{ row.name }}</div>
+                      <div v-if="row.name" class="cell-hover">
+                        {{ row.name }}
                       </div>
                     </div>
                   </div>
@@ -201,66 +202,61 @@
                       <q-item
                         clickable
                         v-close-popup
-                        @click="openModifyDialog(props.row)"
+                        @click="openModifyDialog(row)"
                       >
                         <q-item-section>Modify</q-item-section>
                       </q-item>
                       <q-item
                         clickable
                         v-close-popup
-                        @click="renameValue(props.row)"
+                        @click="renameValue(row)"
                       >
                         <q-item-section>Rename</q-item-section>
                       </q-item>
                       <q-item
                         clickable
                         v-close-popup
-                        @click="deleteValue(props.row)"
+                        @click="deleteValue(row)"
                       >
                         <q-item-section>Delete</q-item-section>
                       </q-item>
                     </q-list>
                   </q-menu>
-                </q-td>
+                </div>
               </template>
-              <template #body-cell-type="props">
-                <q-td :props="props">{{ props.row.type }}</q-td>
-              </template>
-              <template #body-cell-data="props">
-                <q-td :props="props">
-                  <span v-if="Array.isArray(props.row.data)">
+              <template #cell-data="{ row }">
+                <span v-if="Array.isArray(row.data)">
+                  {{
+                    JSON.stringify(row.data)
+                      .replace(/^\[|\]$/g, "")
+                      .replace(/['"]/g, "")
+                      .replace(/,/g, ", ")
+                  }}
+                  <q-tooltip
+                    anchor="top middle"
+                    self="bottom middle"
+                    :offset="[10, 10]"
+                  >
                     {{
-                      JSON.stringify(props.row.data)
+                      JSON.stringify(row.data)
                         .replace(/^\[|\]$/g, "")
                         .replace(/['"]/g, "")
                         .replace(/,/g, ", ")
                     }}
-                    <q-tooltip
-                      anchor="top middle"
-                      self="bottom middle"
-                      :offset="[10, 10]"
-                    >
-                      {{
-                        JSON.stringify(props.row.data)
-                          .replace(/^\[|\]$/g, "")
-                          .replace(/['"]/g, "")
-                          .replace(/,/g, ", ")
-                      }}
-                    </q-tooltip>
-                  </span>
-                  <span v-else>
-                    {{ props.row.data }}
-                    <q-tooltip
-                      anchor="top middle"
-                      self="bottom middle"
-                      :offset="[10, 10]"
-                    >
-                      {{ props.row.data }}
-                    </q-tooltip>
-                  </span>
-                </q-td>
+                  </q-tooltip>
+                </span>
+                <span v-else>
+                  {{ row.data }}
+                  <q-tooltip
+                    anchor="top middle"
+                    self="bottom middle"
+                    :offset="[10, 10]"
+                  >
+                    {{ row.data }}
+                  </q-tooltip>
+                </span>
               </template>
-            </q-table>
+            </DataTable>
           </div>
         </div>
       </template>
@@ -321,6 +317,7 @@ import {
   renameRegistryValue,
 } from "@/api/agents";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
+import DataTable from "@/components/ui/DataTable.vue";
 import RegistryValueModal from "@/components/agents/remotebg/RegistryValueModal.vue";
 import stringType from "../../../assets/string_type.png";
 import binaryType from "../../../assets/binary_type.png";
@@ -1007,7 +1004,7 @@ watch(currentPath, (newPath) => {
 .registry-cell:hover .cell-text {
   visibility: hidden;
 }
-::v-deep(.q-table__middle) {
+::v-deep(.qdt-table-scroll) {
   overflow: visible !important;
 }
 .folder-path {

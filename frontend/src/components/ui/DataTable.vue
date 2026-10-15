@@ -192,7 +192,7 @@ function cellText(columnDef, row) {
     <slot name="top" />
 
     <div
-      :class="cn('overflow-auto rounded-md', bordered && 'border')"
+      :class="cn('qdt-table-scroll overflow-auto rounded-md', bordered && 'border')"
       :style="maxHeight ? { maxHeight } : undefined"
     >
       <table class="w-full text-sm">
