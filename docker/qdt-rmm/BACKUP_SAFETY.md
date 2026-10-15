@@ -43,6 +43,22 @@ Ein hinterlegtes verschlüsseltes Recovery-Paket wird getrennt angezeigt.
 Das Kennwort und eine Kopie des Pakets müssen außerhalb des RMM aufbewahrt
 werden. ZFS-Raw-Streams benötigen zusätzlich die ursprünglichen ZFS-Schlüssel.
 
+## Wiederherstellung auf ein anderes Gerät
+
+**Dateien / Restore** erlaubt neben dem Quellgerät jeden Agenten desselben
+Kunden als Recovery-Agent. Suche, Vorschau und Wiederherstellung laufen dann
+über dieses Gerät, das dafür den Backup-Schlüssel des Profils braucht:
+
+- Quellgerät erreichbar: **Vom Quellgerät kopieren** überträgt den Schlüssel
+  direkt von Agent zu Agent.
+- Quellgerät verloren: **Notfalldatei importieren** mit dem Kennwort der
+  Schlüsseldatei. Ohne Paket und Kennwort ist die Sicherung nicht lesbar; beides
+  gehört außerhalb des RMM aufbewahrt.
+
+Gestartete Wiederherstellungen stehen mit Status, Dateizahl, geschriebener Menge
+und Zielordner im Dialog und können dort abgebrochen werden. Wiederhergestellt
+wird immer in einen neuen Unterordner; bestehende Dateien werden nicht ersetzt.
+
 ## S3-Löschschutz
 
 **Backup Speicher → Löschschutz-Konfiguration prüfen** liest die Object-Lock-

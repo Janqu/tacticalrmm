@@ -9,7 +9,48 @@
           <option value="replica">Zweitkopie</option>
         </select>
       </label>
+      <label v-if="run.profile" class="block space-y-1">
+        <span>Wiederherstellen auf</span>
+        <select v-model="target" :disabled="restoring" class="h-9 w-full rounded-md border border-input bg-background px-3" @change="changeTarget">
+          <option value="">Quellgerät{{ run.agent_hostname ? ` (${run.agent_hostname})` : "" }}</option>
+          <option v-for="candidate in recoveryAgents" :key="candidate.agent_id" :value="candidate.agent_id">
+            {{ candidate.hostname }} · {{ candidate.site }}
+          </option>
+        </select>
+        <span class="block text-xs text-muted-foreground">
+          Suche, Vorschau und Wiederherstellung laufen über dieses Gerät. Es braucht den Backup-Schlüssel des Profils.
+        </span>
+      </label>
+
+      <section v-if="target" class="space-y-2 rounded-md border p-3" aria-label="Backup-Schlüssel auf dem Zielgerät">
+        <strong>Schlüssel auf dem Zielgerät</strong>
+        <p class="text-xs text-muted-foreground">
+          Ohne den Schlüssel kann das Zielgerät die Sicherung nicht entschlüsseln. Solange das Quellgerät erreichbar ist,
+          wird der Schlüssel direkt kopiert. Ist es verloren, wird die Notfall-Schlüsseldatei mit ihrem Kennwort importiert.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <UiButton variant="outline" size="sm" :disabled="keyBusy || restoring" @click="copyKey">Vom Quellgerät kopieren</UiButton>
+          <UiButton variant="ghost" size="sm" :disabled="keyBusy || restoring" @click="showImport = !showImport">
+            {{ showImport ? "Import schließen" : "Notfalldatei importieren" }}
+          </UiButton>
+        </div>
+        <form v-if="showImport" class="space-y-2" @submit.prevent="importKey">
+          <label class="block space-y-1">
+            <span class="text-xs">Kennwort der Schlüsseldatei (mindestens 12 Zeichen)</span>
+            <Input v-model="keyPassword" type="password" autocomplete="off" :disabled="keyBusy" maxlength="1024" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-xs">Schlüsseldatei (leer lassen, wenn im Profil hinterlegt)</span>
+            <textarea v-model="keyPackage" :disabled="keyBusy" maxlength="4096" rows="3" class="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"></textarea>
+          </label>
+          <UiButton type="submit" size="sm" :disabled="keyBusy || keyPassword.length < 12">Importieren</UiButton>
+        </form>
+        <p v-if="keyMessage" role="status" class="text-xs">{{ keyMessage }}</p>
+        <p v-if="keyError" role="alert" class="text-xs text-destructive">{{ keyError }}</p>
+      </section>
+
       <BackupVerification :key="source" :run-id="run.id" :source="source" />
+      <BackupRestoreJobs ref="restoreJobs" :key="`jobs-${source}`" :run-id="run.id" :source="source" />
       <form class="flex gap-2" @submit.prevent="search">
         <Input v-model="query" aria-label="Dateiname oder Pfad suchen" placeholder="Dateiname oder Pfad suchen" maxlength="1000" :disabled="restoring" />
         <UiButton variant="outline" type="submit" :disabled="restoring">Suchen</UiButton>
@@ -49,7 +90,7 @@
         <UiButton variant="ghost" size="sm" :disabled="restoring || !selected.length" @click="selected = []">Auswahl leeren</UiButton>
       </div>
       <label class="block space-y-1">
-        <span>Zielordner auf dem Quellgerät (optional)</span>
+        <span>Zielordner auf {{ target ? "dem Zielgerät" : "dem Quellgerät" }} (optional)</span>
         <Input v-model="destination" :disabled="restoring" placeholder="Standard-Restore-Ordner" maxlength="1000" />
       </label>
       <p class="text-xs text-muted-foreground">Ein eigenes Ziel muss als absoluter Pfad bereits existieren. Die Dateien werden in einem neuen Unterordner wiederhergestellt; vorhandene Dateien bleiben erhalten.</p>
@@ -64,16 +105,26 @@
 
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from "vue";
-import { inspectBackupRun, restoreBackupRun } from "@/api/qdtBackup";
+import { backupProfileKey, fetchBackupRecoveryAgents, inspectBackupRun, restoreBackupRun } from "@/api/qdtBackup";
 import { notifySuccess } from "@/utils/notify";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import UiButton from "@/components/ui/Button.vue";
 import BackupVerification from "@/components/agents/BackupVerification.vue";
+import BackupRestoreJobs from "@/components/agents/BackupRestoreJobs.vue";
 
 const props = defineProps({ run: { type: Object, required: true } });
 const emit = defineEmits(["close"]);
 const source = ref("primary");
+const target = ref("");
+const recoveryAgents = ref([]);
+const restoreJobs = ref(null);
+const keyBusy = ref(false);
+const keyError = ref("");
+const keyMessage = ref("");
+const keyPassword = ref("");
+const keyPackage = ref("");
+const showImport = ref(false);
 const query = ref("");
 const files = ref([]);
 const total = ref(0);
@@ -107,7 +158,7 @@ async function loadFiles(nextOffset = 0) {
   files.value = [];
   offset.value = nextOffset;
   try {
-    const result = await inspectBackupRun(props.run.id, { operation: "list", source: source.value, query: activeQuery, offset: nextOffset }, request.signal);
+    const result = await inspectBackupRun(props.run.id, { operation: "list", source: source.value, target_agent: target.value, query: activeQuery, offset: nextOffset }, request.signal);
     if (request.signal.aborted) return;
     files.value = result.files || [];
     total.value = result.total;
@@ -129,6 +180,68 @@ function changeSource() {
   selected.value = [];
   clearPreview();
   search();
+}
+
+function changeTarget() {
+  keyError.value = "";
+  keyMessage.value = "";
+  changeSource();
+}
+
+// Kept pure so the target, selection and destination rules stay testable.
+function restoreRequest(state) {
+  return {
+    source: state.source || "primary",
+    target_agent: state.target || "",
+    paths: state.all ? [] : [...(state.paths || [])],
+    destination: String(state.destination || "").trim(),
+  };
+}
+
+async function loadRecoveryAgents() {
+  if (!props.run.profile) return;
+  try {
+    const rows = await fetchBackupRecoveryAgents(props.run.profile);
+    recoveryAgents.value = (Array.isArray(rows) ? rows : []).filter((row) => row.agent_id && row.agent_id !== props.run.agent);
+  } catch {
+    // A role without site management keeps the source device as the only target.
+    recoveryAgents.value = [];
+  }
+}
+
+async function runKeyOperation(payload, done) {
+  if (keyBusy.value || !props.run.profile) return;
+  keyBusy.value = true;
+  keyError.value = "";
+  keyMessage.value = "";
+  try {
+    await backupProfileKey(props.run.profile, payload);
+    keyMessage.value = done;
+  } catch (err) {
+    keyError.value = message(err);
+  } finally {
+    keyBusy.value = false;
+  }
+}
+
+async function copyKey() {
+  await runKeyOperation(
+    { operation: "copy", target_agent: target.value },
+    "Schlüssel auf das Zielgerät kopiert.",
+  );
+}
+
+async function importKey() {
+  if (keyPassword.value.length < 12) return;
+  await runKeyOperation(
+    { operation: "import", target_agent: target.value, password: keyPassword.value, package: keyPackage.value.trim() },
+    "Schlüsseldatei auf dem Zielgerät importiert.",
+  );
+  if (!keyError.value) {
+    keyPassword.value = "";
+    keyPackage.value = "";
+    showImport.value = false;
+  }
 }
 
 function nextPage() {
@@ -153,7 +266,7 @@ async function previewFile(file) {
   previewPath.value = file.path;
   previewLoading.value = true;
   try {
-    const result = await inspectBackupRun(props.run.id, { operation: "content", source: source.value, path: file.path, offset: 0 }, request.signal);
+    const result = await inspectBackupRun(props.run.id, { operation: "content", source: source.value, target_agent: target.value, path: file.path, offset: 0 }, request.signal);
     if (request.signal.aborted) return;
     if (result.size === 0) previewText.value = "(Leere Datei)";
     else if (/^(text\/|application\/(json|xml)\b)/i.test(result.mime || "")) {
@@ -170,13 +283,14 @@ async function previewFile(file) {
 async function restoreSelected(all = false) {
   if (restoring.value || (!all && (!selected.value.length || selected.value.length > 1000))) return;
   const label = all ? "Die gesamte Sicherung (unabhängig von Suche und Auswahl)" : `${selected.value.length} ausgewählte Dateien`;
-  if (!window.confirm(`${label} auf dem Quellgerät in einen neuen Restore-Unterordner wiederherstellen?`)) return;
+  const device = target.value ? recoveryAgents.value.find((row) => row.agent_id === target.value)?.hostname || "dem Zielgerät" : "dem Quellgerät";
+  if (!window.confirm(`${label} auf ${device} in einen neuen Restore-Unterordner wiederherstellen?`)) return;
   restoring.value = true;
   error.value = "";
   try {
-    await restoreBackupRun(props.run.id, { source: source.value, paths: all ? [] : [...selected.value], destination: destination.value.trim() });
+    await restoreBackupRun(props.run.id, restoreRequest({ source: source.value, target: target.value, paths: selected.value, destination: destination.value, all }));
     notifySuccess("Wiederherstellung gestartet.");
-    emit("close");
+    await restoreJobs.value?.load();
   } catch (err) { error.value = message(err); }
   finally { restoring.value = false; }
 }
@@ -188,6 +302,9 @@ function bytes(value) {
   return `${(value / 1024 / 1024).toFixed(1)} MiB`;
 }
 
-onMounted(() => loadFiles());
+onMounted(() => {
+  loadRecoveryAgents();
+  loadFiles();
+});
 onBeforeUnmount(() => { listRequest?.abort(); previewRequest?.abort(); });
 </script>

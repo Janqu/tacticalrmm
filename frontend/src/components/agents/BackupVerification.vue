@@ -21,7 +21,7 @@
 
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
-import { verifyBackupRun, fetchBackupVerifications, cancelBackupVerification } from "@/api/qdtBackup";
+import { verifyBackupRun, fetchBackupVerifications, cancelBackupRestoreJob } from "@/api/qdtBackup";
 import UiButton from "@/components/ui/Button.vue";
 const props = defineProps({ runId: { type: Number, required: true }, source: { type: String, required: true } });
 const latest = ref(null), busy = ref(false), loading = ref(false), error = ref("");
@@ -51,7 +51,7 @@ async function start() {
 async function cancel() {
   if (busy.value || !active.value) return;
   busy.value = true;
-  try { await cancelBackupVerification(latest.value.id); }
+  try { await cancelBackupRestoreJob(latest.value.id); }
   catch (err) { if (!disposed) error.value = message(err); }
   finally { if (!disposed) busy.value = false; }
   if (!error.value) await load();

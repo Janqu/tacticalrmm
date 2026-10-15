@@ -107,8 +107,25 @@ export async function fetchBackupVerifications(id, source) {
   return data;
 }
 
-export async function cancelBackupVerification(id) {
+// One endpoint cancels both operations on qdt_backup_restore: verification and
+// restore jobs.
+export async function cancelBackupRestoreJob(id) {
   const { data } = await axios.post(`${baseUrl}/restores/${id}/cancel/`);
+  return data;
+}
+
+export async function fetchBackupRestoreJobs(id, source) {
+  const { data } = await axios.get(`${baseUrl}/runs/${id}/restores/`, { params: { operation: "restore", source } });
+  return data;
+}
+
+export async function fetchBackupRecoveryAgents(profileId) {
+  const { data } = await axios.get(`${baseUrl}/recovery-agents/`, { params: profileId ? { profile: profileId } : {} });
+  return data;
+}
+
+export async function backupProfileKey(profileId, payload) {
+  const { data } = await axios.post(`${baseUrl}/profiles/${profileId}/key/`, payload);
   return data;
 }
 
