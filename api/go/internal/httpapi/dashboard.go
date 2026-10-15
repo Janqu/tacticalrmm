@@ -69,14 +69,13 @@ func (s *Server) dashboardInfo(c fiber.Ctx) error {
 		result[key] = user[key]
 	}
 	result["dbl_click_action"], result["url_action"] = user["agent_dblclick_action"], user["url_action_id"]
-	for _, key := range strings.Fields("ai_provider block_local_user_logon") {
+	for _, key := range strings.Fields("ai_provider block_local_user_logon sso_enabled") {
 		result[key] = core[key]
 	}
 	// These capabilities have no Go implementation yet; never advertise an
 	// enabled Python-only setting to a frontend served by the pure Go API.
 	result["server_scripts_enabled"] = false
 	result["web_terminal_enabled"] = false
-	result["sso_enabled"] = false
 	result["default_date_format"] = core["date_format"]
 	result["hosted"] = os.Getenv("HOSTED") == "true"
 	result["trmm_version"] = productVersion

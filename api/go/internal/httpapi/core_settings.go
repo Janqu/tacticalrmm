@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -225,17 +226,19 @@ func (s *Server) updateCoreSettings(c fiber.Ctx) error {
 		if after["sso_enabled"] != true && after["block_local_user_logon"] == true {
 			after["block_local_user_logon"] = false
 		}
-		// ponytail: these side effects need Django-side services (code-sign
-		// server call; Celery re-cache + Django Redis cache purge) that Go
-		// does not own. Refuse rather than commit half of the behavior.
+		// CoreSettings.save: enabling SSO needs a valid sponsorship token.
 		if after["sso_enabled"] == true && before["sso_enabled"] != true {
-			return fiber.NewError(501, "Enabling SSO requires code-sign token validation, which is not ported to the Go API.")
-		}
-		for _, field := range coreForeignKeys {
-			if fmt.Sprint(before[field]) != fmt.Sprint(after[field]) {
-				return fiber.NewError(501, "Changing default policies or alert template requires agent cache refresh, which is not ported to the Go API.")
+			valid, err := (&ssoHandlers{Server: s}).codeSignTokenValid(c)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return errSSOSponsor
 			}
 		}
+		changed := func(field string) bool { return fmt.Sprint(before[field]) != fmt.Sprint(after[field]) }
+		policies := policyChange{Template: changed("alert_template") || changed("workstation_policy") || changed("server_policy"),
+			Workstation: changed("workstation_policy"), Server: changed("server_policy")}
 		actor := principal(c).User.Username
 		if !sameJSON(before, after) {
 			if err := coreAudit(tx, c, "GetEditCoreSettings", "modify", "coresettings", "Global Site Settings", nil, before, after, coreSecretFields); err != nil {
@@ -273,13 +276,24 @@ func (s *Server) updateCoreSettings(c fiber.Ctx) error {
 		if err := tx.Table(coreSettingsTable).Where("id = ?", before["id"]).Updates(set).Error; err != nil {
 			return err
 		}
+		if err := s.applyPolicyChange(c.Context(), tx, policies, nil, true); err != nil {
+			return err
+		}
+		if err := s.deleteDjangoCachePatterns(c.Context(), "core_settings"); err != nil {
+			return err
+		}
 		return mesh.Enqueue(tx)
 	})
+	if errors.Is(err, errSSOSponsor) {
+		return c.Status(fiber.StatusLocked).JSON(ssoSponsorMessage)
+	}
 	if err != nil {
 		return coreError(c, err)
 	}
 	return c.JSON("ok")
 }
+
+var errSSOSponsor = errors.New("sso sponsorship token invalid")
 
 // sameJSON compares projections independent of Go numeric representation.
 func sameJSON(a, b map[string]any) bool {

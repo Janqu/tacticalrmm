@@ -29,10 +29,6 @@ func TestAllauthConfigWithoutAuthentication(t *testing.T) {
 	want := map[string]any{
 		"status": float64(200),
 		"data": map[string]any{
-			"account": map[string]any{
-				"authentication_method": "username", "is_open_for_signup": false,
-				"email_verification_by_code_enabled": false, "login_by_code_enabled": false,
-			},
 			"socialaccount": map[string]any{"providers": []any{}},
 		},
 	}
