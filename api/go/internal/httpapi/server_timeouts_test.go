@@ -37,6 +37,20 @@ func TestStoredScriptTimeout(t *testing.T) {
 	}
 }
 
+func TestScriptTestTimeout(t *testing.T) {
+	path := "/scripts/012345678901234567890/test/"
+	if timeoutForRequest("POST", path) != 190*time.Second {
+		t.Fatal("script test request budget is too short")
+	}
+	for _, item := range []struct{ method, path string }{
+		{"GET", path}, {"POST", "/scripts/5/test/"}, {"POST", "/scripts/012345678901234567890/download/"},
+	} {
+		if timeoutForRequest(item.method, item.path) != 30*time.Second {
+			t.Fatal("script test timeout applied to an unsupported route")
+		}
+	}
+}
+
 func TestServiceActionTimeoutIsBoundedToExactRoute(t *testing.T) {
 	agent := "012345678901234567890"
 	for _, tc := range []struct {
