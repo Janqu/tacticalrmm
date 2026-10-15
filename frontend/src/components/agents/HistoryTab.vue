@@ -44,8 +44,9 @@
 
 <script>
 // composition imports
+import { notifyCreate } from "@/utils/notify";
 import { ref, computed, watch, onMounted } from "vue";
-import { useQuasar, Notify } from "quasar";
+import { useQuasar} from "quasar";
 import { formatTableColumnText, truncateText } from "@/utils/format";
 import { fetchAgentHistory } from "@/api/agents";
 
@@ -143,7 +144,7 @@ export default {
     // quasar dialogs
     function showScriptOutput(output) {
       if (!output) {
-        Notify.create({
+        notifyCreate({
           message: "No output is available yet",
           type: "negative",
         });

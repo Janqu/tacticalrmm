@@ -196,6 +196,7 @@
 </template>
 
 <script>
+import { notifyCreate } from "@/utils/notify";
 import { useDashboardStore } from "@/stores/dashboard";
 import { mapState as piniaMapState } from "pinia";
 import Tooltip from "@/components/ui/Tooltip.vue";
@@ -393,7 +394,7 @@ export default {
         .put(`/checks/${id}/`, data)
         .then(() => {
           this.$q.loading.hide();
-          this.$q.notify({
+          notifyCreate({
             color: color,
             icon: "fas fa-check-circle",
             message: `${alert_type} alerts ${act}`,
