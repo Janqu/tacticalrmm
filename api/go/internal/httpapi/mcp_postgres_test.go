@@ -14,6 +14,7 @@ import (
 )
 
 func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
+	t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", "update_backup_profile,archive_backup_profile")
 	tx := healthReportTestDB(t)
 	visible, hidden := "agent-visible-abcdefghijklmnop", "agent-hidden-abcdefghijklmnop"
 	if err := tx.Exec("UPDATE agents_agent SET agent_id=? WHERE id=21", visible).Error; err != nil {

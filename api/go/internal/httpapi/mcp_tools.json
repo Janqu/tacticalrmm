@@ -2798,6 +2798,21 @@
       "type": "object",
       "properties": {
         "run_id": {
+  {
+    "name": "verify_backup",
+    "description": "Queue an integrity verification of a successful backup without restoring files. Requires an online permitted agent with the repository key. May consume significant storage/network I/O. Choose primary or a completed replica; poll list_backup_restores for the verification result. This is not a database restore test.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "target_agent": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9_-]+$" },
+        "source": { "type": "string", "enum": ["primary", "replica"] }
+      },
+      "required": ["run_id"],
+      "additionalProperties": false
+    }
+  },
           "type": "integer",
           "minimum": 1,
           "maximum": 2147483647

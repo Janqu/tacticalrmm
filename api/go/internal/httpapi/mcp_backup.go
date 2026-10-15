@@ -93,6 +93,8 @@ func executeMCPBackup(name string, a map[string]any, call mcpAPICall) (any, erro
 		return post("runs/"+id("run_id")+"/cancel/", map[string]any{})
 	case "restore_backup":
 		return post("runs/"+id("run_id")+"/restore/", mcpFields(a, "target_agent source paths destination"))
+	case "verify_backup":
+		return post("runs/"+id("run_id")+"/verify/", mcpFields(a, "target_agent source"))
 	case "cancel_backup_restore":
 		return post("restores/"+id("restore_id")+"/cancel/", map[string]any{})
 	case "save_backup_destination":

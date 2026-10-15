@@ -11,6 +11,7 @@ import (
 )
 
 func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
+	t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", "update_inventory_asset")
 	var paths []string
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-API-KEY") != "caller-key" {
@@ -52,7 +53,11 @@ func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 	}
 	result := rpc("tools/list", map[string]any{})
 	tools := result["tools"].([]any)
-	if len(tools) != 80 {
+	var catalog []mcpToolDefinition
+	if err := json.Unmarshal(mcpCatalogJSON, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != len(catalog) {
 		t.Fatalf("tool count %d", len(tools))
 	}
 	for _, tool := range tools {
@@ -83,6 +88,10 @@ func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 		{"start_backup", map[string]any{"profile_id": "../key"}},
 		{"restore_backup", map[string]any{"run_id": 1}},
 		{"restore_backup", map[string]any{"run_id": 1, "paths": []any{"a"}, "target_agent": "../foreign"}},
+		{"verify_backup", map[string]any{"run_id": "../key"}},
+		{"verify_backup", map[string]any{"run_id": 1, "source": "other"}},
+		{"verify_backup", map[string]any{"run_id": 1, "destination": "/overwrite"}},
+		{"verify_backup", map[string]any{"run_id": 1, "target_agent": "../foreign"}},
 		{"preview_backup_file", map[string]any{"run_id": 1, "path": "bad\x00file"}},
 		{"update_backup_profile", map[string]any{"profile_id": 1, "name": "lost update"}},
 		{"update_backup_profile", map[string]any{"profile_id": 1, "expected_version": 1, "hooks": map[string]any{"pre": map[string]any{"script_id": 1, "timeout": 999}}}},
