@@ -1,10 +1,10 @@
-name: Go API compatibility
+name: Go API
 
 on:
   push:
-    paths: ["api/go/**", "api/tacticalrmm/**", "compose.yaml", "docker/qdt-rmm/**", ".github/workflows/go-api.yml"]
+    paths: ["api/go/**", "compose.yaml", "docker/qdt-rmm/**", ".github/workflows/go-api.yml"]
   pull_request:
-    paths: ["api/go/**", "api/tacticalrmm/**", "compose.yaml", "docker/qdt-rmm/**", ".github/workflows/go-api.yml"]
+    paths: ["api/go/**", "compose.yaml", "docker/qdt-rmm/**", ".github/workflows/go-api.yml"]
 
 permissions:
   contents: read
@@ -41,82 +41,22 @@ jobs:
         with:
           go-version-file: api/go/go.mod
           cache-dependency-path: api/go/go.sum
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Formatting and unit tests
         run: |
-          test -z "$(gofmt -l cmd internal)"
+          test -z "$(gofmt -l cmd deploy internal tools)"
           go vet ./...
           go test -race ./...
-          python -m unittest discover -s tools -p 'test_*.py'
-          python tools/inventory.py --check
-          python tools/report_schedule_vectors.py --check
-          python tools/report_render_vectors.py --check
-      - name: Check Compose job configuration
-        run: python ../../docker/qdt-rmm/test_compose_jobs.py
       - name: Check existing database upgrade
         env:
           QDT_UPGRADE_TEST_CONTAINER: ${{ job.services.postgres.id }}
-        run: python ../../docker/qdt-rmm/test_upgrade_database.py
-      - name: Install Django reference dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0
-          python -m pip install -r ../tacticalrmm/requirements.txt
-          python -m pip install argon2-cffi bcrypt
-      - name: Compare with Django
+        run: go test -race ./cmd/upgrade-database -run TestPostgresUpgrade -count=1
+      - name: Native integration tests
         run: |
           docker run -d --name trmm-nats-contracts -p 127.0.0.1:54222:4222 nats:2.11-alpine --user tacticalrmm --pass trmm-test-only
-          python tools/auth_vectors.py --check
-          go build -o /tmp/tacticalrmm-go-api ./cmd/api
-          go build -o /tmp/tacticalrmm-go-mesh-sync ./cmd/mesh-sync
-          go build -o /tmp/tacticalrmm-go-jobs ./cmd/scheduled-jobs
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --report-worker-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --inventory-digest-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --housekeeping-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --snmp-retention-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --task-sync-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --windows-task-sync-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --agent-availability-only
           TRMM_AVAILABILITY_DB_TEST=1 go test -race ./internal/httpapi -run TestAvailability -count=1
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --report-topics-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --inventory-profiles-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --inventory-transfer-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-probe-devices-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-alert-scope-only
           TRMM_SNMP_NOTIFICATIONS_TEST=1 go test -race ./internal/httpapi -run TestSNMPNotificationsPostgres -count=1
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-probe-ingest-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-provision-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-history-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-presets-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-discover-only --nats-url nats://127.0.0.1:54222
           TRMM_SNMP_PROVISION_TEST=1 TRMM_SNMP_PROVISION_TASK_TEST=1 go test -race ./internal/httpapi -run "TestSNMPProvision|TestSNMPDailyRepetitions" -count=1
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --snmp-ingest-validation-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --inventory-nameplate-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --inventory-source-reads-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --inventory-source-writes-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --alert-create-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --task-schedule-only --nats-url nats://127.0.0.1:54222
           TRMM_PUSH_DB_TEST=1 go test -race ./internal/httpapi -run TestPush -count=1
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --mesh-binary /tmp/tacticalrmm-go-mesh-sync
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --scheduled-jobs-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --jobs-binary /tmp/tacticalrmm-go-jobs --winupdate-auto-approve-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_script_expansion.py
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --script-resolver-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --winupdate-supersedence-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --winupdate-policy-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --winupdate-results-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --winupdate-completion-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --script-callbacks-only
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --collector-callbacks-only
-      - name: Compare isolated agent commands
-        run: |
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --alert-email-only
           TRMM_TEST_NATS_URL=nats://127.0.0.1:54222 go test -race ./internal/agentbus -run TestPublishLocalBroker -count=1
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --agent-commands-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --script-execution-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --async-script-execution-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --script-notes-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --script-collectors-only --nats-url nats://127.0.0.1:54222
-          python tools/compare_django.py --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test --go-binary /tmp/tacticalrmm-go-api --note-completion-only --nats-url nats://127.0.0.1:54222
+      - name: Check Compose configuration
+        run: go test -race ./deploy -run '^TestCompose'

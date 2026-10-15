@@ -1,0 +1,217 @@
+// Command upgrade-database previews or upgrades the local Compose database.
+// Run from the repository root. It never schedules jobs or targets a remote DB.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+var migrations = []string{
+	"006_email_delivery_queue.sql", "007_inventory_digest.sql", "008_push_delivery_queue.sql",
+	"009_windows_task_sync_claim.sql", "010_scheduled_task_claim.sql", "011_snmp_alert_context.sql",
+	"023_mdm.sql", "024_mdm_android.sql", "025_mdm_token_revocation.sql",
+	"027_agent_callback_completion.sql", "028_hardware_checks.sql",
+	"030_usb_control.sql", "031_legacy_report_delivery.sql",
+	"032_sms_delivery_queue.sql", "033_alert_action_queue.sql",
+	"034_policy_sync.sql", "035_mesh_health.sql",
+	"036_agent_recovery.sql", "037_agent_removal.sql",
+	"038_remote_control.sql",
+	"039_usb_events.sql", "040_usb_monitor.sql",
+}
+
+const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"
+
+// Check identity/state columns before IF NOT EXISTS can hide incompatible DDL.
+// Constraints, indexes and defaults still require review after manual changes.
+var existingColumns = [][2]string{
+	{"qdt_email_delivery_queue", "alert_id:int4 recovery:bool state:text created_at:timestamptz expires_at:timestamptz attempted_at:timestamptz completed_at:timestamptz last_error:text"},
+	{"qdt_inventory_digest_claim", "asset_id:int8 kind:text due_date:date batch_id:uuid state:text attempted_at:timestamptz completed_at:timestamptz"},
+	{"qdt_push_delivery_queue", "id:int8 alert_id:int8 token_id:int8 user_id:int8 site_id:int8 state:text attempts:int4 created_at:timestamptz expires_at:timestamptz next_attempt_at:timestamptz attempted_at:timestamptz completed_at:timestamptz last_error:text"},
+	{"qdt_windows_task_sync_claim", "agent_id:int4 task_id:int8 claimed_at:timestamptz"},
+	{"qdt_scheduled_task_claim", "agent_id:int4 task_id:int8 occurrence:varchar claimed_at:timestamptz state:text finished_at:timestamptz"},
+	{"qdt_snmp_alert_context", "alert_id:int4 device_id:int8 site_id:int8"},
+	{"qdt_mdm_device", "id:int8 site_id:int4 platform:text name:varchar serial_number:varchar model_name:varchar assigned_to:varchar state:text version:int8 created_at:timestamptz updated_at:timestamptz"},
+	{"qdt_mdm_event", "id:int8 site_id:int4 device_id:int8 actor:varchar action:text before_value:jsonb after_value:jsonb created_at:timestamptz"},
+	{"qdt_winupdate_reboot", "agent_id:int4 boot_time:float8 generation:int8 state:text claimed_at:timestamptz finished_at:timestamptz"},
+	{"qdt_script_email_delivery", "history_id:int8 recipients:jsonb state:text created_at:timestamptz expires_at:timestamptz attempted_at:timestamptz completed_at:timestamptz"},
+	{"qdt_mdm_android_connection", "client_id:int4 enterprise_name:text policy_name:text verified_at:timestamptz created_by:varchar"},
+	{"qdt_legacy_report_delivery", "schedule_id:int8 occurrence:timestamptz state:text history_id:int8 completed_at:timestamptz last_error:text"},
+	{"qdt_legacy_report_artifact", "history_id:int8 client_id:int8 site_ids:jsonb pdf:bytea"},
+	{"qdt_sms_delivery_queue", "alert_id:int4 recovery:bool state:text created_at:timestamptz expires_at:timestamptz attempted_at:timestamptz completed_at:timestamptz last_error:text"},
+	{"qdt_alert_action_queue", "alert_id:int4 recovery:bool state:text created_at:timestamptz claimed_at:timestamptz completed_at:timestamptz last_error:text"},
+	{"go_policy_sync", "id:int2 generation:int8 completed_generation:int8"},
+	{"qdt_agent_recovery_queue", "id:int8 agent_id:int8 mode:text state:text created_at:timestamptz expires_at:timestamptz attempted_at:timestamptz completed_at:timestamptz last_error:text"},
+	{"go_agent_removal", "id:int8 agent_pk:int8 agent_id:text hostname:text platform:text mesh_node_id:text requested_by:text stage:text requested_at:timestamptz updated_at:timestamptz"},
+	{"agents_agent", "remote_control:jsonb usb_snapshot:jsonb"},
+	{"go_usb_event", "id:int8 agent_id:int8 action:text instance_id:text name:text vendor_id:text product_id:text serial:text port_key:text class:text manufacturer:text storage:bool allowed:bool error_msg:text created_at:timestamptz alert_id:int4"},
+}
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
+
+func run(args []string, out io.Writer) int {
+	flags := flag.NewFlagSet("upgrade-database", flag.ContinueOnError)
+	flags.SetOutput(out)
+	apply := flags.Bool("apply", false, "apply atomically to the running local Compose database")
+	root := flags.String("root", ".", "repository root containing compose.yaml and api/go/migrations")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(out, "Unexpected arguments.")
+		return 2
+	}
+	fmt.Fprintln(out, "Local Compose upgrade candidates (existing tables are retained):")
+	for _, name := range migrations {
+		fmt.Fprintln(out, "  "+name)
+	}
+	fmt.Fprintln(out, "  999-grants.sql\nTarget: Compose service db, local socket, database qdt_rmm.\nBaseline 000/001/002/004/005 required; 000 is never replayed.\nOne transaction, advisory lock, 5-second lock timeout; no data backfill or job execution.\nExisting column types are checked; altered constraints/indexes/defaults require separate review.")
+	if !*apply {
+		fmt.Fprintln(out, "Preview only: no database connection. Use --apply to execute.")
+		return 0
+	}
+	repo, err := filepath.Abs(*root)
+	if err != nil {
+		fmt.Fprintln(out, "Cannot resolve repository root.")
+		return 1
+	}
+	sql, err := buildUpgradeSQL(repo)
+	if err != nil {
+		fmt.Fprintln(out, "Cannot read upgrade files. Check --root and the migration files.")
+		return 1
+	}
+	host, err := localDockerHost()
+	if err != nil {
+		fmt.Fprintln(out, "Upgrade refused: cannot confirm a local Docker Unix socket. Remote Docker endpoints are not allowed.")
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", composeArgs(repo, host)...)
+	cmd.Dir, cmd.Env, cmd.Stdin = repo, dockerEnvironment(), strings.NewReader(sql)
+	// Discard subprocess output: errors may include configuration or SQL secrets.
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(out, "Upgrade failed or completion could not be confirmed. Inspect the local database before retrying. Check baseline, schema drift, role and container availability.")
+		return 1
+	}
+	fmt.Fprintln(out, "Local database upgrade committed. Existing data was retained; no jobs were started.")
+	return 0
+}
+
+func buildUpgradeSQL(root string) (string, error) {
+	var columns []string
+	for _, table := range existingColumns {
+		for _, spec := range strings.Fields(table[1]) {
+			column, kind, _ := strings.Cut(spec, ":")
+			columns = append(columns, fmt.Sprintf("('%s', '%s', '%s')", table[0], column, kind))
+		}
+	}
+	var sql strings.Builder
+	fmt.Fprintf(&sql, `SET LOCAL search_path = public;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '2min';
+SELECT pg_advisory_xact_lock(1363432533, 11);
+DO $upgrade_guard$
+DECLARE item text; expected record; target regclass;
+BEGIN
+    FOREACH item IN ARRAY ARRAY['%s'] LOOP
+        target := to_regclass('public.' || item);
+        IF target IS NULL OR NOT EXISTS (
+            SELECT 1 FROM pg_class WHERE oid=target AND relkind='r'
+        ) THEN
+            RAISE EXCEPTION 'Missing local Compose baseline table: %%', item;
+        END IF;
+    END LOOP;
+    FOR expected IN SELECT * FROM (VALUES
+            %s
+    ) AS columns(table_name, column_name, type_name) LOOP
+        target := to_regclass('public.' || expected.table_name);
+        IF target IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid
+            JOIN pg_class c ON c.oid=a.attrelid
+            WHERE a.attrelid=target AND a.attname=expected.column_name
+                AND NOT a.attisdropped AND c.relkind='r'
+                AND t.typnamespace='pg_catalog'::regnamespace
+                AND t.typname=expected.type_name
+        ) THEN
+            RAISE EXCEPTION 'Existing migration table has incompatible column: %%.%%',
+                expected.table_name, expected.column_name;
+        END IF;
+    END LOOP;
+END
+$upgrade_guard$;
+`, strings.Join(strings.Fields(baselineTables), "', '"), strings.Join(columns, ",\n            "))
+	for _, name := range migrations {
+		data, err := os.ReadFile(filepath.Join(root, "api/go/migrations", name))
+		if err != nil {
+			return "", err
+		}
+		body := strings.TrimSpace(string(data))
+		if name == "028_hardware_checks.sql" {
+			// This migration also runs standalone during fresh DB initialization.
+			// Its outer COMMIT must not end psql's shared upgrade transaction.
+			var begin, commit bool
+			body, begin = strings.CutPrefix(body, "BEGIN;")
+			body, commit = strings.CutSuffix(body, "COMMIT;")
+			if !begin || !commit {
+				return "", errors.New("unexpected hardware migration transaction wrapper")
+			}
+		}
+		fmt.Fprintf(&sql, "\n-- %s\n%s\n", name, body)
+	}
+	grants, err := os.ReadFile(filepath.Join(root, "docker/qdt-rmm/999-grants.sql"))
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&sql, "\n-- 999-grants.sql\n%s\n", grants)
+	return sql.String(), nil
+}
+
+func localDockerHost() (string, error) {
+	contextName := strings.TrimSpace(os.Getenv("DOCKER_CONTEXT"))
+	host := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
+	if contextName != "" || host == "" {
+		args := []string{"context", "inspect"}
+		if contextName != "" {
+			args = append(args, contextName)
+		}
+		args = append(args, "--format", "{{.Endpoints.docker.Host}}")
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "docker", args...).Output()
+		if err != nil {
+			return "", errors.New("cannot resolve Docker endpoint")
+		}
+		host = strings.TrimSpace(string(output))
+	}
+	if !strings.HasPrefix(host, "unix:///") || strings.ContainsAny(host, "\n\r\x00") {
+		return "", errors.New("only a local Docker Unix socket is allowed")
+	}
+	return host, nil
+}
+
+func dockerEnvironment() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "DOCKER_HOST=") && !strings.HasPrefix(entry, "DOCKER_CONTEXT=") {
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
+func composeArgs(root, host string) []string {
+	return []string{"--host", host, "compose", "--project-name", "qdt-rmm", "-f", filepath.Join(root, "compose.yaml"), "exec", "-T", "db", "sh", "-c",
+		`test "$POSTGRES_DB" = qdt_rmm || exit 64; exec psql -X --set ON_ERROR_STOP=1 --single-transaction --host=/var/run/postgresql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --file=-`}
+}

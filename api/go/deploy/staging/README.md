@@ -14,11 +14,11 @@ All API paths go to Go. There is no Python API, Django fallback or Celery
 runtime in CT107. PostgreSQL16, Redis, NATS, Mesh and credentials are independent.
 Production rmm.q-dt.de is not routed here and must not be modified.
 
-Use `lxc_setup.py`, `lxc_mesh.py`, and `lxc_proxy.conf` for this topology.
-The older `bootstrap.py`, `install_runtime.py`, `staging_settings.py` and
-`go_routes.map` describe an abandoned same-host mixed-runtime attempt; do not
-use them for this test stack. Its separate services on the production host
-were stopped; leftover files and its separate database were not deleted.
+The checked-in LXC helpers are being retired in favor of the root Compose stack;
+`lxc_proxy.conf` documents the currently deployed proxy topology. The abandoned
+same-host mixed-runtime helpers and route map were removed. Their separate
+services on the production host were stopped; leftover files and the separate
+database were not deleted.
 
 ## Runtime and updates
 
@@ -56,10 +56,9 @@ It supports transactional database pruning with its existing permission; NATS
 reload and orphaned-task removal return explicit HTTP501. Deployment checks do
 not execute maintenance or delete records.
 
-The copied frontend bundle `eb0c4690.js` required a targeted initialization-order
-fix in SnmpDeviceForm. `fix_snmp_form_bundle.py` applies it with unique-anchor
-checks. The local frontend source is a different revision; do not replace the
-whole deployed frontend from that checkout as part of this small fix.
+The copied frontend bundle `eb0c4690.js` previously required a targeted
+initialization-order fix in SnmpDeviceForm. The one-off patch helper was removed;
+deploy a current tested frontend build instead of patching generated assets.
 
 Credentials are in protected local temporary files and root-only container
 files, never in this repository. `testuser` has test-environment admin rights.

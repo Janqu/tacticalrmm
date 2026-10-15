@@ -8,7 +8,7 @@ product/display name is **QDT RMM Agent**.
 ## Start locally
 
 ```sh
-python3 docker/qdt-rmm/configure.py
+go run ./api/go/cmd/configure/main.go
 docker compose pull db
 docker compose up -d --build --wait
 ```
@@ -17,10 +17,29 @@ Open http://localhost:8088. User: `admin`. The generated password is the
 `BOOTSTRAP_ADMIN_PASSWORD` value in the local, git-ignored `.env` (mode0600).
 The setup command refuses to overwrite credentials. Bootstrap runs once and
 never resets an existing password. At first login, configure two-factor auth.
-Python is only used locally to generate configuration; the running API is Go.
+Run setup from the repository root with Go installed. Use `--output /path/to/.env`
+to create configuration elsewhere. Setup, database upgrades, agent builds, CI,
+release images and the running API use Go. Historical Django parity tools are
+optional migration evidence and are not part of the build or release path.
+
+Check the running local proxy with `go run ./api/go/cmd/check-routes/main.go`.
+It checks six routes using unauthenticated GET requests, expects protected
+endpoints to return 401 and rejects redirects. It performs no device operations.
 
 Build agent downloads from the sibling `rmmagent` checkout with
-`python3 docker/qdt-rmm/build_agents.py`. The frontend's Install Agent dialog can
+`go run ./api/go/cmd/build-agents/main.go` from the repository root. Optional
+`--source` and `--output` flags select the source checkout and artifact directory.
+Add `--windows-ui` when building Windows artifacts that should show the native
+Fyne token-entry installer window; this requires a CGO-capable Windows build
+toolchain (`CC`, `x86_64-w64-mingw32-gcc` and `i686-w64-mingw32-gcc`). Without
+that flag, `installui` falls back to the terminal prompt.
+
+```sh
+go run ./api/go/cmd/build-agents/main.go
+go run ./api/go/cmd/build-agents/main.go --windows-ui
+```
+
+The frontend's Install Agent dialog can
 then generate manual commands or PowerShell/Bash scripts. Downloads are served
 under `/downloads/`. Windows amd64/386 and Linux/macOS amd64/arm64 are built;
 wrapped EXE installers and other targets return an explicit unsupported response.
@@ -92,25 +111,35 @@ for a local Compose database already initialized through migration 005, preview
 and apply the extension upgrade with:
 
 ```sh
-python3 docker/qdt-rmm/upgrade_database.py
-python3 docker/qdt-rmm/upgrade_database.py --apply
+go run ./api/go/cmd/upgrade-database/main.go
+go run ./api/go/cmd/upgrade-database/main.go --apply
 ```
 
-The preview does not connect to Docker or the database. Apply runs migrations
-006–011 and refreshes application-role grants in one PostgreSQL transaction.
+Run from the repository root (or pass `--root /path/to/checkout` to a built binary).
+The preview does not read configuration or connect to Docker or the database.
+Apply runs migrations 006–011, 023–025, 027 and 028 and refreshes application-role
+grants in one PostgreSQL transaction. Backup migrations 012–022, 026 and 029 are
+not included in this upgrade command.
 A failed statement rolls the upgrade back; existing application rows remain in
 place. Take a database backup before applying an upgrade. This command targets
 only the Compose `db` service through a local Docker socket and does not restore
 a missing baseline or upgrade an arbitrary Django schema. Existing column types
 are checked; manually changed constraints, indexes and defaults require separate
 review. Do not delete the volume to upgrade a database.
-Run `python3 docker/qdt-rmm/test_compose_jobs.py` to check this Compose contract
+Run `go test ./api/go/deploy -run '^TestCompose'` to check this Compose contract
 using synthetic configuration, without starting services.
-Upgrade tests run with `python3 docker/qdt-rmm/test_upgrade_database.py`;
-setting `QDT_UPGRADE_TEST_CONTAINER` to a disposable PostgreSQL container also
-checks rollback, repeat execution and grants in temporary databases.
+Upgrade tests run from `api/go` with `go test -race ./cmd/upgrade-database`;
+setting `QDT_UPGRADE_TEST_CONTAINER` to a disposable local PostgreSQL container
+also checks rollback, repeat execution and grants in temporary databases.
 
 ## Current scope
+
+The **Mobile Geräte** pilot provides site-scoped inventory for customer-owned
+Android, iOS and iPadOS devices. Android additionally supports connecting an
+existing customer enterprise/policy, single-use enrollment QR codes and manual
+Google status sync and enrollment-code revocation. Apple enrollment and device commands are not implemented.
+Apply migrations 023–025 before running the updated API. See
+[MDM setup and remaining work](api/go/MDM.md).
 
 Native Go check delivery and result evaluation cover disk, CPU, memory, services,
 ping, scripts and event logs, including history and dashboard alert transitions.
