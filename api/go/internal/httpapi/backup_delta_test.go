@@ -51,7 +51,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
  CREATE TABLE clients_site(id bigint PRIMARY KEY,client_id bigint);INSERT INTO clients_site VALUES(1,1),(2,2);
  CREATE TABLE agents_agent(id bigint PRIMARY KEY,agent_id text,hostname text,site_id bigint);
  INSERT INTO agents_agent VALUES(1,'source','Source',1),(2,'nas','NAS',1),(3,'foreign','Other customer',2);`)
-	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql", "021_backup_hooks.sql", "022_backup_vss.sql"} {
+	for _, name := range []string{"012_backup.sql", "013_backup_chunk_limit.sql", "014_backup_storage_targets.sql", "015_backup_delta.sql", "016_backup_replicas.sql", "017_backup_restores.sql", "018_backup_archive_destinations.sql", "019_backup_retention_versions.sql", "020_backup_lan.sql", "021_backup_hooks.sql", "022_backup_vss.sql", "026_backup_verification.sql"} {
 		data, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -72,6 +72,8 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	exec(`INSERT INTO qdt_backup_manifest(run_id,repo_id,size,content) VALUES(1,?,3,?)`, repo, []byte("one"))
 	blob := strings.Repeat("a", 64)
 	exec(`INSERT INTO qdt_backup_blob(repo_id,blob_id,size,content) VALUES(?,?,3,?)`, repo, blob, []byte("abc"))
+	badBlob := strings.Repeat("b", 64)
+	exec(`INSERT INTO qdt_backup_blob(repo_id,blob_id,size,content) VALUES(?,?,4,?)`, repo, badBlob, []byte("bad"))
 	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	var who int64 = 1
@@ -104,11 +106,13 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	app.Post("/next/", s.backupReplicaNext)
 	app.Get("/copy/:pk/objects/", s.backupReplicaObjects)
 	app.Get("/copy/:pk/blobs/:blob/", s.backupReplicaObject)
+	app.Get("/copy/:pk/manifest/", s.backupReplicaObject)
 	app.Post("/copy/:pk/status/", s.backupReplicaStatus)
 	app.Get("/restore/:pk/blobs/:blob/", s.backupReplicaRestoreObject)
 	app.Post("/restore-status/:pk/", s.backupRestoreUpdate)
 	app.Get("/restores/:pk/", s.backupRestores)
 	app.Post("/restore-start/:pk/", s.backupRestore)
+	app.Post("/verify/:pk/", s.backupVerify)
 	call := func(method, path, body, lease string, want int) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -225,6 +229,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	who = 1
 	call("POST", "/check/"+repo+"/", `{"blob_ids":["../bad"]}`, "", 400)
 	call("GET", "/previous/"+repo+"/", "", "", 404)
+	call("POST", "/status/", `{"id":2,"status":"success"}`, "", 409)
 	call("POST", "/status/", `{"id":1,"status":"success","bytes_total":1000,"bytes_reused":900,"files_unchanged":2}`, "", 200)
 	if string(call("GET", "/previous/"+repo+"/", "", "", 200)) != "one" {
 		t.Fatal("wrong previous manifest")
@@ -243,9 +248,19 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	if !strings.Contains(string(objects), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
 		t.Fatalf("missing transfer checksum %s", objects)
 	}
+	if strings.Contains(string(objects), badBlob) {
+		t.Fatalf("corrupt blob listed for transfer: %s", objects)
+	}
 	if string(call("GET", "/copy/1/blobs/"+blob+"/", "", job.Lease.String(), 200)) != "abc" {
 		t.Fatal("wrong object")
 	}
+	call("GET", "/copy/1/blobs/"+badBlob+"/", "", job.Lease.String(), 404)
+	if string(call("GET", "/copy/1/manifest/", "", job.Lease.String(), 200)) != "one" {
+		t.Fatal("wrong manifest object")
+	}
+	exec(`UPDATE qdt_backup_manifest SET size=4,content='bad' WHERE run_id=1`)
+	call("GET", "/copy/1/manifest/", "", job.Lease.String(), 404)
+	exec(`UPDATE qdt_backup_manifest SET size=3,content='one' WHERE run_id=1`)
 	who = 3
 	call("GET", "/copy/1/objects/", "", job.Lease.String(), 404)
 	call("GET", "/restore/1/blobs/"+blob+"/", "", "", 404)
@@ -333,5 +348,33 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	who = 2
 	s.NATS = &agentbus.Client{}
 	call("POST", "/restore-start/1/", `{"paths":["/only/this.txt"]}`, "", 409)
+	call("POST", "/verify/1/", `{"destination":"/must-not-write"}`, "", 400)
+	call("POST", "/verify/1/", `{"paths":["/partial"]}`, "", 400)
+	call("POST", "/verify/1/", `{"target_agent":"nas"}`, "", 409)
+	exec("INSERT INTO qdt_backup_restore(id,run_id,agent_id,operation,source) VALUES(900,1,2,'verify','primary'),(901,1,2,'verify','replica')")
+	result := tx.Exec("INSERT INTO qdt_backup_restore(id,run_id,agent_id,operation,source) VALUES(902,1,2,'verify','primary') ON CONFLICT DO NOTHING")
+	if result.Error != nil || result.RowsAffected != 0 {
+		t.Fatal("duplicate active verification accepted", result.Error)
+	}
+	var checks []map[string]any
+	if err := json.Unmarshal(call("GET", "/restores/1/?operation=verify&source=replica", "", "", 200), &checks); err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 1 || checks[0]["source"] != "replica" || checks[0]["operation"] != "verify" {
+		t.Fatalf("verification history: %+v", checks)
+	}
+	who = 3
+	call("POST", "/restore-status/901/", `{"status":"success"}`, "", 409)
+	who = 2
+	call("POST", "/restore-status/901/", `{"status":"failed","error":"corrupt block"}`, "", 200)
+	call("POST", "/restore-status/901/", `{"status":"success"}`, "", 409)
+	superuser = false
+	exec("INSERT INTO accounts_role_can_view_clients VALUES(1,2)")
+	if err := json.Unmarshal(call("GET", "/restores/1/?operation=verify", "", "", 200), &checks); err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 0 {
+		t.Fatal("verification history leaked across customers")
+	}
 
 }

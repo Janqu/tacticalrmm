@@ -264,7 +264,7 @@ func (s *Server) backupKeyRequest(c fiber.Ctx, agent string, repo uuid.UUID, ope
 
 func (s *Server) backupReadBlob(c fiber.Ctx, repo uuid.UUID, blob string) error {
 	var row struct{ Content []byte }
-	err := s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Select("content").Where("repo_id=? AND blob_id=?", repo, blob).Take(&row).Error
+	err := s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Select("content").Where("repo_id=? AND blob_id=? AND size > 0 AND octet_length(content)=size", repo, blob).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		row.Content, err = s.backupS3Get(c.Context(), s.backupS3Key("repos", repo.String(), "blobs", blob))
 	}
@@ -276,7 +276,7 @@ func (s *Server) backupReadBlob(c fiber.Ctx, repo uuid.UUID, blob string) error 
 
 func (s *Server) backupReadManifest(c fiber.Ctx, runID int64, repo uuid.UUID) error {
 	var row struct{ Content []byte }
-	err := s.DB.WithContext(c.Context()).Table("qdt_backup_manifest").Select("content").Where("run_id=? AND repo_id=?", runID, repo).Take(&row).Error
+	err := s.DB.WithContext(c.Context()).Table("qdt_backup_manifest").Select("content").Where("run_id=? AND repo_id=? AND size > 0 AND octet_length(content)=size", runID, repo).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		row.Content, err = s.backupS3Get(c.Context(), s.backupS3Key("repos", repo.String(), "runs", strconv.FormatInt(runID, 10), "manifest"))
 	}

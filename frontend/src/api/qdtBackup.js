@@ -67,7 +67,37 @@ export async function startBackupProfile(id) {
   return data;
 }
 
-export async function restoreBackupRun(id) {
-  const { data } = await axios.post(`${baseUrl}/runs/${id}/restore/`);
+export async function inspectBackupRun(id, payload, signal) {
+  const { data } = await axios.post(`${baseUrl}/runs/${id}/inspect/`, payload, { timeout: 75000, signal });
+  return data;
+}
+
+export async function restoreBackupRun(id, payload = {}) {
+  const { data } = await axios.post(`${baseUrl}/runs/${id}/restore/`, payload);
+  return data;
+}
+
+export async function fetchBackupOverview() {
+  const { data } = await axios.get(`${baseUrl}/overview/`);
+  return data;
+}
+
+export async function verifyBackupRun(id, source) {
+  const { data } = await axios.post(`${baseUrl}/runs/${id}/verify/`, { source });
+  return data;
+}
+
+export async function fetchBackupVerifications(id, source) {
+  const { data } = await axios.get(`${baseUrl}/runs/${id}/restores/`, { params: { operation: "verify", source } });
+  return data;
+}
+
+export async function cancelBackupVerification(id) {
+  const { data } = await axios.post(`${baseUrl}/restores/${id}/cancel/`);
+  return data;
+}
+
+export async function fetchBackupProtection() {
+  const { data } = await axios.get(`${baseUrl}/s3/protection/`);
   return data;
 }

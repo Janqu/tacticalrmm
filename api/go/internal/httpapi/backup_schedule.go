@@ -131,7 +131,13 @@ func (s *Server) runScheduledBackups(ctx context.Context, now time.Time, dryRun 
 			if dryRun {
 				return nil
 			}
-			prepareErr = s.backupRequireVSS(ctx, agentSubject, profile.VSSMode)
+			prepareErr = s.backupRequireProxmox(ctx, agentSubject, profile.Paths)
+			if prepareErr == nil {
+				prepareErr = s.backupRequireNative(ctx, agentSubject, profile.Paths)
+				if prepareErr == nil {
+					prepareErr = s.backupRequireVSS(ctx, agentSubject, profile.VSSMode)
+				}
+			}
 			if prepareErr == nil && backupHasHooks(profile.Hooks) {
 				prepareErr = s.backupRequireHooks(ctx, agentSubject)
 				if prepareErr == nil {

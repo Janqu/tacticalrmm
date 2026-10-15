@@ -5,7 +5,7 @@
       <div class="flex items-center justify-between gap-3 border-b p-3">
         <div>
           <h3 class="text-sm font-semibold">Backup-Profile</h3>
-          <p class="text-xs text-muted-foreground">Ordner und Laufwerke dieses Geräts sichern.</p>
+          <p class="text-xs text-muted-foreground">Dateien, Datenbanken, Windows-Systemimages, ZFS-Datasets und Proxmox-Gäste sichern.</p>
         </div>
         <div class="flex gap-2">
           <UiButton variant="ghost" size="icon" aria-label="refresh" @click="load">
@@ -105,14 +105,17 @@
                   {{ statusLabel(run.status) }}
                 </Badge>
               </td>
-              <td class="px-3 py-2 text-right">{{ run.files || 0 }}</td>
-              <td class="px-3 py-2 text-right">{{ bytes(run.bytes_uploaded) }}</td>
+              <td class="px-3 py-2 text-right tabular-nums">{{ run.files || 0 }}</td>
+              <td class="px-3 py-2 text-right tabular-nums">
+                <div>{{ bytes(run.bytes_uploaded) }}</div>
+                <div v-if="run.bytes_reused > 0" class="text-xs text-muted-foreground">{{ bytes(run.bytes_reused) }} wiederverwendet</div>
+              </td>
               <td :class="['max-w-[260px] truncate px-3 py-2', run.error ? 'text-destructive' : 'text-muted-foreground']">
                 {{ run.error || run.log_tail }}
               </td>
               <td class="px-3 py-2 text-right">
-                <UiButton v-if="run.status === 'success'" variant="ghost" size="icon" aria-label="restore backup" @click="restore(run)">
-                  <RotateCcw class="h-4 w-4" />
+                <UiButton v-if="run.status === 'success'" variant="ghost" size="sm" @click="restoreRun = run">
+                  <RotateCcw class="h-4 w-4" />Dateien / Restore
                 </UiButton>
               </td>
             </tr>
@@ -120,6 +123,8 @@
         </table>
       </div>
     </section>
+
+    <BackupRestoreDialog v-if="restoreRun" :key="restoreRun.id" :run="restoreRun" @close="restoreRun = null" />
 
     <Dialog v-model:open="showEditor" :title="editingProfile ? 'Backup-Profil bearbeiten' : 'Backup-Profil'">
       <form class="space-y-4" @submit.prevent="saveProfile">
@@ -135,27 +140,46 @@
 
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <label class="text-sm font-medium" for="backup-paths">Pfade</label>
+            <label class="text-sm font-medium" for="backup-paths">Backup-Quellen</label>
             <UiButton variant="outline" size="sm" type="button" :disabled="sourcesLoading" @click="loadSources">
               <HardDrive class="h-4 w-4" />{{ sourcesLoading ? "Lade..." : "Vom Gerät laden" }}
             </UiButton>
           </div>
-          <div v-if="sources.length" class="grid max-h-44 gap-2 overflow-auto rounded-md border p-2">
-            <label v-for="source in sources" :key="source.path" class="flex items-start gap-2 rounded-sm px-2 py-1 text-sm hover:bg-muted/50">
-              <input v-model="selectedSources" type="checkbox" class="mt-1 h-4 w-4 rounded border-input" :value="source.path" @change="syncSelectedSources" />
-              <span class="min-w-0 flex-1">
-                <span class="flex items-center gap-2 font-medium">
-                  <Folder v-if="source.kind === 'folder'" class="h-4 w-4" />
-                  <HardDrive v-else class="h-4 w-4" />
-                  {{ source.label || source.path }}
-                </span>
-                <span class="block truncate text-xs text-muted-foreground">{{ source.path }}</span>
-              </span>
-              <span class="flex shrink-0 gap-1">
-                <UiButton variant="ghost" size="sm" type="button" @click.prevent="addPath(source.path)">Übernehmen</UiButton>
-                <UiButton variant="ghost" size="sm" type="button" @click.prevent="browsePath(source.path)">Öffnen</UiButton>
-              </span>
-            </label>
+          <div v-if="sources.length" class="space-y-2 rounded-lg border p-3" :aria-busy="sourcesLoading">
+            <div class="flex flex-wrap items-center gap-2">
+              <Input v-model="sourceSearch" class="min-w-40 flex-1" aria-label="Backup-Quellen durchsuchen" placeholder="Quelle oder Pfad suchen…" />
+              <select v-model="sourceType" aria-label="Quellentyp" class="min-h-11 rounded-md border border-input bg-background px-3 text-sm">
+                <option value="">Alle Typen</option>
+                <option value="files">Dateien / Laufwerke</option>
+                <option value="database">Datenbanken</option>
+                <option value="image">Systemimages</option>
+                <option value="zfs">ZFS</option>
+                <option value="proxmox">Proxmox</option>
+              </select>
+              <span class="text-xs tabular-nums text-muted-foreground" aria-live="polite">{{ visibleSources.length }} Quellen · {{ selectedSources.length }} gewählt</span>
+            </div>
+            <p v-for="(notice, index) in sourceNotices" :key="index" role="status" class="rounded-md border border-destructive/30 p-3 text-sm text-destructive">
+              {{ notice.label }}: {{ notice.problem }}
+            </p>
+            <div class="max-h-64 space-y-1 overflow-auto">
+              <div v-for="source in visibleSources" :key="source.path" class="flex flex-wrap items-start gap-2 rounded-md p-2 hover:bg-muted/50">
+                <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-3 py-2">
+                  <input v-model="selectedSources" type="checkbox" class="mt-1 h-4 w-4 shrink-0 rounded border-input focus-visible:ring-2 focus-visible:ring-ring" :value="source.path" :disabled="Boolean(source.problem) && !selectedSources.includes(source.path)" @change="syncSelectedSources" />
+                  <span class="min-w-0 flex-1">
+                    <span class="flex items-center gap-2 font-medium">
+                      <Folder v-if="source.kind === 'folder'" aria-hidden="true" class="h-4 w-4 shrink-0" />
+                      <Database v-else-if="source.kind === 'database'" aria-hidden="true" class="h-4 w-4 shrink-0" />
+                      <HardDrive v-else aria-hidden="true" class="h-4 w-4 shrink-0" />
+                      {{ source.label || source.path }}
+                    </span>
+                    <span class="block break-all text-xs text-muted-foreground">{{ source.path }}</span>
+                    <span v-if="source.problem" class="mt-1 block text-xs text-destructive">Nicht verfügbar: {{ source.problem }}</span>
+                  </span>
+                </label>
+                <UiButton v-if="['folder', 'drive'].includes(source.kind)" variant="ghost" size="sm" type="button" class="min-h-11" :disabled="sourcesLoading" @click="browsePath(source.path)">Öffnen</UiButton>
+              </div>
+              <p v-if="!visibleSources.length" class="px-2 py-5 text-center text-sm text-muted-foreground">Keine passenden Quellen. Suche oder Typfilter anpassen.</p>
+            </div>
           </div>
           <div v-if="browsePathValue" class="rounded-md border">
             <div class="flex items-center justify-between gap-2 border-b px-3 py-2 text-sm">
@@ -177,8 +201,30 @@
               </div>
             </div>
           </div>
-          <textarea id="backup-paths" v-model="editor.paths" class="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring" placeholder="C:\\Daten"></textarea>
+          <textarea id="backup-paths" v-model="editor.paths" class="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring" placeholder="C:\\Daten" @input="syncSourceSelection"></textarea>
         </div>
+
+        <p v-if="(editor.paths || '').includes('proxmox:')" class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+          Proxmox sichert die ausgewählten Gäste im Snapshot-Modus. Pro Gast wird vorübergehend Platz für ein vollständiges Archiv auf dem Host benötigt.
+          LXC-Bind- und Geräte-Mounts sind nicht enthalten; zusätzliche Volume-Mounts benötigen in Proxmox die Option „Backup“.
+          Ausschlüsse unten gelten nur für Datei-Quellen. Die Wiederherstellung liefert ein Archiv für qmrestore (VM) oder pct restore (LXC).
+        </p>
+
+        <p class="text-xs text-muted-foreground">Datenbank- und Image-Quellen werden auf dem Gerät in native-sources.json eingerichtet und über „Vom Gerät laden“ ausgewählt. Zugangsdaten bleiben auf dem Gerät.</p>
+        <p v-if="(editor.paths || '').includes('database:')" class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+          Pro Quelle wird ein vollständiges Datenbank-Archiv erstellt. MariaDB/MySQL sperrt Schreibzugriffe während des Exports; PostgreSQL sichert eine Datenbank ohne globale Rollen. MSSQL benötigt eine lokale Instanz.
+          Restore liefert das Archiv für den Import mit dem jeweiligen Datenbank-Werkzeug. Ausschlüsse gelten nur für Dateien.
+        </p>
+        <p v-if="(editor.paths || '').includes('image:')" class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+          Windows sichert alle systemkritischen Volumes mit wbadmin. Ein eingerichtetes UNC-Zwischenziel mit ausreichend Platz ist erforderlich.
+          Zusätzliche Datenlaufwerke sind nicht enthalten. Restore liefert die vollständige WindowsImageBackup-Struktur für die Windows-Wiederherstellungsumgebung.
+          Ein Abbruch wartet auf das Ende der Windows-Sicherung, bevor temporäre Daten entfernt werden.
+        </p>
+        <p v-if="(editor.paths || '').includes('zfs:')" class="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+          ZFS sichert jedes gewählte Dataset oder Zvol als eigenen Snapshot mit vollständigem Send-Stream. Untergeordnete Datasets müssen einzeln ausgewählt werden.
+          Verschlüsselte Datasets behalten ihre ZFS-Verschlüsselung; deren Schlüssel separat aufbewahren. Restore liefert eine .zfs-Datei für zfs receive in ein neues Dataset.
+          Auf dem Host wird Platz für den vollständigen Stream benötigt. Laufende Datenbanken zusätzlich nativ sichern oder über Backup-Hooks anhalten.
+        </p>
 
         <label class="space-y-1 text-sm">
           <span>Ausschlüsse</span>
@@ -220,7 +266,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { Folder, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
+import { Database, Folder, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-vue-next";
 import {
   browseBackupSource,
   editBackupProfile,
@@ -228,7 +274,6 @@ import {
   fetchBackupRuns,
   fetchBackupSources,
   removeBackupProfile,
-  restoreBackupRun,
   saveBackupProfile,
   startBackupProfile,
 } from "@/api/qdtBackup";
@@ -238,6 +283,7 @@ import Badge from "@/components/ui/Badge.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import UiButton from "@/components/ui/Button.vue";
+import BackupRestoreDialog from "@/components/agents/BackupRestoreDialog.vue";
 
 const scheduleOptions = [
   { label: "Aus", value: "" },
@@ -251,31 +297,55 @@ const formatDate = computed(() => useConfigStore().formatDate);
 const loading = ref(false);
 const profiles = ref([]);
 const runs = ref([]);
+const restoreRun = ref(null);
 const showEditor = ref(false);
 const editingProfile = ref(null);
 const editor = ref({});
 const sources = ref([]);
 const selectedSources = ref([]);
 const sourcesLoading = ref(false);
+const sourceSearch = ref("");
+const sourceType = ref("");
+const sourceNotices = computed(() => sources.value.filter((source) => !source.path && source.problem));
+const visibleSources = computed(() => sources.value.filter((source) => {
+  if (!source.path) return false;
+  const type = ["folder", "drive"].includes(source.kind) ? "files" : source.kind?.startsWith("proxmox_") ? "proxmox" : source.kind;
+  const query = sourceSearch.value.trim().toLocaleLowerCase();
+  return (!sourceType.value || sourceType.value === type) && `${source.label || ""} ${source.path}`.toLocaleLowerCase().includes(query);
+}));
+let sourceRequest = 0;
+let loadRequest = 0;
 const browsePathValue = ref("");
 const browseEntries = ref([]);
 const parentPath = computed(() => backupParentPath(browsePathValue.value));
 let pollTimer = 0;
 
 async function load() {
-  if (!selectedAgent.value) return;
+  const agent = selectedAgent.value;
+  const request = ++loadRequest;
+  if (!agent) { profiles.value = []; runs.value = []; loading.value = false; syncPolling(); return; }
   loading.value = true;
   try {
-    const params = { agent: selectedAgent.value };
-    profiles.value = await fetchBackupProfiles(params);
-    runs.value = await fetchBackupRuns({ ...params, limit: 100 });
+    const [nextProfiles, nextRuns] = await Promise.all([
+      fetchBackupProfiles({ agent }),
+      fetchBackupRuns({ agent, limit: 100 }),
+    ]);
+    if (request !== loadRequest || agent !== selectedAgent.value) return;
+    profiles.value = nextProfiles;
+    runs.value = nextRuns;
   } finally {
-    loading.value = false;
-    syncPolling();
+    if (request === loadRequest) {
+      loading.value = false;
+      syncPolling();
+    }
   }
 }
 
 function openProfile(profile = null) {
+  sourceRequest++;
+  sourcesLoading.value = false;
+  sourceSearch.value = "";
+  sourceType.value = "";
   editingProfile.value = profile;
   const paths = profile?.paths || [];
   editor.value = {
@@ -295,27 +365,41 @@ function openProfile(profile = null) {
 }
 
 async function loadSources() {
+  const request = ++sourceRequest;
+  const agent = selectedAgent.value;
   sourcesLoading.value = true;
   try {
-    sources.value = await fetchBackupSources(selectedAgent.value);
-    const available = new Set(sources.value.map((source) => source.path));
-    selectedSources.value = lines(editor.value.paths).filter((path) => available.has(path));
+    const result = await fetchBackupSources(agent);
+    if (request !== sourceRequest || agent !== selectedAgent.value) return;
+    sources.value = result;
+    syncSourceSelection();
   } finally {
-    sourcesLoading.value = false;
+    if (request === sourceRequest) sourcesLoading.value = false;
   }
 }
 
+function syncSourceSelection() {
+  const available = new Set(sources.value.filter((source) => source.path).map((source) => source.path));
+  selectedSources.value = lines(editor.value.paths).filter((path) => available.has(path));
+}
+
 function syncSelectedSources() {
-  editor.value.paths = Array.from(new Set([...lines(editor.value.paths), ...selectedSources.value])).join("\n");
+  const available = new Set(sources.value.map((source) => source.path));
+  const manual = lines(editor.value.paths).filter((path) => !available.has(path));
+  editor.value.paths = Array.from(new Set([...manual, ...selectedSources.value])).join("\n");
 }
 
 async function browsePath(path) {
+  const request = ++sourceRequest;
+  const agent = selectedAgent.value;
   sourcesLoading.value = true;
   try {
+    const result = await browseBackupSource(agent, path);
+    if (request !== sourceRequest || agent !== selectedAgent.value) return;
     browsePathValue.value = path;
-    browseEntries.value = await browseBackupSource(selectedAgent.value, path);
+    browseEntries.value = result;
   } finally {
-    sourcesLoading.value = false;
+    if (request === sourceRequest) sourcesLoading.value = false;
   }
 }
 
@@ -326,8 +410,10 @@ function addPath(path) {
 
 async function saveProfile() {
   const profile = editingProfile.value;
+  const agent = selectedAgent.value;
+  const draft = editor.value;
   const payload = {
-    agent: selectedAgent.value,
+    agent,
     name: editor.value.name,
     enabled: editor.value.enabled,
     paths: lines(editor.value.paths),
@@ -339,6 +425,7 @@ async function saveProfile() {
   };
   if (profile) await editBackupProfile(profile.id, payload);
   else await saveBackupProfile(payload);
+  if (agent !== selectedAgent.value || draft !== editor.value) return;
   notifySuccess("Backup-Profil gespeichert");
   showEditor.value = false;
   await load();
@@ -357,12 +444,6 @@ async function removeProfile(profile) {
   await removeBackupProfile(profile.id);
   notifySuccess("Backup-Profil gelöscht");
   await load();
-}
-
-async function restore(run) {
-  if (!window.confirm("Der Agent stellt in seinem Restore-Ordner wieder her. Fortfahren?")) return;
-  await restoreBackupRun(run.id);
-  notifySuccess("Restore gestartet");
 }
 
 function lines(value) {
@@ -390,10 +471,13 @@ function formatSchedule(schedule) {
 }
 
 function bytes(value) {
-  const n = Number(value || 0);
+  let n = Number(value || 0);
+  if (!Number.isFinite(n) || n < 0) return "0 B";
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let unit = 0;
+  while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++; }
+  return `${n.toFixed(1)} ${units[unit]}`;
 }
 
 function isActiveRun(run) {
@@ -414,6 +498,7 @@ function statusLabel(status) {
     running: "Läuft",
     success: "Fertig",
     failed: "Fehler",
+    canceled: "Abgebrochen",
   }[status] || status;
 }
 
@@ -423,6 +508,7 @@ function statusVariant(status) {
     running: "info",
     success: "success",
     failed: "destructive",
+    canceled: "secondary",
   }[status] || "secondary";
 }
 
@@ -449,9 +535,20 @@ function backupParentPath(path) {
   return normalized.slice(0, index);
 }
 
-watch(selectedAgent, load);
+watch(selectedAgent, () => {
+  sourceRequest++;
+  showEditor.value = false;
+  sourcesLoading.value = false;
+  sources.value = [];
+  profiles.value = [];
+  runs.value = [];
+  restoreRun.value = null;
+  load();
+});
 onMounted(load);
 onUnmounted(() => {
+  sourceRequest++;
+  loadRequest++;
   if (pollTimer) window.clearInterval(pollTimer);
 });
 </script>

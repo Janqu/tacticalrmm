@@ -167,7 +167,7 @@ func (s *Server) backupReplicaObjects(c fiber.Ctx) error {
 		SHA256 string `json:"sha256"`
 	}
 	// ponytail: the encrypted manifest hides reachability; mirror repository objects, no unsafe garbage collection.
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Select("blob_id AS id,size,encode(sha256(content),'hex') AS sha256").Where("repo_id=? AND blob_id>?", job.RepoID, after).Order("blob_id").Limit(128).Find(&rows).Error
+	err = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Select("blob_id AS id,size,encode(sha256(content),'hex') AS sha256").Where("repo_id=? AND blob_id>? AND size > 0 AND octet_length(content)=size", job.RepoID, after).Order("blob_id").Limit(128).Find(&rows).Error
 	if err != nil {
 		return err
 	}
@@ -180,13 +180,13 @@ func (s *Server) backupReplicaObject(c fiber.Ctx) error {
 		return err
 	}
 	var row struct{ Content []byte }
-	query := s.DB.WithContext(c.Context()).Table("qdt_backup_manifest").Where("run_id=?", job.RunID)
+	query := s.DB.WithContext(c.Context()).Table("qdt_backup_manifest").Where("run_id=? AND size > 0 AND octet_length(content)=size", job.RunID)
 	if c.Params("blob") != "" {
 		id, err := backupBlobID(c)
 		if err != nil {
 			return err
 		}
-		query = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Where("repo_id=? AND blob_id=?", job.RepoID, id)
+		query = s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Where("repo_id=? AND blob_id=? AND size > 0 AND octet_length(content)=size", job.RepoID, id)
 	}
 	if err := query.Select("content").Take(&row).Error; err != nil {
 		return lookupError(err, "BackupObject")

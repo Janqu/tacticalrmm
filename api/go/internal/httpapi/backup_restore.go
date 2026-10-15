@@ -8,15 +8,19 @@ import (
 	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func (s *Server) registerBackupRestoreRoutes(app *fiber.App) {
+	app.Post("/qdt_backup/runs/:pk/verify/", s.authenticate, require("can_manage_sites"), s.backupVerify)
 	app.Post("/qdt_backup/runs/:pk/inspect/", s.authenticate, require("can_manage_sites"), s.backupInspect)
 	app.Get("/qdt_backup/runs/:pk/restores/", s.authenticate, requireRead("can_list_sites", "can_manage_sites"), s.backupRestores)
 	app.Post("/qdt_backup/restores/:pk/cancel/", s.authenticate, require("can_manage_sites"), s.backupRestoreCancel)
 	app.Post("/qdt_backup/agent/restores/:pk/", s.authenticateAgentCallback, s.backupRestoreUpdate)
 	app.Post("/qdt_backup/profiles/:pk/key/", s.authenticate, require("can_manage_sites"), s.backupKey)
 }
+
+func (s *Server) backupVerify(c fiber.Ctx) error { return s.backupStartRestore(c, true) }
 
 type backupRestoreRequest struct {
 	Target      string   `json:"target_agent"`
@@ -74,13 +78,18 @@ func (s *Server) backupRestorePayload(c fiber.Ctx, request backupRestoreRequest)
 			return "", nil, fiber.NewError(409, "Keine vollständige Zweitkopie vorhanden.")
 		}
 	}
+	payload, err := backupAccessPayload(s.DB.WithContext(c.Context()), s.backupAPIURL(c), id, targetID, run.RepoID, source)
+	return target, payload, err
+}
+
+func backupAccessPayload(db *gorm.DB, apiURL string, runID, targetID int64, repoID uuid.UUID, source string) (map[string]any, error) {
 	var access struct{ ID uuid.UUID }
-	err = s.DB.WithContext(c.Context()).Raw(`INSERT INTO qdt_backup_access(id,run_id,agent_id,source,expires_at) VALUES(?,?,?,?,now()+interval '24 hours') ON CONFLICT(run_id,agent_id,source) DO UPDATE SET expires_at=EXCLUDED.expires_at RETURNING id`, uuid.New(), id, targetID, source).Scan(&access).Error
+	err := db.Raw(`INSERT INTO qdt_backup_access(id,run_id,agent_id,source,expires_at) VALUES(?,?,?,?,now()+interval '24 hours') ON CONFLICT(run_id,agent_id,source) DO UPDATE SET expires_at=EXCLUDED.expires_at RETURNING id`, uuid.New(), runID, targetID, source).Scan(&access).Error
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	base := strings.TrimRight(s.backupAPIURL(c), "/") + "/qdt_backup/agent/access/" + access.ID.String()
-	return target, map[string]any{"func": "backup_restore_v2", "id": id, "target_id": targetID, "repo_id": run.RepoID.String(), "blob_url": base + "/blobs/", "manifest_url": base + "/manifest/"}, nil
+	base := strings.TrimRight(apiURL, "/") + "/qdt_backup/agent/access/" + access.ID.String()
+	return map[string]any{"func": "backup_restore_v2", "id": runID, "target_id": targetID, "repo_id": repoID.String(), "blob_url": base + "/blobs/", "manifest_url": base + "/manifest/"}, nil
 }
 
 func (s *Server) backupInspect(c fiber.Ctx) error {
@@ -122,7 +131,20 @@ func (s *Server) backupRestores(c fiber.Ctx) error {
 	}
 	sites := clientSiteScope(s.DB.WithContext(c.Context()).Table("clients_site x"), c, false, false).Select("x.id")
 	var rows []map[string]any
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_restore r").Select("r.*").Joins("JOIN qdt_backup_run br ON br.id=r.run_id").Joins("JOIN qdt_backup_profile p ON p.id=br.profile_id").Where("r.run_id=? AND p.site_id IN (?)", id, sites).Order("r.id DESC").Limit(20).Find(&rows).Error
+	query := s.DB.WithContext(c.Context()).Table("qdt_backup_restore r").Select("r.*").Joins("JOIN qdt_backup_run br ON br.id=r.run_id").Joins("JOIN qdt_backup_profile p ON p.id=br.profile_id").Where("r.run_id=? AND p.site_id IN (?)", id, sites)
+	if operation := c.Query("operation"); operation != "" {
+		if operation != "verify" && operation != "restore" {
+			return fiber.NewError(400, "Invalid operation.")
+		}
+		query = query.Where("r.operation=?", operation)
+	}
+	if source := c.Query("source"); source != "" {
+		if source != "primary" && source != "replica" {
+			return fiber.NewError(400, "Invalid source.")
+		}
+		query = query.Where("r.source=?", source)
+	}
+	err = query.Order("r.id DESC").Limit(20).Find(&rows).Error
 	if err != nil {
 		return err
 	}
@@ -194,10 +216,11 @@ func (s *Server) backupKey(c fiber.Ctx) error {
 		return lookupError(err, "BackupProfile")
 	}
 	var body struct {
-		Operation string `json:"operation"`
-		Password  string `json:"password"`
-		Package   string `json:"package"`
-		Target    string `json:"target_agent"`
+		Operation   string `json:"operation"`
+		Password    string `json:"password"`
+		NewPassword string `json:"new_password"`
+		Package     string `json:"package"`
+		Target      string `json:"target_agent"`
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return err
@@ -212,6 +235,84 @@ func (s *Server) backupKey(c fiber.Ctx) error {
 			return fiber.NewError(404, "Noch keine verschlüsselte Schlüsseldatei hinterlegt.")
 		}
 		return c.JSON(fiber.Map{"package": row.RecoveryPackage})
+	}
+	if body.Operation == "change_password" {
+		var row struct{ RecoveryPackage string }
+		if err := s.DB.WithContext(c.Context()).Table("qdt_backup_profile").Select("recovery_package").Where("id=?", id).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.RecoveryPackage == "" {
+			return fiber.NewError(409, "Zuerst die Notfall-Schlüsseldatei einrichten.")
+		}
+		sealed, err := backupChangeKeyPassword(row.RecoveryPackage, body.Password, body.NewPassword, profile.RepoID)
+		if err != nil {
+			return fiber.NewError(400, err.Error())
+		}
+		update := s.DB.WithContext(c.Context()).Table("qdt_backup_profile").Where("id=? AND recovery_package=?", id, row.RecoveryPackage).Update("recovery_package", sealed)
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected != 1 {
+			return fiber.NewError(409, "Schlüsseldatei wurde zwischenzeitlich geändert. Bitte neu laden.")
+		}
+		return c.JSON(fiber.Map{"package": sealed})
+	}
+	if body.Operation == "setup" || body.Operation == "export" {
+		if len(body.Password) < 12 || len(body.Password) > 1024 {
+			return fiber.NewError(400, "Kennwort benötigt 12 bis 1024 Bytes.")
+		}
+		var sealed string
+		err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+			var current struct {
+				RecoveryPackage string
+				AgentID         *int64
+			}
+			if err := tx.Raw("SELECT recovery_package,agent_id FROM qdt_backup_profile WHERE id=? FOR UPDATE", id).Scan(&current).Error; err != nil {
+				return err
+			}
+			if current.RecoveryPackage != "" {
+				return fiber.NewError(409, "Schlüsseldatei bereits eingerichtet. Zum Ändern das bisherige Kennwort verwenden.")
+			}
+			operation := "export"
+			agent := body.Target
+			if body.Operation == "setup" {
+				if current.AgentID == nil {
+					return fiber.NewError(409, "Originalgerät fehlt. Gesicherte Schlüsseldatei importieren.")
+				}
+				agent = profile.Agent
+				var runs int64
+				if err := tx.Table("qdt_backup_run").Where("profile_id=?", id).Count(&runs).Error; err != nil {
+					return err
+				}
+				if runs == 0 {
+					operation = "prepare"
+				}
+			}
+			if agent == "" {
+				agent = profile.Agent
+			}
+			if _, err := s.backupTarget(c, profile.SiteID, agent); err != nil {
+				return err
+			}
+			result, err := s.backupKeyRequest(c, agent, profile.RepoID, operation, body.Password, "")
+			if err != nil {
+				return err
+			}
+			var ok bool
+			sealed, ok = result["package"].(string)
+			if !ok || len(sealed) > 4096 {
+				return fiber.NewError(502, "Invalid key package.")
+			}
+			// Authenticate the envelope before marking recovery as ready.
+			if _, err := backupChangeKeyPassword(sealed, body.Password, body.Password, profile.RepoID); err != nil {
+				return fiber.NewError(502, "Invalid key package.")
+			}
+			return tx.Table("qdt_backup_profile").Where("id=?", id).Update("recovery_package", sealed).Error
+		})
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"package": sealed})
 	}
 	target := body.Target
 	if target == "" && profile.AgentID != 0 {
@@ -230,7 +331,7 @@ func (s *Server) backupKey(c fiber.Ctx) error {
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	}
-	if (body.Operation != "export" && body.Operation != "import") || len(body.Password) < 12 || len(body.Password) > 1024 || len(body.Package) > 4096 {
+	if body.Operation != "import" || len(body.Password) < 12 || len(body.Password) > 1024 || len(body.Package) > 4096 {
 		return fiber.NewError(400, "Schlüssel-Passwort benötigt mindestens 12 Zeichen.")
 	}
 	if body.Operation == "import" && body.Package == "" {
@@ -243,15 +344,6 @@ func (s *Server) backupKey(c fiber.Ctx) error {
 	result, err := s.backupKeyRequest(c, target, profile.RepoID, body.Operation, body.Password, body.Package)
 	if err != nil {
 		return err
-	}
-	if body.Operation == "export" {
-		sealed, ok := result["package"].(string)
-		if !ok || len(sealed) > 4096 {
-			return fiber.NewError(502, "Invalid key package.")
-		}
-		if err := s.DB.WithContext(c.Context()).Table("qdt_backup_profile").Where("id=?", id).Update("recovery_package", sealed).Error; err != nil {
-			return err
-		}
 	}
 	return c.JSON(result)
 }

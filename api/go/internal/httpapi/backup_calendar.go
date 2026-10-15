@@ -123,3 +123,63 @@ func backupNextRun(raw string, now time.Time, last *time.Time) (*time.Time, erro
 	}
 	return nil, nil
 }
+
+// A separate look-back is required: backupNextRun deliberately stops offering a
+// missed slot after one hour, whereas monitoring must keep reporting it.
+func backupOverdueAt(raw string, enabled bool, changed time.Time, last *time.Time, now time.Time) (*time.Time, error) {
+	if !enabled {
+		return nil, nil
+	}
+	cal, loc, err := parseBackupCalendar(raw)
+	if err != nil {
+		return nil, err
+	}
+	if cal.Kind == "" {
+		return nil, nil
+	}
+	cutoff := now.UTC().Add(-15 * time.Minute)
+	var expected time.Time
+	if cal.Kind == "hourly" {
+		expected = cutoff.Truncate(time.Hour)
+	} else {
+		tod, _ := time.Parse("15:04", cal.Time)
+		local := cutoff.In(loc)
+		for offset := 0; offset < 370; offset++ {
+			day := time.Date(local.Year(), local.Month(), local.Day()-offset, 12, 0, 0, 0, loc)
+			if cal.Kind == "weekly" {
+				weekday := int(day.Weekday())
+				if weekday == 0 {
+					weekday = 7
+				}
+				match := false
+				for _, wanted := range cal.Weekdays {
+					if wanted == weekday {
+						match = true
+					}
+				}
+				if !match {
+					continue
+				}
+			}
+			if cal.Kind == "monthly" {
+				lastDay := time.Date(day.Year(), day.Month()+1, 0, 12, 0, 0, 0, loc).Day()
+				wanted := cal.MonthDay
+				if wanted == 0 || wanted > lastDay {
+					wanted = lastDay
+				}
+				if day.Day() != wanted {
+					continue
+				}
+			}
+			candidate := backupWallTime(day, tod.Hour(), tod.Minute()).UTC()
+			if !candidate.After(cutoff) {
+				expected = candidate
+				break
+			}
+		}
+	}
+	if expected.IsZero() || expected.Before(changed) || (last != nil && !last.Before(expected)) {
+		return nil, nil
+	}
+	return &expected, nil
+}

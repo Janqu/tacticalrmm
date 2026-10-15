@@ -115,6 +115,16 @@ type matrixAlertContext struct {
 
 func loadMatrixAlertContext(tx *gorm.DB, alert map[string]any) (matrixAlertContext, error) {
 	var result matrixAlertContext
+	var backupContext bool
+	if err := tx.Raw("SELECT to_regclass('qdt_backup_alert_context') IS NOT NULL").Scan(&backupContext).Error; err != nil {
+		return result, err
+	}
+	if backupContext {
+		valid, err := backupMatrixContextValid(tx, int64(checkResultInt(alert["id"])))
+		if err != nil || !valid {
+			return result, err
+		}
+	}
 	origin, err := loadSNMPAlertOrigin(tx, int64(checkResultInt(alert["id"])))
 	if err != nil {
 		return result, err

@@ -232,11 +232,18 @@ func (c BackupS3Config) doRead(ctx context.Context, method, key string) ([]byte,
 }
 
 func (c BackupS3Config) request(ctx context.Context, method, key string, body []byte) (*http.Response, error) {
+	return c.requestQuery(ctx, method, key, body, nil)
+}
+
+func (c BackupS3Config) requestQuery(ctx context.Context, method, key string, body []byte, query url.Values) (*http.Response, error) {
 	endpoint, err := url.Parse(strings.TrimRight(c.Endpoint, "/"))
 	if err != nil || endpoint.Scheme == "" || endpoint.Host == "" {
 		return nil, errors.New("invalid backup S3 endpoint")
 	}
 	escapedKey := strings.ReplaceAll(url.PathEscape(key), "%2F", "/")
+	if query != nil {
+		endpoint.RawQuery = query.Encode()
+	}
 	endpoint.Path = path.Join(endpoint.Path, c.Bucket, escapedKey)
 	if !strings.HasPrefix(endpoint.Path, "/") {
 		endpoint.Path = "/" + endpoint.Path

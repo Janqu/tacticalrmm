@@ -15,6 +15,14 @@ func snmpAlertContextAvailable(db *gorm.DB) (bool, error) {
 // or a move of its fallback agent. Migration 011 is required before SNMP ingest;
 // older databases without native SNMP alerts keep their existing authorization.
 func restrictSNMPAlertOrigins(db, query *gorm.DB, alertID string, sites *gorm.DB) (*gorm.DB, error) {
+	var backupContext bool
+	if err := db.Raw("SELECT to_regclass('qdt_backup_alert_context') IS NOT NULL").Scan(&backupContext).Error; err != nil {
+		return nil, err
+	}
+	if backupContext {
+		query = query.Where("(NOT EXISTS (SELECT 1 FROM qdt_backup_alert_context origin WHERE origin.alert_id="+alertID+") OR EXISTS (SELECT 1 FROM qdt_backup_alert_context origin WHERE origin.alert_id="+alertID+" AND origin.site_id IN (?)))", sites)
+		query = query.Where("(NOT EXISTS (SELECT 1 FROM alerts_alert backup_alert WHERE backup_alert.id="+alertID+" AND backup_alert.alert_type='backup') OR EXISTS (SELECT 1 FROM qdt_backup_alert_context origin WHERE origin.alert_id="+alertID+" AND origin.site_id IN (?)))", sites)
+	}
 	exists, err := snmpAlertContextAvailable(db)
 	if err != nil || !exists {
 		return query, err

@@ -1,0 +1,18 @@
+[Unit]
+Description=QDT backup monitoring and scheduled integrity verification
+After=network-online.target postgresql.service nats.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tactical
+Group=tactical
+EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+ExecStart=/opt/rmm-go-trial/backup-monitor --matrix --verify --verify-interval=168h --verification-batch=1 --max-run=24h
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+UMask=0077
+

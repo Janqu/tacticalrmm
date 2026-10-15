@@ -1,0 +1,11 @@
+[Unit]
+Description=Check backup health every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Unit=qdt-backup-monitor.service
+
+[Install]
+WantedBy=timers.target
