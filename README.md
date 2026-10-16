@@ -170,6 +170,18 @@ bundle. See `frontend/README.md` for its source revision and existing test
 mismatches. The public URL field names and database table names retain legacy
 compatibility; they are not evidence of a Python runtime.
 
+## Repository layout
+
+This repository is the **QDT RMM backend**: Go API, MCP tooling, backup
+workers, agent enrollment, MeshCentral integration, and the Docker Compose
+stack. The `frontend/` directory holds a copy of the Web build that the Go
+proxy serves, not its source.
+
+The **Vue source** lives in a sibling repository, `tacticalrmm-web`. The
+frontend in this repo is built from that source and copied in. See
+`frontend/README.md` for the source revision this checkout is pinned to,
+and the sibling repo's history for changes.
+
 ## Attribution
 
 This project retains code and components originating from Tactical RMM.
