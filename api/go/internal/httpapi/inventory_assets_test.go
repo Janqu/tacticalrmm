@@ -2,8 +2,14 @@ package httpapi
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func TestInventoryAssetResponse(t *testing.T) {
@@ -39,5 +45,55 @@ func TestInventoryAssetResponse(t *testing.T) {
 	}
 	if len(result["detected"].(map[string]any)) != 0 {
 		t.Fatal("unlinked asset has no detected data")
+	}
+}
+
+func TestInventoryAssetSourceFilters(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=inventory.invalid user=test dbname=test", PreferSimpleProtocol: true}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, want := range map[string]string{
+		"agent":  "a.agent_id IS NOT NULL",
+		"snmp":   "a.snmp_device_id IS NOT NULL",
+		"manual": "a.agent_id IS NULL AND a.snmp_device_id IS NULL",
+	} {
+		t.Run(source, func(t *testing.T) {
+			app := fiber.New()
+			app.Get("/", func(c fiber.Ctx) error {
+				query, invalid := inventoryAssetFilters(db.Table("qdt_inventory_asset a"), c)
+				if invalid != "" {
+					t.Fatalf("unexpected invalid filter %q", invalid)
+				}
+				sql := query.Find(&[]map[string]any{}).Statement.SQL.String()
+				if !strings.Contains(sql, want) {
+					t.Fatalf("query %q missing %q", sql, want)
+				}
+				return c.SendStatus(204)
+			})
+			res, err := app.Test(httptest.NewRequest("GET", "/?source="+source, nil))
+			if err != nil || res.StatusCode != 204 {
+				t.Fatalf("request: %v status %d", err, res.StatusCode)
+			}
+			res.Body.Close()
+		})
+	}
+}
+
+func TestInventoryAssetSourceFilterRejectsUnknown(t *testing.T) {
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error {
+		_, invalid := inventoryAssetFilters(&gorm.DB{}, c)
+		return c.SendString(invalid)
+	})
+	res, err := app.Test(httptest.NewRequest("GET", "/?source=unknown", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	buf := make([]byte, 16)
+	n, _ := res.Body.Read(buf)
+	if string(buf[:n]) != "source" {
+		t.Fatalf("invalid filter = %q", buf[:n])
 	}
 }

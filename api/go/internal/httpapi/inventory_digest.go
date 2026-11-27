@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )

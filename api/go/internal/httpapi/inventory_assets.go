@@ -24,6 +24,12 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
 		Where("a.profile_id IS NULL OR p.client_id IN (?)", clients)
 	query, invalid := inventoryAssetFilters(query, c)
 	if invalid != "" {
+		switch invalid {
+		case "source":
+			return c.Status(400).JSON(fiber.Map{invalid: "Ungültige technische Quelle."})
+		case "room":
+			return c.Status(400).JSON(fiber.Map{invalid: "Ein gültiger Raum und ein Grundriss sind erforderlich."})
+		}
 		return c.Status(400).JSON(fiber.Map{invalid: "Eine numerische ID ist erforderlich."})
 	}
 	var count int64
@@ -142,9 +148,39 @@ func inventoryAssetFilters(query *gorm.DB, c fiber.Ctx) (*gorm.DB, string) {
 			query = query.Where("a."+key+"_id = ?", value)
 		}
 	}
+	plan, _ := lastQuery(c, "plan")
+	room, _ := lastQuery(c, "room")
+	if room != "" && (plan == "" || !floorplanRoomID.MatchString(room)) {
+		return nil, "room"
+	}
+	if plan != "" {
+		id, err := strconv.ParseInt(plan, 10, 64)
+		if err != nil || id < 1 {
+			return nil, "plan"
+		}
+		placements := query.Session(&gorm.Session{NewDB: true}).Table("go_inventory_placement placement").Select("1").
+			Joins("JOIN go_inventory_floorplan plan ON plan.id=placement.plan_id").
+			Where("placement.asset_id=a.id AND plan.site_id=a.site_id AND plan.id=?", id)
+		if room != "" {
+			placements = placements.Where("placement.room_id=?", room)
+		}
+		query = query.Where("EXISTS (?)", placements)
+	}
 	for _, key := range []string{"state", "category"} {
 		if raw, _ := lastQuery(c, key); raw != "" {
 			query = query.Where("a."+key+" = ?", raw)
+		}
+	}
+	if source, _ := lastQuery(c, "source"); source != "" {
+		switch source {
+		case "agent":
+			query = query.Where("a.agent_id IS NOT NULL")
+		case "snmp":
+			query = query.Where("a.snmp_device_id IS NOT NULL")
+		case "manual":
+			query = query.Where("a.agent_id IS NULL AND a.snmp_device_id IS NULL")
+		default:
+			return nil, "source"
 		}
 	}
 	if raw, _ := lastQuery(c, "search"); strings.TrimSpace(raw) != "" {
@@ -153,7 +189,11 @@ func inventoryAssetFilters(query *gorm.DB, c fiber.Ctx) (*gorm.DB, string) {
 			chars = chars[:200]
 		}
 		search := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(string(chars)) + "%"
-		query = query.Where("a.name ILIKE ? OR a.inventory_number ILIKE ? OR a.serial_number ILIKE ? OR a.assigned_to ILIKE ? OR a.location ILIKE ? OR a.model_name ILIKE ?", search, search, search, search, search, search)
+		query = query.Where(`a.name ILIKE ? OR a.inventory_number ILIKE ? OR a.serial_number ILIKE ?
+ OR a.assigned_to ILIKE ? OR a.location ILIKE ? OR a.model_name ILIKE ?
+ OR g.hostname ILIKE ? OR g.agent_id ILIKE ? OR g.operating_system ILIKE ? OR g.public_ip ILIKE ?
+ OR d.name ILIKE ? OR d.model_name ILIKE ? OR d.serial ILIKE ? OR d.ip ILIKE ?`,
+			search, search, search, search, search, search, search, search, search, search, search, search, search, search)
 	}
 	return query, ""
 }

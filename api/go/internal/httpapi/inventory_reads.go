@@ -64,9 +64,10 @@ func (s *Server) inventoryOptions(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(fiber.Map{
-		"can_manage": principal(c).Can("can_manage_sites"),
-		"sites":      sites,
-		"categories": []string{"computer", "server", "printer", "network", "ups", "nas", "display", "phone", "projector", "rack", "cable", "power_supply", "other"},
-		"states":     []string{"planned", "stock", "active", "repair", "retired", "disposed"},
+		"can_manage":         principal(c).Can("can_manage_sites"),
+		"can_manage_tickets": principal(c).Can("can_manage_tickets"),
+		"sites":              sites,
+		"categories":         []string{"computer", "server", "printer", "network", "ups", "nas", "display", "phone", "projector", "rack", "cable", "power_supply", "other"},
+		"states":             []string{"planned", "stock", "active", "repair", "retired", "disposed"},
 	})
 }
