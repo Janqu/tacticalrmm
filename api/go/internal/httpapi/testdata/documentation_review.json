@@ -1,0 +1,168 @@
+{
+  "type": "doc",
+  "attrs": {
+    "pageOrientation": "portrait",
+    "pageMargins": "normal",
+    "paperSize": "A4",
+    "marginTop": null,
+    "marginBottom": null,
+    "marginLeft": null,
+    "marginRight": null,
+    "columns": 1,
+    "columnGap": 720,
+    "headerText": "QDT Dokumentation",
+    "footerText": "Intern",
+    "pageNumbers": true,
+    "breakType": "nextPage",
+    "exportTitle": false,
+    "comments": [
+      {
+        "id": "c1",
+        "text": "Bitte die Quelle prüfen.",
+        "author": "Prüfung",
+        "date": "2026-10-29T10:00:00.000Z",
+        "resolved": true
+      },
+      {
+        "id": "c2",
+        "parentId": "c1",
+        "text": "Quelle wurde ergänzt.",
+        "author": "Redaktion",
+        "date": "2026-10-29T11:00:00.000Z",
+        "resolved": false
+      },
+      {
+        "id": "orphan",
+        "text": "Diese Textstelle wurde entfernt.",
+        "author": "Prüfung",
+        "date": "",
+        "resolved": false
+      }
+    ]
+  },
+  "content": [
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Dokument prüfen"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Diese Aussage",
+          "marks": [
+            {
+              "type": "articleComment",
+              "attrs": {
+                "commentId": "c1"
+              }
+            },
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " hat eine überprüfbare Quelle."
+        },
+        {
+          "type": "footnote",
+          "attrs": {
+            "noteId": "n1",
+            "noteText": "Quelle zur Betriebsanleitung\nStand Oktober 2026"
+          }
+        }
+      ]
+    },
+    {
+      "type": "sectionBreak",
+      "attrs": {
+        "pageOrientation": "landscape",
+        "pageMargins": "normal",
+        "paperSize": "Letter",
+        "marginTop": 850,
+        "marginBottom": 1100,
+        "marginLeft": 700,
+        "marginRight": 900,
+        "columns": 2,
+        "columnGap": 567,
+        "headerText": "Technischer Anhang",
+        "footerText": "Anhang",
+        "pageNumbers": true,
+        "breakType": "nextPage"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Anhang im Querformat"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Dieser Abschnitt verwendet zwei Spalten."
+        },
+        {
+          "type": "columnBreak"
+        },
+        {
+          "type": "text",
+          "text": "Die zweite Spalte beginnt hier."
+        },
+        {
+          "type": "footnote",
+          "attrs": {
+            "noteId": "n2",
+            "noteText": "Erläuterung zum technischen Anhang"
+          }
+        }
+      ]
+    },
+    {
+      "type": "sectionBreak",
+      "attrs": {
+        "pageOrientation": "landscape",
+        "pageMargins": "normal",
+        "paperSize": "Letter",
+        "marginTop": null,
+        "marginBottom": null,
+        "marginLeft": null,
+        "marginRight": null,
+        "columns": 1,
+        "columnGap": 720,
+        "headerText": "Technischer Anhang",
+        "footerText": "",
+        "pageNumbers": false,
+        "breakType": "continuous"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Dieser abschließende Abschnitt läuft wieder über die ganze Breite."
+        }
+      ]
+    }
+  ]
+}

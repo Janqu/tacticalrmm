@@ -1,0 +1,20 @@
+[Unit]
+Description=QDT document page renderer
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Group=www-data
+RuntimeDirectory=qdt-document-preview
+RuntimeDirectoryMode=0770
+ExecStartPre=-/usr/bin/docker rm -f qdt-document-preview
+ExecStart=/usr/bin/docker run --rm --name qdt-document-preview --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=128 --memory=768m --cpus=1 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777 --mount type=bind,source=/run/qdt-document-preview,target=/run/doc-preview --user 65534:33 qdt-document-preview:20261029-pages
+ExecStop=/usr/bin/docker stop -t 5 qdt-document-preview
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=30
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
