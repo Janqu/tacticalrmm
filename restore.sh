@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+if [ -f /etc/systemd/system/rmm-go-trial.service ]; then
+	echo 'Go RMM is installed; use the native server backup and restore runbook. This legacy restore installs Python.' >&2
+	exit 1
+fi
+
 SCRIPT_VERSION="67"
 SCRIPT_URL='https://raw.githubusercontent.com/amidaware/tacticalrmm/master/restore.sh'
 

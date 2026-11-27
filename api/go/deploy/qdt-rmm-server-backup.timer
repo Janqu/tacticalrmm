@@ -1,0 +1,10 @@
+[Unit]
+Description=QDT RMM daily server backup
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 UTC
+Persistent=false
+Unit=qdt-rmm-server-backup.service
+
+[Install]
+WantedBy=timers.target

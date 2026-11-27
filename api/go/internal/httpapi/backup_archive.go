@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 func (s *Server) registerBackupArchiveRoutes(app *fiber.App) {
-	app.Get("/qdt_backup/recovery-agents/", s.authenticate, require("can_manage_sites"), s.backupRecoveryAgents)
+	app.Get("/qdt_backup/recovery-agents/", s.authenticate, require("can_restore_backups"), s.backupRecoveryAgents)
 	app.Post("/qdt_backup/profiles/:pk/archive/", s.authenticate, require("can_manage_sites"), s.backupArchive)
 	app.Get("/qdt_backup/destinations/", s.authenticate, require("can_manage_sites"), s.backupDestinations)
 	app.Post("/qdt_backup/destinations/", s.authenticate, require("can_manage_sites"), s.backupSaveDestination)
@@ -248,6 +248,7 @@ func (s *Server) backupKeyRequest(c fiber.Ctx, agent string, repo uuid.UUID, ope
 	if agent == "" {
 		return nil, fiber.NewError(409, "Für diesen Vorgang einen erreichbaren Recovery-Agenten auswählen.")
 	}
+	c.Locals("backup_audit_target", agent)
 	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key", "repo_id": repo.String(), "payload": map[string]string{"operation": operation, "password": password, "package": packageData}}, 30*time.Second)
 	if err != nil {
 		return nil, fiber.NewError(503, "Agent nicht erreichbar. Bei Geräteverlust die gesicherte Schlüsseldatei importieren.")

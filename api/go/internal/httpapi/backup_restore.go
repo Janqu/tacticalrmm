@@ -1,23 +1,25 @@
 package httpapi
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (s *Server) registerBackupRestoreRoutes(app *fiber.App) {
-	app.Post("/qdt_backup/runs/:pk/verify/", s.authenticate, require("can_manage_sites"), s.backupVerify)
-	app.Post("/qdt_backup/runs/:pk/inspect/", s.authenticate, require("can_manage_sites"), s.backupInspect)
+	app.Post("/qdt_backup/runs/:pk/verify/", s.authenticate, require("can_restore_backups"), s.auditBackupOperation, s.backupVerify)
+	app.Post("/qdt_backup/runs/:pk/inspect/", s.authenticate, require("can_restore_backups"), s.auditBackupOperation, s.backupInspect)
 	app.Get("/qdt_backup/runs/:pk/restores/", s.authenticate, requireRead("can_list_sites", "can_manage_sites"), s.backupRestores)
-	app.Post("/qdt_backup/restores/:pk/cancel/", s.authenticate, require("can_manage_sites"), s.backupRestoreCancel)
+	app.Post("/qdt_backup/restores/:pk/cancel/", s.authenticate, require("can_restore_backups"), s.auditBackupOperation, s.backupRestoreCancel)
 	app.Post("/qdt_backup/agent/restores/:pk/", s.authenticateAgentCallback, s.backupRestoreUpdate)
-	app.Post("/qdt_backup/profiles/:pk/key/", s.authenticate, require("can_manage_sites"), s.backupKey)
+	app.Post("/qdt_backup/profiles/:pk/key/", s.authenticate, require("can_restore_backups"), s.auditBackupOperation, s.backupKey)
 }
 
 func (s *Server) backupVerify(c fiber.Ctx) error { return s.backupStartRestore(c, true) }
@@ -62,6 +64,7 @@ func (s *Server) backupRestorePayload(c fiber.Ctx, request backupRestoreRequest)
 	if err != nil {
 		return "", nil, err
 	}
+	c.Locals("backup_audit_target", target)
 	source := request.Source
 	if source == "" {
 		source = "primary"
@@ -161,6 +164,7 @@ func (s *Server) backupRestoreUpdate(c fiber.Ctx) error {
 		return agentNotFound()
 	}
 	var body struct {
+		Start       bool   `json:"start"`
 		Status      string `json:"status"`
 		Destination string `json:"destination"`
 		Files       int64  `json:"files"`
@@ -173,37 +177,84 @@ func (s *Server) backupRestoreUpdate(c fiber.Ctx) error {
 	if body.Files < 0 || body.Bytes < 0 || len(body.Error) > 20000 || len(body.Destination) > 32768 || (body.Status != "running" && body.Status != "success" && body.Status != "failed" && body.Status != "canceled") {
 		return fiber.NewError(400, "Invalid restore status.")
 	}
-	result := s.DB.WithContext(c.Context()).Table("qdt_backup_restore").Where("id=? AND agent_id=? AND status IN ('queued','running')", id, *user.AgentID).Updates(map[string]any{"status": body.Status, "destination": body.Destination, "files": body.Files, "bytes_restored": body.Bytes, "error": body.Error, "updated_at": time.Now().UTC()})
-	if result.Error != nil {
-		return result.Error
+	cancelRequested := false
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			CancelRequestedAt    *time.Time
+			Status, Destination  string
+			Files, BytesRestored int64
+		}
+		if err := tx.Table("qdt_backup_restore").Clauses(clause.Locking{Strength: "UPDATE"}).Select("status,destination,files,bytes_restored,cancel_requested_at").Where("id=? AND agent_id=?", id, *user.AgentID).Take(&row).Error; err != nil {
+			return lookupError(err, "BackupRestore")
+		}
+		cancelRequested = row.CancelRequestedAt != nil
+		if body.Start && (body.Status != "running" || row.Status != "queued") {
+			return fiber.NewError(409, "Restore start has already been claimed or is terminal.")
+		}
+		if row.Status != "queued" && row.Status != "running" {
+			if row.Status == body.Status && row.Files == body.Files && row.BytesRestored == body.Bytes && row.Destination == body.Destination {
+				return nil
+			}
+			return fiber.NewError(409, "Restore is already terminal.")
+		}
+		if body.Files < row.Files || body.Bytes < row.BytesRestored {
+			return fiber.NewError(409, "Stale restore progress.")
+		}
+		return tx.Table("qdt_backup_restore").Where("id=? AND agent_id=?", id, *user.AgentID).Updates(map[string]any{"status": body.Status, "destination": body.Destination, "files": body.Files, "bytes_restored": body.Bytes, "error": body.Error, "updated_at": time.Now().UTC()}).Error
+	})
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return fiber.NewError(409, "Restore is no longer active.")
-	}
-	return c.JSON("ok")
+	return c.JSON(fiber.Map{"cancel_requested": cancelRequested})
 }
 
 func (s *Server) backupRestoreCancel(c fiber.Ctx) error {
+	if !operationAllowed(principal(c), "restore") {
+		return errForbidden()
+	}
 	id, err := identifier(c)
 	if err != nil {
 		return err
 	}
-	sites := clientSiteScope(s.DB.WithContext(c.Context()).Table("clients_site x"), c, false, false).Select("x.id")
-	var row struct{ Agent string }
-	err = s.DB.WithContext(c.Context()).Table("qdt_backup_restore r").Select("a.agent_id AS agent").Joins("JOIN agents_agent a ON a.id=r.agent_id").Where("r.id=? AND r.status IN ('queued','running') AND a.site_id IN (?)", id, sites).Take(&row).Error
+	var row struct {
+		Agent             string
+		Status            string
+		CancelRequestedAt *time.Time
+	}
+	publish := false
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := s.scopedRestoreOperations(tx, c).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "r"}}).Select("a.agent_id AS agent,r.status,r.cancel_requested_at").Where("r.id=?", id).Take(&row).Error; err != nil {
+			return lookupError(err, "BackupRestore")
+		}
+		if row.Status != "queued" && row.Status != "running" {
+			return nil
+		}
+		if row.CancelRequestedAt != nil {
+			return nil
+		}
+		if s.NATS == nil {
+			return fiber.NewError(503, "Agent messaging unavailable.")
+		}
+		if err := tx.Table("qdt_backup_restore").Where("id=?", id).Update("cancel_requested_at", time.Now().UTC()).Error; err != nil {
+			return err
+		}
+		publish = true
+		return nil
+	})
 	if err != nil {
-		return lookupError(err, "BackupRestore")
-	}
-	if s.NATS == nil {
-		return fiber.NewError(503, "Agent messaging unavailable.")
-	}
-	if err := s.NATS.Publish(c.Context(), row.Agent, map[string]any{"func": "backup_restore_cancel", "restore_id": id}, 10*time.Second); err != nil {
-		return fiber.NewError(503, "Agent nicht erreichbar.")
-	}
-	if err := s.DB.WithContext(c.Context()).Table("qdt_backup_restore").Where("id=? AND status IN ('queued','running')", id).Updates(map[string]any{"status": "canceled", "updated_at": time.Now().UTC()}).Error; err != nil {
 		return err
 	}
-	return c.JSON("ok")
+	c.Locals("backup_audit_target", row.Agent)
+	if publish {
+		if err := s.NATS.Publish(c.Context(), row.Agent, map[string]any{"func": "backup_restore_cancel", "restore_id": id}, 10*time.Second); err != nil {
+			return fiber.NewError(503, "Abbruchzustellung unklar. Auftrag bleibt aktiv, bis der Agent den Abschluss bestätigt.")
+		}
+	}
+	status := row.Status
+	if status == "queued" || status == "running" {
+		status = "cancel_requested"
+	}
+	return c.Status(202).JSON(fiber.Map{"id": id, "operation_id": fmt.Sprintf("restore-%d", id), "status": status})
 }
 
 func (s *Server) backupKey(c fiber.Ctx) error {

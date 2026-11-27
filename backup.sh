@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 
+if [ -x /usr/local/sbin/qdt-rmm-server-backup ]; then
+	case "${1:-}" in
+		""|--auto) exec sudo -n /usr/local/sbin/qdt-rmm-server-backup ;;
+		--schedule) systemctl is-enabled qdt-rmm-server-backup.timer; exit $? ;;
+		*) echo 'Native backup supports --auto or --schedule.' >&2; exit 2 ;;
+	esac
+fi
+
 SCRIPT_VERSION="34"
 
 export DEBIAN_FRONTEND=noninteractive

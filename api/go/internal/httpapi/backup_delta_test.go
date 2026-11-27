@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -58,6 +58,11 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 		}
 		exec(string(data))
 	}
+	central, err := os.ReadFile("../../deploy/central-operations.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(strings.ReplaceAll(strings.ReplaceAll(string(central), "BEGIN;", ""), "COMMIT;", ""))
 	exec(`ALTER TABLE agents_agent ADD COLUMN plat text DEFAULT 'linux';
  CREATE TABLE scripts_script(id bigint PRIMARY KEY,name text,shell text,script_body text,run_as_user bool,args text[],env_vars text[],supported_platforms text[]);
  INSERT INTO scripts_script VALUES(1,'Prepare','shell','#!/bin/sh',false,ARRAY['--export'],ARRAY['MODE=backup'],ARRAY['linux']),
@@ -284,7 +289,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 	}
 	exec("INSERT INTO qdt_backup_restore(id,run_id,agent_id) VALUES(1,1,1)")
 	who = 2
-	call("POST", "/restore-status/1/", `{"status":"success"}`, "", 409)
+	call("POST", "/restore-status/1/", `{"status":"success"}`, "", 404)
 	who = 1
 	call("POST", "/restore-status/1/", `{"status":"running","files":1,"bytes_restored":30,"destination":"/restore/new"}`, "", 200)
 	call("POST", "/restore-status/1/", `{"status":"success","files":2,"bytes_restored":50}`, "", 200)
@@ -364,7 +369,7 @@ func TestBackupDeltaReplicaAndRestorePostgres(t *testing.T) {
 		t.Fatalf("verification history: %+v", checks)
 	}
 	who = 3
-	call("POST", "/restore-status/901/", `{"status":"success"}`, "", 409)
+	call("POST", "/restore-status/901/", `{"status":"success"}`, "", 404)
 	who = 2
 	call("POST", "/restore-status/901/", `{"status":"failed","error":"corrupt block"}`, "", 200)
 	call("POST", "/restore-status/901/", `{"status":"success"}`, "", 409)
