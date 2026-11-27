@@ -35,6 +35,7 @@ func (s Settings) Configured() bool {
 
 type Message struct {
 	Subject, Body string
+	HTML          bool
 	// Overrides follow CoreSettings.send_mail: explicit recipients beat template
 	// recipients, then global recipients. The caller resolves the template first.
 	From                                                string
@@ -219,15 +220,19 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 			extension = "txt"
 		}
 	}
+	bodyType := "text/plain; charset=utf-8"
+	if message.HTML {
+		bodyType = "text/html; charset=utf-8"
+	}
 	if len(message.Attachment) == 0 || kind == "" {
-		out.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		out.WriteString("Content-Type: " + bodyType + "\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 		if err := writeText(&out); err != nil {
 			return nil, "", nil, err
 		}
 	} else {
 		multi := multipart.NewWriter(&out)
 		fmt.Fprintf(&out, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", multi.Boundary())
-		part, err := multi.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		part, err := multi.CreatePart(textproto.MIMEHeader{"Content-Type": {bodyType}, "Content-Transfer-Encoding": {"quoted-printable"}})
 		if err != nil {
 			return nil, "", nil, err
 		}

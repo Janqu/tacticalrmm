@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -43,6 +43,12 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		}
 		if agent["agent_id"] != agentID {
 			return agentNotFound()
+		}
+		if run := c.Get(remediationHeader); run != "" {
+			replayed, err := replayedRemediationCheck(tx, *principal.AgentID, checkID, run, remediationDigest(input))
+			if err != nil || replayed {
+				return err
+			}
 		}
 		checks, err := effectiveRunnableChecks(tx, *principal.AgentID, agentID)
 		if err != nil {
@@ -102,6 +108,19 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		}
 		now := time.Now().UTC()
 		updates := evaluation.Updates
+		if run := c.Get(remediationHeader); run != "" {
+			if err := finishRemediationCheck(tx, *principal.AgentID, checkID, run, checkResultText(updates["status"]), remediationDigest(input), now); err != nil {
+				return err
+			}
+		}
+		if s.AutomationFlowsEnabled {
+			switch {
+			case updates["status"] == "passing" || c.Get(remediationHeader) != "" || agent["maintenance_mode"] == true:
+				updates["flow_episode_started_at"] = nil
+			case prior.FailCount == 0 && updates["status"] == "failing":
+				updates["flow_episode_started_at"] = now
+			}
+		}
 		updates["last_run"] = now
 		if history, ok := updates["history"]; ok {
 			raw, err := json.Marshal(history)
@@ -135,7 +154,7 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 				return err
 			}
 		}
-		if updates["status"] == "failing" && prior.FailCount == 0 {
+		if updates["status"] == "failing" && prior.FailCount == 0 && c.Get(remediationHeader) == "" {
 			if err := s.enqueueCheckTasks(tx, *principal.AgentID, checkID, now.Format(time.RFC3339Nano)); err != nil {
 				return err
 			}
@@ -146,7 +165,14 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 			}
 		}
 		limited, warn, err = s.checkResultAlerts(tx, agent, check, updates, prior.FailCount, now)
-		return err
+		if err != nil {
+			return err
+		}
+		if s.AutomationFlowsEnabled && c.Get(remediationHeader) == "" && agent["maintenance_mode"] != true &&
+			flowFailureThreshold(updates, prior.FailCount, checkResultInt(check["fails_b4_alert"])) {
+			return recordFlowAlarm(tx, *principal.AgentID, agentID, checkID, now)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -208,6 +234,9 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 				return false, false, err
 			}
 			for _, id := range open {
+				if err := syncServiceRMMTicket(tx, id, agent, template, "check", now); err != nil {
+					return false, false, err
+				}
 				if err := s.enqueueEmailAlert(tx, id, true); err != nil {
 					return false, false, err
 				}
@@ -226,7 +255,7 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 		} else if status == "failing" {
 			var matrixTransitions []int64
 			dashboard := check["dashboard_alert"] == true || flag("check_always_alert")
-			external := matrix || check["email_alert"] == true || check["text_alert"] == true || flag("check_always_email") || flag("check_always_text") || actions
+			external := matrix || check["email_alert"] == true || check["text_alert"] == true || flag("check_always_email") || flag("check_always_text") || actions || flag("check_create_ticket")
 			severity := checkResultText(updates["alert_severity"])
 			if !slices.Contains([]string{"memory", "cpuload", "diskspace", "script", "hardware"}, checkResultText(check["check_type"])) {
 				severity = checkResultText(check["alert_severity"])
@@ -289,6 +318,9 @@ func (s *Server) checkResultAlerts(tx *gorm.DB, agent, check, updates map[string
 				}
 			}
 			for _, id := range open {
+				if err := syncServiceRMMTicket(tx, id, agent, template, "check", now); err != nil {
+					return false, false, err
+				}
 				if err := s.enqueueEmailAlert(tx, id, false); err != nil {
 					return false, false, err
 				}

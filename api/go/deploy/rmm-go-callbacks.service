@@ -1,0 +1,25 @@
+[Unit]
+Description=QDT native agent callback API
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=tactical
+Group=www-data
+SupplementaryGroups=tactical
+WorkingDirectory=/rmm/api/tacticalrmm
+EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+EnvironmentFile=/etc/rmm-go-trial-agent-release.env
+EnvironmentFile=/etc/rmm-go-installer.env
+EnvironmentFile=/etc/qdt-rmm/callbacks.env
+ExecStart=/opt/rmm-go-trial/callback-api-20261028
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+TimeoutStopSec=25
+
+[Install]
+WantedBy=multi-user.target

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"golang.org/x/net/websocket"
@@ -55,17 +55,30 @@ func (s *Server) dashboardInfo(c fiber.Ctx) error {
 	if p.User.IsInstallerUser || p.User.BlockDashboardLogin {
 		return errForbidden()
 	}
+	if c.Query("status") == "1" {
+		c.Set("Cache-Control", "no-store")
+		if p.Token == nil || p.User.AgentID != nil || !p.Can("can_list_agents") {
+			return errForbidden()
+		}
+		data, err := s.dashboardSnapshot(c.Context(), p)
+		if err != nil {
+			return err
+		}
+		return c.JSON(data)
+	}
 	db := s.DB.WithContext(c.Context())
-	user, err := readRow(db, "accounts_user", p.User.ID, false)
-	if err != nil {
+	userFields := strings.Fields("dark_mode show_community_scripts default_agent_tbl_tab client_tree_sort client_tree_splitter loading_bar_color clear_search_when_switching date_format dash_info_color dash_positive_color dash_negative_color dash_warning_color")
+	user := map[string]any{}
+	if err := db.Table("accounts_user").Select(append(append([]string{}, userFields...), "agent_dblclick_action", "url_action_id")).Where("id = ?", p.User.ID).Take(&user).Error; err != nil {
 		return err
 	}
-	core, err := readRow(db, "core_coresettings", 0, false)
-	if err != nil {
+	core := map[string]any{}
+	if err := db.Table("core_coresettings").Select("ai_provider", "block_local_user_logon", "sso_enabled", "date_format",
+		"open_ai_token", "open_ai_model", "minimax_token", "minimax_model").Order("id").Take(&core).Error; err != nil {
 		return err
 	}
 	result := map[string]any{}
-	for _, key := range strings.Fields("dark_mode show_community_scripts default_agent_tbl_tab client_tree_sort client_tree_splitter loading_bar_color clear_search_when_switching date_format dash_info_color dash_positive_color dash_negative_color dash_warning_color") {
+	for _, key := range userFields {
 		result[key] = user[key]
 	}
 	result["dbl_click_action"], result["url_action"] = user["agent_dblclick_action"], user["url_action_id"]
@@ -80,7 +93,8 @@ func (s *Server) dashboardInfo(c fiber.Ctx) error {
 	result["hosted"] = os.Getenv("HOSTED") == "true"
 	result["trmm_version"] = productVersion
 	result["latest_trmm_ver"] = productVersion // No QDT release feed configured yet.
-	result["open_ai_integration_enabled"] = false
+	provider := aiProviderFrom(core)
+	result["open_ai_integration_enabled"] = p.Can("can_manage_scripts") && strings.TrimSpace(provider.token) != "" && strings.TrimSpace(provider.model) != ""
 	result["run_cmd_placeholder_text"] = map[string]string{"cmd": "hostname", "powershell": "Get-ComputerInfo", "shell": "uname -a"}
 	expired, err := s.dashboardCodeSignExpired(c.Context())
 	if err != nil {
@@ -169,6 +183,17 @@ func (s *Server) dashboardCounts(ctx context.Context, p *accounts.Principal) (ma
 	return map[string]any{"total_server_count": counts.TotalServerCount, "total_workstation_count": counts.TotalWorkstationCount, "total_server_offline_count": counts.TotalServerOfflineCount, "total_workstation_offline_count": counts.TotalWorkstationOfflineCount, "days_until_cert_expires": dashboardCertDays(time.Now())}, nil
 }
 
+func (s *Server) dashboardSnapshot(ctx context.Context, p *accounts.Principal) (map[string]any, error) {
+	generatedAt := time.Now().UTC()
+	data, err := s.dashboardCounts(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	data["generated_at"] = generatedAt
+	data["agents"], err = s.dashboardPresence(ctx, p)
+	return data, err
+}
+
 func (s *Server) dashboardStream(ws *websocket.Conn, token string) {
 	defer ws.Close()
 	ws.MaxPayloadBytes = 4096
@@ -182,7 +207,7 @@ func (s *Server) dashboardStream(ws *websocket.Conn, token string) {
 			}
 		}
 	}()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
 		// Each refresh rechecks revocation, account activity and current role scope.
@@ -193,7 +218,7 @@ func (s *Server) dashboardStream(ws *websocket.Conn, token string) {
 			cancel()
 			return
 		}
-		data, err := s.dashboardCounts(ctx, p)
+		data, err := s.dashboardSnapshot(ctx, p)
 		cancel()
 		if err != nil {
 			s.Logger.Error("dashboard counts failed", "error", err)

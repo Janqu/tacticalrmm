@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
-	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/jobs"
 	"gorm.io/gorm"
 )
 

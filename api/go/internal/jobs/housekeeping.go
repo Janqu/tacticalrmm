@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"gorm.io/gorm"
 )
 
@@ -29,8 +29,24 @@ func Housekeeping(ctx context.Context, db *gorm.DB, job string, now time.Time, d
 	switch job {
 	case "unsnooze-alerts":
 	case "prune-snmp-readings":
-		days = 90 // qdt_snmp.tasks.PRUNE_DAYS
-		fallthrough
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		cutoff := now.Truncate(time.Hour).AddDate(0, 0, -7)
+		if dryRun {
+			err := db.WithContext(ctx).Table("qdt_snmp_snmpreading").Where("timestamp<?", cutoff).Count(&report.Eligible).Error
+			return report, err
+		}
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout='2s'").Error; err != nil {
+				return err
+			}
+			return tx.Raw("SELECT go_snmp_retention(?)", now).Scan(&report.Updated).Error
+		})
+		if err != nil {
+			report.Updated = 0
+		}
+		report.Eligible = report.Updated
+		return report, err
 	case "prune-agent-history", "prune-resolved-alerts":
 		if days < 0 || days > 3652058 {
 			return report, errors.New("--older-than-days must be a non-negative retention within the supported date range")
@@ -42,8 +58,6 @@ func Housekeeping(ctx context.Context, db *gorm.DB, job string, now time.Time, d
 		table, predicate = "agents_agenthistory", "time<?"
 		if job == "prune-resolved-alerts" {
 			table, predicate = "alerts_alert", "resolved=true AND alert_time<?"
-		} else if job == "prune-snmp-readings" {
-			table, predicate = "qdt_snmp_snmpreading", "timestamp<?"
 		}
 	default:
 		return report, errors.New("unknown housekeeping job")

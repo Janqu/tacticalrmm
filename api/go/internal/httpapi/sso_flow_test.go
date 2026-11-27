@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/gofiber/fiber/v3"
@@ -267,5 +268,14 @@ func TestSSOProviderHelpers(t *testing.T) {
 	}
 	if ssoIcon("https://login.microsoftonline.com/x") != "mdi-microsoft" || ssoIcon("https://idp.corp") != "mdi-key" {
 		t.Fatal("icon mapping")
+	}
+}
+
+func TestSSOAutoConnectRefusesSuperuser(t *testing.T) {
+	if privileged, err := ssoPrivilegedUser(nil, &accounts.User{IsSuperuser: true}); err != nil || !privileged {
+		t.Fatal("superuser must never be auto-connected by IdP email")
+	}
+	if privileged, err := ssoPrivilegedUser(nil, &accounts.User{}); err != nil || privileged {
+		t.Fatal("roleless user is not privileged")
 	}
 }

@@ -3,8 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"io"
 	"log/slog"

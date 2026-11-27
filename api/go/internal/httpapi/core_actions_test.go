@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,6 +165,19 @@ func TestURLActionTestRequest(t *testing.T) {
 	}))
 	defer server.Close()
 	s := &Server{}
+	result, _, _, _ := s.sendURLActionTest(context.Background(), nil, server.URL, "{}", "{}", "get", nil)
+	if !strings.Contains(result, "not a public address") || len(requests) != 0 {
+		t.Fatalf("loopback target must be refused: %q", result)
+	}
+	for addr, public := range map[string]bool{"8.8.8.8": true, "2606:4700::1111": true, "127.0.0.1": false, "10.1.2.3": false, "192.168.0.1": false,
+		"169.254.169.254": false, "100.64.0.1": false, "0.0.0.0": false, "::1": false, "fe80::1": false, "fd00::1": false, "::ffff:127.0.0.1": false} {
+		if urlActionPublicAddr(netip.MustParseAddr(addr)) != public {
+			t.Fatalf("%s public=%v", addr, !public)
+		}
+	}
+	allow := urlActionPublicAddr
+	urlActionPublicAddr = func(netip.Addr) bool { return true }
+	defer func() { urlActionPublicAddr = allow }()
 	result, url, body, err := s.sendURLActionTest(context.Background(), nil, server.URL+"/hook?a=b c", `{"n": 1}`, `{"X-Test": "yes"}`, "post", nil)
 	if err != nil || result != "pong" || url != server.URL+"/hook?a=b%20c" || body != `{"n": 1}` {
 		t.Fatalf("post: %q %q %v %v", result, url, body, err)
@@ -241,9 +255,9 @@ func TestMonitoringGate(t *testing.T) {
 }
 
 func TestServerScriptRouteFollowsGlobalSwitches(t *testing.T) {
-	registered := func() bool {
+	registered := func(disabled bool) bool {
 		app := fiber.New()
-		(&Server{}).registerServerScriptTest(app)
+		(&Server{ServerScriptsDisabled: disabled}).registerServerScriptTest(app)
 		for _, route := range app.GetRoutes() {
 			if route.Path == "/core/serverscript/test/" {
 				return true
@@ -251,14 +265,10 @@ func TestServerScriptRouteFollowsGlobalSwitches(t *testing.T) {
 		}
 		return false
 	}
-	for _, name := range []string{"HOSTED", "TRMM_DISABLE_SERVER_SCRIPTS", "DEMO"} {
-		t.Setenv(name, "")
+	if !registered(false) {
+		t.Fatal("route missing when server scripts are enabled")
 	}
-	if !registered() {
-		t.Fatal("route missing by default")
-	}
-	t.Setenv("TRMM_DISABLE_SERVER_SCRIPTS", "True")
-	if registered() {
+	if registered(true) {
 		t.Fatal("route must not exist when server scripts are disabled globally")
 	}
 }

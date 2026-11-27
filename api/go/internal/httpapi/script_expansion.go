@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -62,6 +63,11 @@ func expandScriptArgs(args []string, shell string, resolve ScriptValueResolver) 
 			return nil, err
 		}
 		if matched && value != "" {
+			// cmd values are unquoted and cmd.exe parses the batch arguments: never
+			// let a custom field value add operators, redirections or expansions.
+			if shell == "cmd" && strings.ContainsAny(value, "&|<>^%!\"\r\n") {
+				return nil, fmt.Errorf("%w: cmd argument value contains shell metacharacters", ErrUnsupportedScriptExpansion)
+			}
 			arg, err = substituteScriptValue(arg, value)
 			if err != nil {
 				return nil, err

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -49,7 +49,7 @@ func (s *Server) snmpProbeScope(c fiber.Ctx) (snmpProbeAgent, error) {
 		return agent, fiber.NewError(403, "A dedicated API key for this site's probe is required.")
 	}
 	var matching int64
-	if err := db.Table("accounts_apikey").Where("name=? AND key=? AND user_id=?", identity, c.Get("X-API-KEY"), p.User.ID).Count(&matching).Error; err != nil {
+	if err := db.Table("accounts_apikey").Where("name=? AND key=? AND user_id=?", identity, accounts.HashAPIKey(c.Get("X-API-KEY")), p.User.ID).Count(&matching).Error; err != nil {
 		return agent, err
 	}
 	if matching != 1 {

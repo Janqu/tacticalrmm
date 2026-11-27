@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -225,5 +225,65 @@ func TestCheckResultsPostgres(t *testing.T) {
 	exec("UPDATE alerts_alerttemplate SET exclude_workstations=true WHERE id=91")
 	choose(0)
 	hardwareCallbackIntegration(t, tx, agents[0].PK, ids[0], agents[0].Token)
+	// Ticket creation must work without dashboard, email or script-action delivery.
+	if err := tx.Table("go_service_record").AutoMigrate(&serviceRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Table("go_service_comment").AutoMigrate(&serviceComment{}); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile("../../migrations/071_service_rmm_tickets.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("SET CONSTRAINTS ALL IMMEDIATE")
+	exec(string(migration))
+	migration, err = os.ReadFile("../../migrations/073_automation_flow_debug.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
+	exec("UPDATE alerts_alerttemplate SET exclude_workstations=false,check_create_ticket=true,check_always_alert=false,check_script_actions=false WHERE id=91")
+	exec("UPDATE agents_agent SET maintenance_mode=false WHERE id=?", agents[0].PK)
+	call("PATCH", path, payload(71, ids[0], 10), agents[0].Token, 200)
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	if count("go_service_record", "kind='tickets' AND agent_id=?", agents[0].PK) != 1 {
+		t.Fatal("callback did not create exactly one incident ticket")
+	}
+	call("PATCH", path, payload(71, ids[0], 10), agents[0].Token, 200)
+	call("PATCH", path, payload(71, ids[0], 10), agents[0].Token, 200)
+	if count("go_service_comment", "source='rmm' AND public=false") != 1 || count("go_service_record", "status='open'") != 1 {
+		t.Fatal("callback recovery duplicated a note or closed the ticket")
+	}
+	migration, err = os.ReadFile("../../migrations/072_automation_flows.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
+	s.AutomationFlowsEnabled = true
+	exec("UPDATE alerts_alerttemplate SET is_active=false")
+	exec("UPDATE alerts_matrixchannel SET enabled=false")
+	exec("UPDATE checks_check SET fails_b4_alert=2,email_alert=false,text_alert=false,dashboard_alert=false WHERE id=71")
+	graph := `{"schema_version":1,"nodes":[{"id":"on","type":"start","config":{"trigger":"alarm","check_id":71}},{"id":"delay","type":"wait","config":{"seconds":1}}],"edges":[{"source":"on","port":"success","target":"delay"}]}`
+	targets, _ := json.Marshal(ids[:1])
+	exec("INSERT INTO go_automation_flow(id,owner_id,name,graph,agent_ids,version,enabled) VALUES(1,19,'Full disk',?::jsonb,?::jsonb,1,false)", graph, string(targets))
+	exec("INSERT INTO go_automation_flow_version(flow_id,version,graph,agent_ids,publisher_id) VALUES(1,1,?::jsonb,?::jsonb,19)", graph, string(targets))
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	exec("UPDATE go_automation_flow SET enabled=true,activated_at=? WHERE id=1", time.Now().UTC())
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	if count("go_automation_flow_alarm", "true") != 0 {
+		t.Fatal("started a pre-activation episode")
+	}
+	call("PATCH", path, payload(71, ids[0], 10), agents[0].Token, 200)
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	if count("go_automation_flow_alarm", "true") != 0 {
+		t.Fatal("flow fired below check failure threshold")
+	}
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	call("PATCH", path, payload(71, ids[0], 99), agents[0].Token, 200)
+	if count("go_automation_flow_alarm", "check_id=71 AND alert_id IS NULL") != 1 {
+		t.Fatal("expected one flow event with no dashboard or external alert")
+	}
 
 }

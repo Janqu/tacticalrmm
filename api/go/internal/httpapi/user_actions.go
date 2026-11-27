@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -32,6 +32,9 @@ func (s *Server) userAction(c fiber.Ctx) error {
 	var response string
 	status := 200
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := requireAccountReauthentication(tx, c); err != nil {
+			return err
+		}
 		// LocalUserPerms applies to self-resets too, and precedes target lookup.
 		var core struct {
 			ID                  int64

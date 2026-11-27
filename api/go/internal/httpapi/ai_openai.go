@@ -10,8 +10,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 )
+
+const (
+	aiDraftMaxBody           = 256 << 10
+	aiDraftMaxMessages       = 64
+	aiDraftRequestsPerMinute = 6
+	aiDraftRequestsPerDay    = 40
+)
+
+type aiDraftMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
 
 // Provider endpoints are fixed like Django's views; tests swap them for httptest URLs.
 var aiProviderURLs = map[string]string{
@@ -21,14 +34,14 @@ var aiProviderURLs = map[string]string{
 
 var aiHTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-type aiProvider struct{ url, token, model, label string }
+type aiProvider struct{ id, url, token, model, label string }
 
 func aiProviderFrom(core map[string]any) aiProvider {
 	text := func(key string) string { v, _ := core[key].(string); return v }
 	if core["ai_provider"] == "minimax" {
-		return aiProvider{aiProviderURLs["minimax"], text("minimax_token"), text("minimax_model"), "MiniMax"}
+		return aiProvider{"minimax", aiProviderURLs["minimax"], text("minimax_token"), text("minimax_model"), "MiniMax"}
 	}
-	return aiProvider{aiProviderURLs["openai"], text("open_ai_token"), text("open_ai_model"), "Open AI"}
+	return aiProvider{"openai", aiProviderURLs["openai"], text("open_ai_token"), text("open_ai_model"), "Open AI"}
 }
 
 func (p aiProvider) missingKey() string {
@@ -74,47 +87,98 @@ func (p aiProvider) post(ctx context.Context, messages any, temperature float64,
 }
 
 func (s *Server) registerAIOpenAI(app *fiber.App) {
-	app.All("/core/openai/generate/", s.authenticate, s.openAICodeCompletion)
+	app.All("/core/openai/generate/", s.tokenAuthentication, s.openAICodeCompletion)
 }
 
-// openAICodeCompletion ports core.views.OpenAICodeCompletion: any authenticated
-// user, no ai_chat_enabled gate, returns the completion text as a JSON string.
+func aiDraftAllowed(p *accounts.Principal) bool {
+	return p.Token != nil && p.User.AgentID == nil && !p.User.IsInstallerUser && !p.User.BlockDashboardLogin &&
+		(p.Can("can_manage_scripts") || p.Can("can_manage_checks") ||
+			p.Can("can_manage_automation_policies") || p.Can("can_manage_autotasks") || p.Can("can_manage_sites"))
+}
+
+func aiDraftMessages(input map[string]json.RawMessage) ([]aiDraftMessage, error) {
+	if raw, present := input["messages"]; present {
+		var messages []aiDraftMessage
+		if err := json.Unmarshal(raw, &messages); err != nil || len(messages) == 0 || len(messages) > aiDraftMaxMessages {
+			return nil, fiber.NewError(400, "messages must be a non-empty list of at most 64 text messages")
+		}
+		for _, message := range messages {
+			switch message.Role {
+			case "system", "user", "assistant":
+			default:
+				return nil, fiber.NewError(400, "Invalid message role")
+			}
+			if strings.TrimSpace(message.Content) == "" {
+				return nil, fiber.NewError(400, "A text message may not be empty")
+			}
+		}
+		return messages, nil
+	}
+	var prompt string
+	if err := json.Unmarshal(input["prompt"], &prompt); err != nil || strings.TrimSpace(prompt) == "" {
+		return nil, fiber.NewError(400, "A text prompt is required")
+	}
+	return []aiDraftMessage{{Role: "user", Content: prompt}}, nil
+}
+
 func (s *Server) openAICodeCompletion(c fiber.Ctx) error {
 	if c.Method() != fiber.MethodPost {
 		return fiber.NewError(405, "Method \""+c.Method()+"\" not allowed.")
 	}
-	core, err := readCore(s.DB.WithContext(c.Context()), false)
-	if err != nil {
-		return err
+	p := principal(c)
+	if !aiDraftAllowed(p) {
+		return errForbidden()
 	}
-	p := aiProviderFrom(core)
-	if p.token == "" {
-		return c.Status(400).JSON(p.missingKey())
+	if len(c.Body()) > aiDraftMaxBody {
+		return fiber.ErrRequestEntityTooLarge
 	}
 	input, err := jsonObject(c)
 	if err != nil {
 		return err
 	}
-	var messages, prompt any
-	json.Unmarshal(input["messages"], &messages)
-	json.Unmarshal(input["prompt"], &prompt)
-	if !pyTruthy(messages) {
-		if !pyTruthy(prompt) {
-			return c.Status(400).JSON("Not prompt field found")
-		}
-		messages = []any{map[string]any{"role": "user", "content": prompt}}
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 65*time.Second)
-	defer cancel()
-	status, body, err := p.post(ctx, messages, 0.5, 60*time.Second)
+	messages, err := aiDraftMessages(input)
 	if err != nil {
-		return c.Status(400).JSON(p.label + " request failed: " + err.Error())
+		return err
+	}
+	core, err := readCore(s.DB.WithContext(c.Context()), false)
+	if err != nil {
+		return err
+	}
+	provider := aiProviderFrom(core)
+	if raw, present := input["provider"]; present {
+		var expected string
+		if err := json.Unmarshal(raw, &expected); err != nil {
+			return fiber.ErrBadRequest
+		}
+		if expected != provider.id {
+			return fiber.NewError(409, "AI provider changed. Reload the dashboard and review the request again.")
+		}
+	}
+	if provider.token == "" {
+		return c.Status(400).JSON(provider.missingKey())
+	}
+	if s.Cache == nil {
+		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
+	}
+	key := fmt.Sprintf("%s{ai-draft:%d}", s.Login.ThrottlePrefix, p.User.ID)
+	wait, err := loginThrottleScript.Run(c.Context(), s.Cache, []string{key + ":min", key + ":day"},
+		60, aiDraftRequestsPerMinute, 86400, aiDraftRequestsPerDay).Int()
+	if err != nil {
+		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
+	}
+	if wait > 0 {
+		c.Set("Retry-After", fmt.Sprint(wait))
+		return fiber.NewError(429, "AI drafting rate limit exceeded.")
+	}
+	status, body, err := provider.post(c.Context(), messages, 0.5, 60*time.Second)
+	if err != nil {
+		return c.Status(400).JSON(provider.label + " request failed: " + err.Error())
 	}
 	var reply map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if decoder.Decode(&reply) != nil || reply == nil {
-		return c.Status(400).JSON(fmt.Sprintf("The %s API returned an unexpected response (HTTP %d)", p.label, status))
+		return c.Status(400).JSON(fmt.Sprintf("The %s API returned an unexpected response (HTTP %d)", provider.label, status))
 	}
 	if problem, ok := reply["error"]; ok {
 		if fields, ok := problem.(map[string]any); ok {
@@ -122,11 +186,11 @@ func (s *Server) openAICodeCompletion(c fiber.Ctx) error {
 				problem = message
 			}
 		}
-		return c.Status(400).JSON(fmt.Sprintf("The %s API returned an error: %s", p.label, p.redact(pyStr(problem))))
+		return c.Status(400).JSON(fmt.Sprintf("The %s API returned an error: %s", provider.label, provider.redact(pyStr(problem))))
 	}
 	content, ok := aiCompletionContent(reply)
 	if !ok {
-		return c.Status(400).JSON(fmt.Sprintf("The %s API returned no completion (HTTP %d)", p.label, status))
+		return c.Status(400).JSON(fmt.Sprintf("The %s API returned no completion (HTTP %d)", provider.label, status))
 	}
 	return c.JSON(content)
 }

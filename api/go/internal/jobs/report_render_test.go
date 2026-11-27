@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestReportRenderingPython(t *testing.T) {
+func TestReportRenderingCompatibility(t *testing.T) {
 	data, err := os.ReadFile("testdata/report_render.json")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestReportRenderingPython(t *testing.T) {
 				t.Fatal("unescaped report value")
 			}
 			if got := fmt.Sprintf("%x", sha256.Sum256([]byte(output))); got != vector.SHA256 {
-				t.Fatalf("HTML differs from Python: got %s, want %s\n%s", got, vector.SHA256, output)
+				t.Fatalf("HTML differs from compatibility fixture: got %s, want %s\n%s", got, vector.SHA256, output)
 			}
 		})
 	}

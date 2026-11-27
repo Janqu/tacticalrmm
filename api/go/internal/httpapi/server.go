@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -25,6 +25,7 @@ import (
 const productVersion = "0.1.0-dev"
 
 type Server struct {
+	AutomationFlowsEnabled     bool
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -43,6 +44,8 @@ type Server struct {
 	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	WindowsSetupFile           string
+	WindowsSetupSHA256         string
 	AgentCheckin               *AgentCheckinConfig
 	BackupS3                   *BackupS3Config
 	DB                         *gorm.DB
@@ -50,6 +53,9 @@ type Server struct {
 	Auth                       accounts.Authenticator
 	TOTPIssuer                 string
 	Login                      LoginConfig
+	ServiceDesk                ServiceDeskConfig
+	passwordExchange           *servicePasswordExchange
+	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
 	Cache                      *redis.Client // Django cache (db 10); agent check summaries
 	NATS                       *agentbus.Client
@@ -61,6 +67,8 @@ type Server struct {
 }
 
 type Config struct {
+	AutomationFlowsEnabled     bool
+	ServiceDesk                ServiceDeskConfig
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -79,6 +87,8 @@ type Config struct {
 	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	WindowsSetupFile           string
+	WindowsSetupSHA256         string
 	AgentCheckin               *AgentCheckinConfig
 	BackupS3                   *BackupS3Config
 	Origins                    []string
@@ -95,6 +105,10 @@ type Config struct {
 func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS, NATSAuth: config.NATSAuth}
 	s.tickets = newServerState()
+	s.ServiceDesk = config.ServiceDesk
+	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
+	s.WindowsSetupFile = config.WindowsSetupFile
+	s.WindowsSetupSHA256 = config.WindowsSetupSHA256
 	s.AgentAPIURL = config.AgentAPIURL
 	s.Android = config.Android
 	s.AndroidSettings = config.AndroidSettings
@@ -134,7 +148,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		AppName:                      "QDT RMM Go API",
 		StrictRouting:                true,
 		CaseSensitive:                true,
-		BodyLimit:                    11 * 1024 * 1024,
+		BodyLimit:                    17 * 1024 * 1024,
 		DisablePreParseMultipartForm: true,
 		ReadTimeout:                  30 * time.Second,
 		WriteTimeout:                 200 * time.Second,
@@ -143,7 +157,11 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	})
 	app.Use(requestid.New(), recover.New())
 	app.Use(func(c fiber.Ctx) error {
-		if len(c.Body()) > 4*1024*1024 && !largeUpload(c.Method(), c.Path()) {
+		limit := 4 * 1024 * 1024
+		if c.Method() == fiber.MethodPatch && c.Path() == "/api/v3/checkrunner/" {
+			limit = 16 * 1024 * 1024 // Event-log check results can exceed the ordinary API limit.
+		}
+		if len(c.Body()) > limit && !largeUpload(c.Method(), c.Path()) {
 			return fiber.ErrRequestEntityTooLarge
 		}
 		return c.Next()
@@ -152,8 +170,10 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		app.Use(cors.New(cors.Config{
 			AllowOrigins:     origins,
 			AllowCredentials: true,
-			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version"},
+			ExposeHeaders:    []string{"Content-Disposition"},
+			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version", "X-File-Offset", "X-File-SHA256", "X-Portal-Request"},
 			AllowMethods:     []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+			MaxAge:           600,
 		}))
 	}
 	app.Use(func(c fiber.Ctx) error {
@@ -169,7 +189,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		return c.JSON(productVersion)
 	})
 	s.registerFrontendErrors(app, origins)
-	app.Post("/logout/", s.tokenAuthentication, s.logout)
+	app.Post("/logout/", s.setupAuthentication, s.logout)
 	app.Post("/v2/checkcreds/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/v2/login/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/logoutall/", s.tokenAuthentication, s.logoutAll)
@@ -191,6 +211,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAgentInstaller(app)
 	s.registerAgentEnrollment(app)
 	s.registerSnmpProbeDevices(app)
+	s.registerServiceDesk(app)
 	s.registerInventoryReads(app)
 	s.registerInventoryWrites(app)
 	s.registerInventoryProfiles(app)
@@ -199,6 +220,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.RegisterInventorySourceReads(app)
 	s.registerInventorySourceWrites(app)
 	s.registerInventoryAttachments(app)
+	s.registerInventoryFloorplans(app)
 	s.registerBackupRoutes(app)
 	s.registerAlertChannelOptions(app)
 	s.registerMatrixTestMessage(app)
@@ -233,11 +255,11 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	app.Put("/accounts/apikeys/:pk<regex(^[0-9]+$)>/", s.authenticate, require("can_manage_api_keys"), s.updateAPIKey)
 	app.Delete("/accounts/apikeys/:pk<regex(^[0-9]+$)>/", s.authenticate, require("can_manage_api_keys"), s.deleteAPIKey)
 	app.Patch("/accounts/users/ui/", s.authenticate, s.userUI)
-	app.Put("/accounts/resetpw/", s.authenticate, s.localAccount, s.resetPassword)
-	app.Put("/accounts/reset2fa/", s.authenticate, s.localAccount, s.resetTwoFactor)
-	app.Post("/accounts/users/setup_totp/", s.authenticate, s.setupTOTP)
+	app.Put("/accounts/resetpw/", s.tokenAuthentication, s.loginThrottle, s.localAccount, s.resetPassword)
+	app.Put("/accounts/reset2fa/", s.tokenAuthentication, s.loginThrottle, s.localAccount, s.resetTwoFactor)
+	app.Post("/accounts/users/setup_totp/", s.setupAuthentication, s.setupTOTP)
 	for _, path := range []string{"/accounts/users/reset/", "/accounts/users/reset_totp/"} {
-		app.Add([]string{fiber.MethodPost, fiber.MethodPut}, path, s.authenticate, s.userAction)
+		app.Add([]string{fiber.MethodPost, fiber.MethodPut}, path, s.tokenAuthentication, s.loginThrottle, s.userAction)
 	}
 	s.coreRoutes(app)
 	s.registerCoreStatus(app)
@@ -246,6 +268,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerSMSTest(app)
 	s.registerServerScriptTest(app)
 	s.registerAgentVersions(app)
+	s.registerRustDesk(app)
 	s.registerAgentMeshCentral(app)
 	s.registerPushTokens(app)
 	s.registerScriptHistory(app)
@@ -264,6 +287,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerTaskRunner(app)
 	s.registerRawCommands(app)
 	s.registerScriptExecution(app)
+	s.registerAgentScreenshot(app)
 	s.registerHistoryCallbacks(app)
 	s.registerEventLogReads(app)
 	s.registerRegistryReads(app)
@@ -274,14 +298,20 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerServiceReads(app)
 	s.registerServiceWrites(app)
 	s.registerAgentUSB(app)
+	s.registerAgentSecurityPolicy(app)
 	s.registerAgentUSBEvents(app)
 	s.registerScriptReads(app)
 	s.registerScriptSnippetRoutes(app)
 	s.registerScriptWrites(app)
 	s.registerAutomationReads(app)
+	if config.AutomationFlowsEnabled {
+		s.registerAutomationFlows(app)
+	}
 	s.registerPatchPolicyWrites(app)
 	s.registerPatchPolicyReset(app)
 	s.registerAlertReads(app)
+	s.registerSIEMReads(app)
+	s.registerSIEMExceptions(app)
 	s.registerAlertWrites(app)
 	s.registerAutomationPolicyWrites(app)
 	s.registerAutomationPolicyTasks(app)
@@ -297,6 +327,8 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerSoftwareReads(app)
 	s.registerSoftwareWrites(app)
 	s.registerWinUpdates(app)
+	s.registerAgentPatchInventory(app)
+	s.registerPatchTransactions(app)
 	s.registerWinUpdateCommands(app)
 	s.registerWinUpdateCallbacks(app)
 	s.registerPendingActions(app)
@@ -318,6 +350,15 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 func (s *Server) authenticate(c fiber.Ctx) error        { return s.authenticateWith(c, false) }
 func (s *Server) tokenAuthentication(c fiber.Ctx) error { return s.authenticateWith(c, true) }
 
+func (s *Server) setupAuthentication(c fiber.Ctx) error {
+	p, err := s.Auth.AuthenticateSetup(c.Context(), c.Get("Authorization"))
+	if err != nil {
+		return err
+	}
+	c.Locals("principal", p)
+	return c.Next()
+}
+
 func (s *Server) optionalAuth(c fiber.Ctx) error {
 	parts := strings.Fields(c.Get("Authorization"))
 	if c.Get("X-API-KEY") == "" && (len(parts) == 0 || !strings.EqualFold(parts[0], "Token")) {
@@ -327,6 +368,14 @@ func (s *Server) optionalAuth(c fiber.Ctx) error {
 }
 
 func (s *Server) authenticateWith(c fiber.Ctx, tokenOnly bool) error {
+	if credential, ok := c.RequestCtx().UserValue(mcpInternalCredentialKey{}).(string); ok && !tokenOnly {
+		p, err := s.authenticateMCPCredential(c.Context(), credential)
+		if err != nil {
+			return err
+		}
+		c.Locals("principal", p)
+		return c.Next()
+	}
 	p, err := s.Auth.Authenticate(c.Context(), c.Get("Authorization"), c.Get("X-API-KEY"), tokenOnly)
 	if err != nil {
 		return err
@@ -338,6 +387,9 @@ func (s *Server) authenticateWith(c fiber.Ctx, tokenOnly bool) error {
 // Agent operations have different bounded reply times. Extend only exact routes,
 // leaving every other request under the default deadline.
 func timeoutForRequest(method, path string) time.Duration {
+	if method == fiber.MethodPost && path == "/core/openai/generate/" {
+		return 65 * time.Second
+	}
 	if method == fiber.MethodPost && strings.HasPrefix(path, "/qdt_backup/runs/") && strings.HasSuffix(path, "/inspect/") {
 		return 70 * time.Second
 	}
@@ -365,6 +417,14 @@ func timeoutForRequest(method, path string) time.Duration {
 	if method == fiber.MethodPost && len(parts) == 5 && parts[1] == "agents" && parts[3] == "recover" {
 		return 65 * time.Second // mesh recovery waits up to 60s for the agent
 	}
+	if method == fiber.MethodPost && parts[1] == "agents" && parts[3] == "patch-runs" {
+		if len(parts) == 5 {
+			return 190 * time.Second
+		}
+		if len(parts) == 7 && parts[5] == "reconcile" {
+			return 130 * time.Second
+		}
+	}
 	if method == fiber.MethodPost && len(parts) == 5 && (parts[1] == "agents" && (parts[3] == "cmd" || parts[3] == "runscript") || parts[1] == "scripts" && parts[3] == "test") {
 		return 190 * time.Second
 	}
@@ -382,6 +442,9 @@ func timeoutForRequest(method, path string) time.Duration {
 		}
 	}
 	if method == fiber.MethodGet && parts[1] == "agents" {
+		if len(parts) == 5 && (parts[3] == "patch-inventory" || parts[3] == "software-inventory") {
+			return 130 * time.Second
+		}
 		if len(parts) == 5 && parts[3] == "registry" {
 			return 40 * time.Second
 		}

@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
-	"github.com/amidaware/tacticalrmm/api/go/internal/httpapi"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 	"github.com/gofiber/fiber/v3"
 	"github.com/redis/go-redis/v9"
 )
@@ -131,8 +131,14 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	scriptConfig.Origins, scriptConfig.Login = origins, login
+	scriptConfig.ServiceDesk, err = httpapi.LoadServiceDeskConfig()
+	if err != nil {
+		return errConfiguration
+	}
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus
 	scriptConfig.LatestAgentVersion = os.Getenv("LATEST_AGENT_VER")
+	scriptConfig.WindowsSetupFile = os.Getenv("WINDOWS_SETUP_FILE")
+	scriptConfig.WindowsSetupSHA256 = os.Getenv("WINDOWS_SETUP_SHA256")
 	scriptConfig.AgentAPIURL = os.Getenv("AGENT_API_URL")
 	scriptConfig.AgentArtifactBaseURL = os.Getenv("AGENT_ARTIFACT_BASE_URL")
 	scriptConfig.InventoryAttachmentKeyFile = os.Getenv("QDT_INVENTORY_ATTACHMENT_KEY_FILE")
@@ -158,6 +164,12 @@ func run(logger *slog.Logger) error {
 			return errConfiguration
 		}
 		scriptConfig.BackupS3 = &backupS3
+	}
+	if value := os.Getenv("QDT_AUTOMATION_FLOWS_ENABLED"); value != "" {
+		scriptConfig.AutomationFlowsEnabled, err = strconv.ParseBool(value)
+		if err != nil {
+			return errConfiguration
+		}
 	}
 	if value := os.Getenv("QDT_TASK_DISPATCH_ENABLED"); value != "" {
 		enabled, err := strconv.ParseBool(value)
@@ -245,16 +257,8 @@ func run(logger *slog.Logger) error {
 			return errConfiguration
 		}
 	}
-	for _, name := range []string{"HOSTED", "DEMO", "TRMM_DISABLE_SERVER_SCRIPTS"} {
-		if raw := os.Getenv(name); raw != "" {
-			disabled, err := strconv.ParseBool(raw)
-			if err != nil {
-				return errConfiguration
-			}
-			if disabled {
-				scriptConfig.ServerScriptsDisabled = true
-			}
-		}
+	if scriptConfig.ServerScriptsDisabled, err = serverScriptsDisabled(); err != nil {
+		return errConfiguration
 	}
 	if value := os.Getenv("QDT_PUSH_DELIVERIES_ENABLED"); value != "" {
 		enabled, err := strconv.ParseBool(value)
@@ -304,7 +308,34 @@ func run(logger *slog.Logger) error {
 		}()
 	}
 	app := httpapi.New(db, logger, scriptConfig)
-	if scriptConfig.TaskDispatchEnabled {
+	workersEnabled, err := backgroundWorkersEnabled()
+	if err != nil {
+		return errConfiguration
+	}
+	if workersEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled,
+			PushDeliveriesEnabled: scriptConfig.PushDeliveriesEnabled, PushSender: scriptConfig.PushSender}
+		go func() { _ = worker.RunRemediationOutboxMonitor(ctx) }()
+	}
+	if workersEnabled && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {
+		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: scriptConfig.ServiceDesk}
+		go func() { _ = worker.RunServiceDeskMail(ctx) }()
+	}
+	if workersEnabled && bus != nil {
+		var ready bool
+		if err := db.Raw("SELECT to_regclass('go_siem_cursor') IS NOT NULL AND to_regclass('go_siem_alert') IS NOT NULL").Scan(&ready).Error; err != nil {
+			return err
+		}
+		if ready {
+			worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus}
+			go worker.RunSIEMImport(ctx)
+		}
+	}
+	if workersEnabled && scriptConfig.AutomationFlowsEnabled {
+		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AutomationFlowsEnabled: true, EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled}
+		go worker.RunAutomationFlows(ctx)
+	}
+	if workersEnabled && scriptConfig.TaskDispatchEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, TaskDispatchEnabled: true}
 		go func() {
 			if err := worker.RunTaskDispatch(ctx); err != nil && ctx.Err() == nil {
@@ -312,7 +343,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.MatrixDeliveriesEnabled {
+	if workersEnabled && scriptConfig.MatrixDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: true}
 		go func() {
 			if err := worker.RunMatrixDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -320,7 +351,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.EmailDeliveriesEnabled {
+	if workersEnabled && scriptConfig.EmailDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, EmailDeliveriesEnabled: true}
 		go func() {
 			if err := worker.RunEmailDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -328,7 +359,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.AlertActionsEnabled {
+	if workersEnabled && scriptConfig.AlertActionsEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AlertActionsEnabled: true,
 			ServerScriptsDisabled: scriptConfig.ServerScriptsDisabled, NushellEnableConfig: scriptConfig.NushellEnableConfig,
 			DenoDefaultPermissions: "--allow-all"}
@@ -341,7 +372,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.AgentRecoveriesEnabled {
+	if workersEnabled && scriptConfig.AgentRecoveriesEnabled {
 		if err := db.Exec("SELECT 1 FROM qdt_agent_recovery_queue LIMIT 0").Error; err != nil {
 			return errors.New("agent recovery migration is missing")
 		}
@@ -352,7 +383,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.AgentRemovalsEnabled {
+	if workersEnabled && scriptConfig.AgentRemovalsEnabled {
 		if err := db.Exec("SELECT 1 FROM go_agent_removal LIMIT 0").Error; err != nil {
 			return errors.New("agent removal migration is missing")
 		}
@@ -379,7 +410,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.SMSDeliveriesEnabled {
+	if workersEnabled && scriptConfig.SMSDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, SMSDeliveriesEnabled: true}
 		go func() {
 			if err := worker.RunSMSDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -387,7 +418,11 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if scriptConfig.PushDeliveriesEnabled {
+	if scriptConfig.PushDeliveriesEnabled || os.Getenv("QDT_APNS_KEY_FILE") != "" {
+		worker := &httpapi.Server{DB: db, Logger: logger, Login: scriptConfig.Login, PushDeliveriesEnabled: scriptConfig.PushDeliveriesEnabled, PushSender: scriptConfig.PushSender}
+		go worker.RunMCPFlowApprovalPushes(ctx)
+	}
+	if workersEnabled && scriptConfig.PushDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, PushDeliveriesEnabled: true, PushSender: scriptConfig.PushSender}
 		go func() {
 			if err := worker.RunPushDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -405,6 +440,35 @@ func run(logger *slog.Logger) error {
 		ShutdownTimeout:       15 * time.Second,
 		DisableStartupMessage: true,
 	})
+}
+
+func backgroundWorkersEnabled() (bool, error) {
+	if raw := os.Getenv("QDT_BACKGROUND_WORKERS_ENABLED"); raw != "" {
+		return strconv.ParseBool(raw)
+	}
+	return true, nil
+}
+
+// Server scripts run on the RMM host itself: off unless the operator sets
+// TRMM_DISABLE_SERVER_SCRIPTS=false. A true HOSTED or DEMO always disables them.
+func serverScriptsDisabled() (bool, error) {
+	disabled := true
+	for _, name := range []string{"TRMM_DISABLE_SERVER_SCRIPTS", "HOSTED", "DEMO"} {
+		raw := os.Getenv(name)
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return true, err
+		}
+		if name == "TRMM_DISABLE_SERVER_SCRIPTS" {
+			disabled = value
+		} else if value {
+			disabled = true
+		}
+	}
+	return disabled, nil
 }
 
 func scriptRuntimeConfig() (httpapi.Config, error) {

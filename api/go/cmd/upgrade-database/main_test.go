@@ -68,6 +68,16 @@ func TestPreviewOffline(t *testing.T) {
 	}
 }
 
+func TestComposeInitializesUpgradeMigrations(t *testing.T) {
+	compose := read(t, filepath.Join(repository(t), "compose.yaml"))
+	for _, name := range migrations {
+		mount := "- ./api/go/migrations/" + name + ":/docker-entrypoint-initdb.d/" + name + ":ro"
+		if !strings.Contains(compose, mount+"\n") {
+			t.Errorf("fresh Compose database is missing the initialization mount for %s", name)
+		}
+	}
+}
+
 func TestApplyAtomicBundleAndRedactedOutput(t *testing.T) {
 	for _, exit := range []string{"0", "1"} {
 		t.Run(exit, func(t *testing.T) {

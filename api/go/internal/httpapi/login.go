@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -80,6 +80,7 @@ func loginAudit(tx *gorm.DB, c fiber.Ctx, username, reason string) error {
 }
 
 func (s *Server) login(c fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
 	check := c.Path() == "/v2/checkcreds/"
 	input, err := jsonObject(c)
 	if err != nil {
@@ -203,9 +204,19 @@ func (s *Server) login(c fiber.Ctx) error {
 		ttl := accounts.TokenTTL
 		if check {
 			ttl = 3 * time.Minute
+		} else if string(input["mobile"]) == "true" {
+			// Mobile sessions remain revocable Knox tokens, issued only after MFA.
+			ttl = 30 * 24 * time.Hour
 		}
 		expires := now.Add(ttl)
-		if err := tx.Create(&accounts.Token{Digest: digest, TokenKey: token[:8], UserID: user.ID, Created: now, Expiry: &expires}).Error; err != nil {
+		if err := tx.Create(&accounts.Token{Digest: digest, TokenKey: token[:8], UserID: user.ID, Created: now, Expiry: &expires, SetupOnly: check}).Error; err != nil {
+			return err
+		}
+		if check {
+			status, response = 200, fiber.Map{"expiry": datetime(&expires), "setup_token": token, "totp": false}
+			return nil
+		}
+		if err := tx.Where("user_id = ? AND setup_only", user.ID).Delete(&accounts.Token{}).Error; err != nil {
 			return err
 		}
 		if err := saveLoginUser(tx, c, &user, map[string]any{"last_login": time.Now().UTC().Truncate(time.Microsecond)}, view, false); err != nil {

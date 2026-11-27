@@ -56,3 +56,15 @@ func TestSNMPCounterMonths(t *testing.T) {
 		t.Fatalf("window lost preceding history: %#v", last)
 	}
 }
+
+func TestSNMPArchivedCounterReset(t *testing.T) {
+	rows := []snmpCounterReading{
+		{Timestamp: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), Value: 100},
+		{Timestamp: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC), Value: 120, Reset: true},
+		{Timestamp: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC), Value: 140},
+	}
+	months := snmpCounterMonths(rows, 12)
+	if !months[1].Reset || months[1].Pages != nil || months[2].Pages == nil || string(*months[2].Pages) != "20" {
+		t.Fatalf("archived reset lost: %+v", months)
+	}
+}

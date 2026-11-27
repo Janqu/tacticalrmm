@@ -41,8 +41,13 @@ go run ./api/go/cmd/build-agents/main.go --windows-ui
 
 The frontend's Install Agent dialog can
 then generate manual commands or PowerShell/Bash scripts. Downloads are served
-under `/downloads/`. Windows amd64/386 and Linux/macOS amd64/arm64 are built;
-wrapped EXE installers and other targets return an explicit unsupported response.
+under `/downloads/`. Windows amd64/386 and Linux/macOS amd64/arm64 are built.
+Windows amd64 additionally supports Easy Setup: select a site, a device limit
+and a validity of 1–24 hours, then download the personalized EXE and start it on
+the target PCs with administrator approval. It requires a separately
+signed bootstrap configured on the API; see the
+[Easy Setup build and deployment instructions](api/go/deploy/EASY_SETUP.md).
+Other targets return an explicit unsupported response.
 
 Windows builds can use your own PFX code-signing certificate. Configure the
 certificate and password-file paths as described in [SIGNING.md](docker/qdt-rmm/SIGNING.md).

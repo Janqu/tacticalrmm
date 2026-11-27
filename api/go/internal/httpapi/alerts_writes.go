@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

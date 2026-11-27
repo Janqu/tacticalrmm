@@ -30,6 +30,7 @@ var alertTemplateModel = auditedM2MModel{
 		{"excluded_agents", "alerts_alerttemplate_excluded_agents", "agent_id", "agents_agent", false},
 	},
 	defaults: map[string]any{
+		"agent_create_ticket": false, "check_create_ticket": false, "task_create_ticket": false,
 		"name": "", "is_active": true, "action_type": "script", "action_id": nil, "action_rest_id": nil, "action_args": []any{}, "action_env_vars": []any{},
 		"action_timeout": 15, "resolved_action_type": "script", "resolved_action_id": nil, "resolved_action_rest_id": nil, "resolved_action_args": []any{},
 		"resolved_action_env_vars": []any{}, "resolved_action_timeout": 15, "email_recipients": []any{}, "text_recipients": []any{}, "email_from": nil,
@@ -123,6 +124,7 @@ func alertTemplateParsers() map[string]parser {
 		"exclude_workstations": nullableSpec(boolSpec), "exclude_servers": nullableSpec(boolSpec),
 	}
 	for _, kind := range []string{"agent", "check", "task"} {
+		p[kind+"_create_ticket"] = boolSpec
 		for _, suffix := range []string{"email_on_resolved", "text_on_resolved", "always_email", "always_text", "always_alert", "script_actions"} {
 			p[kind+"_"+suffix] = nullableSpec(boolSpec)
 		}
@@ -167,8 +169,10 @@ func (s *Server) saveAlertTemplate(c fiber.Ctx) error {
 			if err != nil {
 				return lookupError(err, "AlertTemplate")
 			}
-			// Django's `action_type == (SERVER or resolved...)` only tests action_type.
-			effective := hasAction && isServerAction(action, true) || !hasAction && stored["action_type"] == "server"
+			// Unlike Django's `action_type == (SERVER or resolved...)`, which only tests
+			// action_type, both slots count: re-pointing a stored server action is server RCE.
+			effective := hasAction && isServerAction(action, true) || !hasAction && stored["action_type"] == "server" ||
+				hasResolved && isServerAction(resolved, true) || !hasResolved && stored["resolved_action_type"] == "server"
 			if effective && !canRunServer {
 				return errForbidden()
 			}

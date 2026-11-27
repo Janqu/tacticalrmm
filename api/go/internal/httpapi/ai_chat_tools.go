@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/cmdsafety"
+	"github.com/Janqu/qdt-rmm-go/internal/cmdsafety"
 )
 
 // The 45 tools of Django's qdt_mcp server (names, docstrings, parameters,

@@ -35,11 +35,20 @@ func NewPushSender(path string) (*PushSender, error) {
 }
 
 func (p *PushSender) Send(ctx context.Context, deviceToken, title, body string) error {
+	return p.SendData(ctx, deviceToken, title, body, nil)
+}
+
+// SendData adds FCM data keys the app uses for deep links.
+func (p *PushSender) SendData(ctx context.Context, deviceToken, title, body string, data map[string]string) error {
 	access, err := p.oauthToken(ctx)
 	if err != nil {
 		return err
 	}
-	payload, _ := json.Marshal(map[string]any{"message": map[string]any{"token": deviceToken, "notification": map[string]string{"title": title, "body": body}}})
+	message := map[string]any{"token": deviceToken, "notification": map[string]string{"title": title, "body": body}}
+	if len(data) > 0 {
+		message["data"] = data
+	}
+	payload, _ := json.Marshal(map[string]any{"message": message})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.sendURL, bytes.NewReader(payload))
 	if err != nil {
 		return errors.New("invalid FCM endpoint")

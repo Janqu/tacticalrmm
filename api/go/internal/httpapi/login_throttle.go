@@ -46,7 +46,7 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 	if s.Login.SecretKey == "" || s.Login.Redis == nil {
 		return fiber.NewError(503, "Login is not configured.")
 	}
-	if c.Locals("principal") != nil {
+	if c.Locals("principal") != nil && (c.Path() == "/v2/login/" || c.Path() == "/v2/checkcreds/") {
 		return c.Next()
 	}
 	// Match DRF NUM_PROXIES=None. The ingress must replace client-supplied XFF.
@@ -56,6 +56,10 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 	}
 	hash := sha256.Sum256([]byte(ident))
 	scope, minute, day := "login", s.Login.LoginMinute, s.Login.LoginDay
+	if c.Locals("principal") != nil {
+		scope, ident = "reauth", fmt.Sprint(principal(c).User.ID)
+		hash = sha256.Sum256([]byte(ident))
+	}
 	if c.Path() == "/v2/checkcreds/" {
 		scope, minute, day = "check_creds", s.Login.CheckMinute, s.Login.CheckDay
 	}

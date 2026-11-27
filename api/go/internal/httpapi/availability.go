@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -98,7 +98,7 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 				sms = agent["overdue_text_alert"] == true || flag("agent_text_on_resolved")
 				actions = flag("agent_script_actions") && (template["resolved_action_id"] != nil || template["resolved_action_rest_id"] != nil)
 			}
-			if len(open) == 0 && !(dashboard || email || sms || creationActions || matrix) {
+			if len(open) == 0 && !(dashboard || email || sms || creationActions || matrix || flag("agent_create_ticket")) {
 				continue
 			}
 			if (sms && !s.SMSDeliveriesEnabled) || (actions && !s.AlertActionsEnabled) || (!recovery && creationActions && !s.AlertActionsEnabled) || (email && !s.EmailDeliveriesEnabled) || (matrix && !s.MatrixDeliveriesEnabled) {
@@ -144,6 +144,9 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 				if err := tx.Table("alerts_alert").Where("id=?", alertID).Updates(changes).Error; err != nil {
 					return err
 				}
+			}
+			if err := syncServiceRMMTicket(tx, alertID, agent, template, "agent", now); err != nil {
+				return err
 			}
 			if err := s.enqueueEmailAlert(tx, alertID, recovery); err != nil {
 				return err

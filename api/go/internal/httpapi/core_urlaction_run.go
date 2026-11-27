@@ -9,21 +9,44 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
 
-// core.views.RunURLAction / RunTestURLAction. Like Django, the test endpoint
-// sends the request to any http(s) URL the caller supplies (no SSRF filter);
-// it is gated by can_run_urlactions and object scope only.
+// core.views.RunURLAction / RunTestURLAction. Unlike Django, the test endpoint
+// only connects to public addresses (checked per dial, so redirects and DNS
+// rebinding are covered) and expands {{global.*}} only for keystore viewers.
+// ponytail: no allowlist for internal webhook targets; add a config CIDR list when one is needed.
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// urlActionPublicAddr is swapped in tests that target httptest servers.
+var urlActionPublicAddr = func(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !cgnat.Contains(addr)
+}
+
+func urlActionDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if addr, err := netip.ParseAddr(host); err != nil || !urlActionPublicAddr(addr) {
+		return fmt.Errorf("URL action target %s is not a public address", host)
+	}
+	return nil
+}
 
 func (s *Server) registerURLActionRun(app *fiber.App) {
 	app.Patch("/core/urlaction/run/", s.authenticate, require("can_run_urlactions"), s.runURLAction)
@@ -317,6 +340,16 @@ func (s *Server) runTestURLAction(c fiber.Ctx) error {
 	}
 	url, body, headers := values["pattern"].(string), values["rest_body"].(string), values["rest_headers"].(string)
 	method, kind := values["rest_method"].(string), values["run_instance_type"].(string)
+	// The test echoes the substituted URL/body back, so it must not read the keystore for non-viewers.
+	if p := principal(c); !p.Can("can_view_global_keystore") && !p.Can("can_edit_global_keystore") {
+		for _, text := range []string{url, body, headers} {
+			for _, match := range reDBValue.FindAllStringSubmatch(text, -1) {
+				if match[2] == "global" {
+					return errForbidden()
+				}
+			}
+		}
+	}
 	var instance *urlActionInstance
 	if kind != "none" {
 		id, _ := values["run_instance_id"].(string)
@@ -378,7 +411,10 @@ func (s *Server) sendURLActionTest(ctx context.Context, db *gorm.DB, rawURL, raw
 	}
 	var sent any // response.request.body: None for get/delete
 	var reader io.Reader
-	client := &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // a proxy would dial the target on our behalf, past the address check
+	transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: urlActionDialControl}).DialContext
+	client := &http.Client{Transport: transport}
 	if method != "get" && method != "delete" {
 		sent, reader = payload, strings.NewReader(payload)
 		client.Timeout = 8 * time.Second

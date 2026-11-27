@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -37,7 +37,10 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 	if os.Getenv("TRMM_SNMP_PROVISION_TEST") != "1" {
 		t.Skip("isolated local PostgreSQL opt-in")
 	}
-	const dsn = "postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"
+	dsn := os.Getenv("TRMM_SNMP_PROVISION_TEST_POSTGRES")
+	if dsn == "" {
+		dsn = "postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"
+	}
 	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +66,15 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
+	for _, name := range []string{"023_mdm.sql", "030_usb_control.sql", "045_mcp_permissions.sql", "048_remote_permissions.sql", "052_account_security.sql"} {
+		migration, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(string(migration)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, q := range []string{
 		`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Local only',false,'{}')`,
 		`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'One',1,false,'{}'),(2,'Two',1,false,'{}')`,
@@ -140,7 +152,7 @@ func TestSNMPProvisionIdentityPostgres(t *testing.T) {
 		if err := tx.First(&rotated, key.ID).Error; err != nil {
 			t.Fatal(err)
 		}
-		if rotated.Key == oldKey || rotated.Expiration != nil || len(rotated.Key) != 32 {
+		if rotated.Key == oldKey || rotated.Expiration != nil || len(rotated.Key) != len(accounts.HashAPIKey("")) {
 			t.Fatal("expired key not rotated")
 		}
 		assertSNMPKVMatches(t, tx, 1, rotated.Key)
@@ -297,7 +309,7 @@ func assertSNMPKVMatches(t *testing.T, tx *gorm.DB, siteID int64, key string) {
 	if err := tx.Table("core_globalkvstore").Where("name=?", fmt.Sprintf("snmp_api_key_%d", siteID)).Pluck("value", &value).Error; err != nil {
 		t.Fatal(err)
 	}
-	if value != key {
+	if accounts.HashAPIKey(value) != key {
 		t.Fatal("site keystore credential differs")
 	}
 }

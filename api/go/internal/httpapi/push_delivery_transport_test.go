@@ -52,6 +52,7 @@ func TestPushTransport(t *testing.T) {
 	expectedScope := "https://www.googleapis.com/auth/firebase.messaging"
 	oauthCalls := 0
 	sendCalls := 0
+	var gotData map[string]string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -99,6 +100,7 @@ func TestPushTransport(t *testing.T) {
 			Message struct {
 				Token        string
 				Notification struct{ Title, Body string }
+				Data         map[string]string
 			}
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -107,6 +109,7 @@ func TestPushTransport(t *testing.T) {
 		if payload.Message.Token != "device-token" || payload.Message.Notification.Title != "Warning alert" || payload.Message.Notification.Body != "Client / Site / host\nÜberlastet" {
 			t.Error("FCM payload mismatch")
 		}
+		gotData = payload.Message.Data
 		switch mode {
 		case "ok":
 			fmt.Fprint(w, `{"name":"projects/test-project/messages/1"}`)
@@ -149,6 +152,12 @@ func TestPushTransport(t *testing.T) {
 	}
 	if oauthCalls != 1 || sendCalls != 2 {
 		t.Fatal("OAuth cache unused", oauthCalls, sendCalls)
+	}
+	if gotData != nil {
+		t.Fatal("plain alert sent data keys", gotData)
+	}
+	if err := sender.SendData(context.Background(), "device-token", "Warning alert", "Client / Site / host\nÜberlastet", map[string]string{"type": "mcp_flow_approval"}); err != nil || gotData["type"] != "mcp_flow_approval" {
+		t.Fatal("deep-link data missing", err, gotData)
 	}
 	for _, tc := range []struct {
 		mode        string

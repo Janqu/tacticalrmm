@@ -6,13 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
 
 func (s *Server) registerPendingActions(app *fiber.App) {
+	s.registerOperations(app)
 	read := []string{fiber.MethodGet, fiber.MethodHead}
 	app.Add(read, "/logs/pendingactions/", s.authenticate, s.pendingActions)
 	app.Add(read, "/agents/:agent_id/pendingactions/", s.authenticate, s.pendingActions)
@@ -211,6 +212,9 @@ func (s *Server) deletePendingAction(c fiber.Ctx) error {
 		}
 		if err := s.hasPermOnAgent(c, agent.AgentID); err != nil {
 			return err
+		}
+		if row["status"] == "pending" && (row["action_type"] == "agentupdate" || row["action_type"] == "chocoinstall") {
+			return fiber.NewError(409, "Ein offener Update-/Installationsauftrag kann nicht durch Löschen abgebrochen werden. Ausführung zuerst am Gerät klären.")
 		}
 		// Authorize and lock before contacting the agent. Never run the
 		// expiry-on-read hook during cancellation, including failure paths.

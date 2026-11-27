@@ -1,4 +1,4 @@
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.3-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -13,8 +13,9 @@ FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata \
  && addgroup -S qdt-rmm && adduser -S -G qdt-rmm qdt-rmm
 WORKDIR /app
-RUN mkdir -p /app/nats-config /opt/tactical/reporting/assets \
- && chown qdt-rmm:qdt-rmm /app/nats-config /opt/tactical/reporting/assets
+RUN mkdir -p /app/nats-config /opt/tactical/reporting/assets /app/service-desk-settings \
+ && chmod 0700 /app/service-desk-settings \
+ && chown qdt-rmm:qdt-rmm /app/nats-config /opt/tactical/reporting/assets /app/service-desk-settings
 COPY --from=build /out/ /app/
 COPY LICENSE.md /app/LICENSE.md
 USER qdt-rmm

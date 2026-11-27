@@ -1,5 +1,9 @@
 # Native scheduler handover
 
+Production closure on 2026-10-28: see [verified retirement](PYTHON_RETIREMENT_2026-10-28.md).
+The native inventory digest now runs at 06:30 UTC daily. Python units are masked;
+their ActiveState remains inactive, so the existing ownership guards still apply.
+
 Callers: ops runbook; links from PYTHON_REMAINDER / GO_SCHEDULER_PREPARATION.
 No prior file under api/go/deploy (only output/qdt-rmm-go/deploy copy).
 No database schemas; documents systemd units and dry-run order only.
@@ -47,7 +51,7 @@ Celery ownership guards: each oneshot refuses to start unless both
 Existing Mesh, Matrix outbox, policy-sync and backup timers must keep a single owner.
 
 Not scheduled here (run manually or via Compose `jobs` profile when needed):
-`inventory-due-digest`, `prune-backup-retention`, `run-backup-profiles`,
+`prune-backup-retention`, `run-backup-profiles`,
 standalone `prune-agent-history` / `prune-resolved-alerts` (covered by
 `core-maintenance` when retention days are configured).
 

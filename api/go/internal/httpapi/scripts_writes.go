@@ -116,6 +116,18 @@ func (s *Server) writeScript(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		favorite, hasFavorite := input["favorite"]
+		favoriteOnly := !create && len(input) == 1 && hasFavorite && jsonType(favorite) == "bool"
+		// The exact favorite-only path cannot modify a script used by a server action.
+		if !create && !favoriteOnly && !principal(c).Can("can_run_server_scripts") {
+			var uses int64
+			if err := tx.Table("alerts_alerttemplate").Where("(action_id = ? AND action_type = 'server') OR (resolved_action_id = ? AND resolved_action_type = 'server')", id, id).Count(&uses).Error; err != nil {
+				return err
+			}
+			if uses > 0 {
+				return errForbidden()
+			}
+		}
 		if before["script_type"] == "builtin" {
 			if value, ok := input["favorite"]; ok {
 				input = map[string]json.RawMessage{"favorite": value}
@@ -128,6 +140,19 @@ func (s *Server) writeScript(c fiber.Ctx) error {
 		values, err := parseFields(input, scriptParsers())
 		if err != nil {
 			return err
+		}
+		if favoriteOnly {
+			name, _ = before["name"].(string)
+			value := values["favorite"]
+			if before["favorite"] == value {
+				return nil
+			}
+			old := map[string]any{"id": id, "favorite": before["favorite"]}
+			current := map[string]any{"id": id, "favorite": value}
+			if err := coreAudit(tx, c, "GetUpdateDeleteScript", "modify", "script", name, &id, old, current, nil); err != nil {
+				return err
+			}
+			return tx.Table("scripts_script").Where("id = ?", id).Update("favorite", value).Error
 		}
 		after := map[string]any{"id": nil, "name": "", "description": "", "shell": "powershell", "script_type": "userdefined", "args": []any{}, "env_vars": []any{}, "supported_platforms": []any{}, "favorite": false, "hidden": false, "run_as_user": false, "default_timeout": 90, "script_body": "", "code_base64": ""}
 		for key, value := range before {

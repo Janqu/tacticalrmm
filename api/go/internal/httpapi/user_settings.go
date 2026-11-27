@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -26,6 +26,7 @@ func (s *Server) localAccount(c fiber.Ctx) error {
 }
 
 func (s *Server) setupTOTP(c fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
 	if principal(c).User.IsInstallerUser {
 		return fiber.NewError(403, "You do not have permission to perform this action.")
 	}
@@ -33,6 +34,14 @@ func (s *Server) setupTOTP(c fiber.Ctx) error {
 	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		var user accounts.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, principal(c).User.ID).Error; err != nil {
+			return err
+		}
+		// A reset may have revoked this credential while we waited for the user lock.
+		var token accounts.Token
+		if err := tx.Where("digest = ? AND user_id = ? AND (expiry IS NULL OR expiry > ?)", principal(c).Token.Digest, user.ID, time.Now()).Take(&token).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return &accounts.AuthError{Detail: "Invalid token."}
+			}
 			return err
 		}
 		if user.TOTPKey != nil && *user.TOTPKey != "" {
@@ -116,11 +125,19 @@ func (s *Server) updateSelf(c fiber.Ctx, view string, values map[string]any) err
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, principal(c).User.ID).Error; err != nil {
 			return err
 		}
+		if _, password := values["password"]; password || view == "Reset2FA" {
+			if err := requireAccountReauthentication(tx, c); err != nil {
+				return err
+			}
+		}
 		return updateUser(tx, c, before, view, values)
 	})
 }
 
 func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, values map[string]any) error {
+	_, password := values["password"]
+	_, totp := values["totp_key"]
+	securityChange := password || totp
 	actor := principal(c).User.Username
 	values["modified_by"] = actor
 	values["modified_time"] = time.Now().UTC()
@@ -129,6 +146,14 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 	}
 	if err := tx.Model(&accounts.User{}).Where("id = ?", before.ID).Updates(values).Error; err != nil {
 		return err
+	}
+	if securityChange {
+		if err := tx.Where("user_id = ?", before.ID).Delete(&accounts.Token{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&mcpOAuthGrant{}).Where("user_id = ?", before.ID).Update("revoked", true).Error; err != nil {
+			return err
+		}
 	}
 	var after accounts.User
 	if err := tx.First(&after, before.ID).Error; err != nil {
@@ -144,7 +169,7 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 	if err != nil {
 		return err
 	}
-	if reflect.DeepEqual(beforeValue, afterValue) {
+	if reflect.DeepEqual(beforeValue, afterValue) && !securityChange {
 		return nil
 	}
 	kwargs := map[string]any{}
@@ -157,6 +182,36 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 		DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": view,
 			"view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": c.IP()},
 	})
+}
+
+func requireAccountReauthentication(tx *gorm.DB, c fiber.Ctx) error {
+	p := principal(c)
+	if p.Token == nil || p.Token.SetupOnly {
+		return errForbidden()
+	}
+	var input struct {
+		Password string `json:"current_password"`
+		TOTP     string `json:"twofactor"`
+	}
+	if json.Unmarshal(c.Body(), &input) != nil {
+		return fiber.NewError(400, "Current password and two-factor code are required.")
+	}
+	if input.Password == "" || input.TOTP == "" {
+		return fiber.NewError(403, "Current password and two-factor code are required.")
+	}
+	var user accounts.User
+	if err := tx.First(&user, p.User.ID).Error; err != nil {
+		return err
+	}
+	valid, _ := accounts.VerifyPassword(input.Password, user.Password)
+	secret := ""
+	if user.TOTPKey != nil {
+		secret = *user.TOTPKey
+	}
+	if !user.IsActive || !valid || !accounts.VerifyTOTP(secret, input.TOTP, time.Now()) {
+		return fiber.NewError(403, "Current password and two-factor code are required.")
+	}
+	return nil
 }
 
 func userAuditValue(user accounts.User) (map[string]any, error) {

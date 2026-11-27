@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -92,37 +92,40 @@ func ensureSNMPProvisionIdentity(tx *gorm.DB, siteID int64, now time.Time) error
 			return err
 		}
 	}
-	if key.ID == 0 {
-		secret, err := snmpProvisionKey()
-		if err != nil {
-			return err
-		}
-		key = accounts.APIKey{Name: name, Key: secret, UserID: user.ID, CreatedTime: &now, ModifiedTime: &now}
-		if err := tx.Create(&key).Error; err != nil {
-			return err
-		}
-	} else if key.Expiration != nil && !key.Expiration.After(now) {
-		secret, err := snmpProvisionKey()
-		if err != nil {
-			return err
-		}
-		key.Key = secret
-		if err := tx.Model(&accounts.APIKey{}).Where("id=?", key.ID).Updates(map[string]any{"key": secret, "expiration": nil}).Error; err != nil {
-			return err
-		}
-	}
 	kvName := fmt.Sprintf("snmp_api_key_%d", siteID)
-	var stores []struct{ ID int64 }
-	if err := tx.Table("core_globalkvstore").Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("name=?", kvName).Find(&stores).Error; err != nil {
+	var stores []struct {
+		ID    int64
+		Value string
+	}
+	if err := tx.Table("core_globalkvstore").Select("id,value").Clauses(clause.Locking{Strength: "UPDATE"}).Where("name=?", kvName).Find(&stores).Error; err != nil {
 		return err
 	}
 	if len(stores) > 1 {
 		return errSNMPProvisionIdentityConflict
 	}
-	if len(stores) == 0 {
-		return tx.Table("core_globalkvstore").Create(map[string]any{"name": kvName, "value": key.Key, "created_time": now, "modified_time": now}).Error
+	secret := ""
+	if len(stores) == 1 {
+		secret = stores[0].Value
 	}
-	return tx.Table("core_globalkvstore").Where("id=?", stores[0].ID).Updates(map[string]any{"value": key.Key, "modified_time": now}).Error
+	if key.ID == 0 || secret == "" || accounts.HashAPIKey(secret) != key.Key || (key.Expiration != nil && !key.Expiration.After(now)) {
+		secret, err = snmpProvisionKey()
+		if err != nil {
+			return err
+		}
+		if key.ID == 0 {
+			key = accounts.APIKey{Name: name, Key: accounts.HashAPIKey(secret), UserID: user.ID, CreatedTime: &now, ModifiedTime: &now}
+			if err := tx.Create(&key).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&accounts.APIKey{}).Where("id=?", key.ID).Updates(map[string]any{"key": accounts.HashAPIKey(secret), "expiration": nil}).Error; err != nil {
+			return err
+		}
+	}
+	// The launcher needs the original secret; the authentication table holds only its hash.
+	if len(stores) == 0 {
+		return tx.Table("core_globalkvstore").Create(map[string]any{"name": kvName, "value": secret, "created_time": now, "modified_time": now}).Error
+	}
+	return tx.Table("core_globalkvstore").Where("id=?", stores[0].ID).Updates(map[string]any{"value": secret, "modified_time": now}).Error
 }
 
 func ensureSNMPProvisionScript(tx *gorm.DB, platform string, now time.Time) (int64, error) {

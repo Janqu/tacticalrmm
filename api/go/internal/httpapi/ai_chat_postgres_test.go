@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
@@ -84,6 +84,11 @@ func TestAIChatPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(raw)))
 	exec("SET LOCAL search_path TO " + schema)
+	securityMigration, err := os.ReadFile("../../migrations/052_account_security.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(securityMigration))
 	// readCore only needs the AI columns.
 	exec("DROP TABLE core_coresettings CASCADE")
 	exec("CREATE TABLE core_coresettings(id int PRIMARY KEY, ai_chat_enabled bool, ai_provider text, open_ai_token text, open_ai_model text, minimax_token text, minimax_model text)")
@@ -95,7 +100,8 @@ func TestAIChatPostgres(t *testing.T) {
 	cols := strings.Join(flags, ",")
 	exec("INSERT INTO accounts_role(id,name," + cols + ") VALUES(1,'full'," + falses + "),(2,'agents only'," + falses + ")")
 	exec("UPDATE accounts_role SET can_list_agents = true")
-	exec("UPDATE accounts_role SET can_list_clients = true WHERE id = 1")
+	exec("UPDATE accounts_role SET can_list_clients = true, can_manage_scripts = true WHERE id = 1")
+	dashboardToken := func(user int) string { return fmt.Sprintf("%08x%056x", user, user) }
 	for id, role := range map[int]any{1: 1, 2: 2, 3: nil} {
 		user := map[string]any{"id": id, "username": fmt.Sprintf("user%d", id), "password": "!", "date_joined": time.Now(), "agents_per_page": 50, "client_tree_splitter": 11, "role_id": role, "is_active": true}
 		for _, field := range strings.Fields("is_superuser is_staff block_dashboard_login dark_mode show_community_scripts clear_search_when_switching is_installer_user") {
@@ -107,7 +113,13 @@ func TestAIChatPostgres(t *testing.T) {
 		if err := tx.Table("accounts_user").Create(user).Error; err != nil {
 			t.Fatal(err)
 		}
-		exec("INSERT INTO accounts_apikey(name,key,user_id) VALUES(?,?,?)", fmt.Sprintf("k%d", id), fmt.Sprintf("key-user-%d", id), id)
+		exec("INSERT INTO accounts_apikey(name,key,user_id) VALUES(?,?,?)", fmt.Sprintf("k%d", id), accounts.HashAPIKey(fmt.Sprintf("key-user-%d", id)), id)
+		token := dashboardToken(id)
+		digest, err := accounts.TokenDigest(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("INSERT INTO knox_authtoken(digest,token_key,user_id,created,expiry) VALUES(?,?,?,?,?)", digest, token[:8], id, time.Now(), time.Now().Add(time.Hour))
 	}
 	opts, _ := redis.ParseURL("redis://127.0.0.1:56379/0")
 	cache := redis.NewClient(opts)
@@ -135,11 +147,11 @@ func TestAIChatPostgres(t *testing.T) {
 	s.registerAIChat(app)
 	s.registerAIOpenAI(app)
 
-	do := func(user int, method, path, body string) (int, any) {
+	doAs := func(header, credential, method, path, body string) (int, any) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-API-KEY", fmt.Sprintf("key-user-%d", user))
+		req.Header.Set(header, credential)
 		res, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second})
 		if err != nil {
 			t.Fatal(err)
@@ -148,6 +160,14 @@ func TestAIChatPostgres(t *testing.T) {
 		var out any
 		json.NewDecoder(res.Body).Decode(&out)
 		return res.StatusCode, out
+	}
+	do := func(user int, method, path, body string) (int, any) {
+		t.Helper()
+		return doAs("X-API-KEY", fmt.Sprintf("key-user-%d", user), method, path, body)
+	}
+	draft := func(user int, body string) (int, any) {
+		t.Helper()
+		return doAs("Authorization", "Token "+dashboardToken(user), "POST", "/core/openai/generate/", body)
 	}
 	expect := func(gotStatus int, got any, status int, contains string) map[string]any {
 		t.Helper()
@@ -295,22 +315,73 @@ func TestAIChatPostgres(t *testing.T) {
 	status, out = chat(1, "")
 	expect(status, out, 400, "Rate limit exceeded: max 30 AI chat requests per minute.")
 
-	// Script code completion: no chat flag or role needed, provider switch.
-	status, out = do(3, "POST", "/core/openai/generate/", `{}`)
-	expect(status, out, 400, "Not prompt field found")
+	// Drafting uses interactive accounts and authoring roles, independently of chat.
+	exec("UPDATE core_coresettings SET ai_chat_enabled = false")
+	llm.script()
+	status, out = do(1, "POST", "/core/openai/generate/", `{"prompt":"hello script"}`)
+	expect(status, out, 401, "Authentication credentials")
+	status, out = draft(2, `{"prompt":"hello script"}`)
+	expect(status, out, 403, "permission")
+	exec("UPDATE accounts_user SET is_installer_user = true WHERE id = 1")
+	status, out = draft(1, `{"prompt":"hello script"}`)
+	expect(status, out, 403, "permission")
+	exec("UPDATE accounts_user SET is_installer_user = false WHERE id = 1")
+	exec("UPDATE knox_authtoken SET setup_only = true WHERE user_id = 1")
+	status, out = draft(1, `{"prompt":"hello script"}`)
+	expect(status, out, 401, "TOTP setup must be completed")
+	exec("UPDATE knox_authtoken SET setup_only = false WHERE user_id = 1")
+	status, out = draft(1, `{}`)
+	expect(status, out, 400, "A text prompt is required")
+	status, out = draft(1, `{"messages":[{"role":"tool","content":"hello"}]}`)
+	expect(status, out, 400, "Invalid message role")
+	status, out = draft(1, `{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`)
+	expect(status, out, 400, "text messages")
+	status, out = draft(1, `{"prompt":"`+strings.Repeat("x", aiDraftMaxBody)+`"}`)
+	expect(status, out, 413, "Too Large")
+	status, out = draft(1, `{"prompt":"hello script","provider":"minimax"}`)
+	expect(status, out, 409, "AI provider changed")
+	if len(llm.requests) != 0 {
+		t.Fatalf("denied drafting requests reached the provider: %d", len(llm.requests))
+	}
 	llm.script("Write-Host hi")
-	status, out = do(3, "POST", "/core/openai/generate/", `{"prompt":"hello script"}`)
+	status, out = draft(1, `{"prompt":"hello script","provider":"openai"}`)
 	expect(status, out, 200, "Write-Host hi")
 	if llm.requests[0]["temperature"] != 0.5 || aiJSON(llm.requests[0]["messages"]) != `[{"content":"hello script","role":"user"}]` {
 		t.Fatalf("generate request %v", llm.requests)
 	}
 	llm.script(`{"error":{"message":"bad sk-secret-test"}}`)
-	status, out = do(3, "POST", "/core/openai/generate/", `{"messages":[{"role":"user","content":"x"}]}`)
+	status, out = draft(1, `{"messages":[{"role":"user","content":"x"}]}`)
 	expect(status, out, 400, "The Open AI API returned an error: bad [redacted]")
 	llm.script(`{"choices":[]}`)
-	status, out = do(3, "POST", "/core/openai/generate/", `{"prompt":"x"}`)
+	status, out = draft(1, `{"prompt":"x"}`)
 	expect(status, out, 400, "The Open AI API returned no completion (HTTP 200)")
+	draftKey := prefix + "{ai-draft:1}"
+	defer cache.Del(context.Background(), draftKey+":min", draftKey+":day")
+	for _, limit := range []struct {
+		suffix string
+		max    int
+	}{
+		{":min", aiDraftRequestsPerMinute},
+		{":day", aiDraftRequestsPerDay},
+	} {
+		if err := cache.Del(context.Background(), draftKey+":min", draftKey+":day").Err(); err != nil {
+			t.Fatal(err)
+		}
+		entries := make([]any, limit.max)
+		for i := range entries {
+			entries[i] = time.Now().Unix()
+		}
+		if err := cache.LPush(context.Background(), draftKey+limit.suffix, entries...).Err(); err != nil {
+			t.Fatal(err)
+		}
+		llm.script()
+		status, out = draft(1, `{"prompt":"x"}`)
+		expect(status, out, 429, "AI drafting rate limit exceeded")
+		if len(llm.requests) != 0 {
+			t.Fatalf("drafting requests above %s quota reached the provider", limit.suffix)
+		}
+	}
 	exec("UPDATE core_coresettings SET ai_provider = 'minimax'")
-	status, out = do(3, "POST", "/core/openai/generate/", `{"prompt":"x"}`)
+	status, out = draft(1, `{"prompt":"x"}`)
 	expect(status, out, 400, "MiniMax API Key not found. Open Global Settings > Open AI.")
 }

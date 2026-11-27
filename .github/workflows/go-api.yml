@@ -51,7 +51,13 @@ jobs:
           QDT_UPGRADE_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: go test -race ./cmd/upgrade-database -run TestPostgresUpgrade -count=1
       - name: Native integration tests
+        env:
+          QDT_SECURITY_TEST_POSTGRES: postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test
+          QDT_SECURITY_TEST_REDIS: 127.0.0.1:56379
+          TRMM_PATCH_TEST_DSN: postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test
         run: |
+          go test -race ./internal/httpapi -run '^TestAccountSecurity' -count=1
+          go test -race ./internal/httpapi -run '^TestPatchTransaction' -count=1
           docker run -d --name trmm-nats-contracts -p 127.0.0.1:54222:4222 nats:2.11-alpine --user tacticalrmm --pass trmm-test-only
           TRMM_AVAILABILITY_DB_TEST=1 go test -race ./internal/httpapi -run TestAvailability -count=1
           TRMM_SNMP_NOTIFICATIONS_TEST=1 go test -race ./internal/httpapi -run TestSNMPNotificationsPostgres -count=1

@@ -15,9 +15,9 @@ so revoked credentials leave the broker promptly. With removals disabled, DELETE
 keeps the existing synchronous uninstall path.
 
 Server-script actions also require the existing database setting
-`enable_server_scripts=true`. Any true `HOSTED`, `DEMO`, or
-`TRMM_DISABLE_SERVER_SCRIPTS` environment flag disables server scripts, matching
-Django's restriction. Invalid nonempty boolean values fail API startup rather
+`enable_server_scripts=true` and, unlike Django, an explicit
+`TRMM_DISABLE_SERVER_SCRIPTS=false` in the API environment: server scripts are
+off by default. Any true `HOSTED` or `DEMO` flag still disables them. Invalid nonempty boolean values fail API startup rather
 than silently ignoring a restriction. Agent-script actions preserve the
 configured Nushell and Deno runtime settings, including an explicitly empty
 Deno permission list.

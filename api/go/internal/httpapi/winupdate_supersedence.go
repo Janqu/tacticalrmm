@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"gorm.io/gorm"
 )
 

@@ -120,9 +120,11 @@ while IFS='|' read -r job calendar interval; do
 	} | emit "qdt-rmm-native-$job.timer"
 done <<'SCHEDULES'
 send-due-reports|*-*-* *:*:00|
+inventory-due-digest|*-*-* 06:30:00|
 auto-approve-win-updates|*-*-* 00,08,16:02:00|
 install-scheduled-win-updates|*-*-* *:05:00|
 agent-auto-update|*-*-* *:35:00|
+agent-rollout|*-*-* *:*:00|
 remove-orphaned-tasks|*-*-* 00/2:50:00|
 agent-availability||150
 unsnooze-alerts|*-*-* *:10:00|

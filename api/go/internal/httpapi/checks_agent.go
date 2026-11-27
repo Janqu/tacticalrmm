@@ -47,21 +47,28 @@ func selectInheritedChecks(direct []inheritedCheck, byPolicy map[int64][]inherit
 		return []int64{}, []int64{}, nil
 	}
 	candidates := append(append(enforced, direct...), ordinary...)
-	seen := map[string]bool{}
+	type identity struct {
+		kind               string
+		text               string
+		number             int64
+		hasText, hasNumber bool
+	}
+	seen := map[identity]bool{}
 	groups := map[string][]int64{}
 	overridden := []int64{}
 	for _, ch := range candidates {
-		var parts []any
+		var text *string
+		var number *int64
 		switch ch.Type {
 		case "hardware":
-			parts = []any{ch.HardwareKind}
+			text = &ch.HardwareKind
 		case "diskspace":
 			if platform != "windows" {
 				continue
 			}
-			parts = []any{ch.Disk}
+			text = ch.Disk
 		case "ping":
-			parts = []any{ch.IP}
+			text = ch.IP
 		case "cpuload", "memory":
 			if platform != "windows" {
 				continue
@@ -70,12 +77,12 @@ func selectInheritedChecks(direct []inheritedCheck, byPolicy map[int64][]inherit
 			if platform != "windows" {
 				continue
 			}
-			parts = []any{ch.Service}
+			text = ch.Service
 		case "eventlog":
 			if platform != "windows" {
 				continue
 			}
-			parts = []any{ch.LogName, ch.EventID}
+			text, number = ch.LogName, ch.EventID
 		case "script":
 			if ch.Script == nil {
 				return nil, nil, errors.New("script check has no script")
@@ -95,15 +102,18 @@ func selectInheritedChecks(direct []inheritedCheck, byPolicy map[int64][]inherit
 			if !matches {
 				continue
 			}
-			parts = []any{ch.Script}
+			number = ch.Script
 		default:
 			continue
 		}
-		raw, err := json.Marshal(parts)
-		if err != nil {
-			return nil, nil, err
+		// Preserve null versus empty/zero without serializing a temporary JSON key.
+		key := identity{kind: ch.Type, hasText: text != nil, hasNumber: number != nil}
+		if text != nil {
+			key.text = *text
 		}
-		key := ch.Type + ":" + string(raw)
+		if number != nil {
+			key.number = *number
+		}
 		if seen[key] {
 			if ch.Agent != nil {
 				overridden = append(overridden, ch.ID)

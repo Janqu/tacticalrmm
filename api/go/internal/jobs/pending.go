@@ -27,11 +27,13 @@ type PendingReport struct {
 }
 
 type pendingAgent struct {
-	ID          int64
-	Version     string
-	LastSeen    *time.Time
-	OfflineTime int64
-	OverdueTime int64
+	ID            int64
+	Version       string
+	TargetVersion string
+	EntryTime     time.Time
+	LastSeen      *time.Time
+	OfflineTime   int64
+	OverdueTime   int64
 }
 
 // Agent.status intentionally reports online at the exact overdue boundary.
@@ -93,25 +95,27 @@ func ResolvePendingActions(ctx context.Context, db *gorm.DB, options PendingOpti
 		if err := tx.Exec("SET LOCAL statement_timeout = '25s'").Error; err != nil {
 			return errors.New("configure job statement timeout")
 		}
-		// Lock both the pending status and the agent fields used to decide eligibility.
-		// The stable order also avoids duplicate-agent lock inversions between runs.
+		// Match update claim lock order; busy agents are retried on the next pass.
 		var rows []pendingAgent
-		if err := tx.Raw(`SELECT p.id,a.version,a.last_seen,a.offline_time,a.overdue_time
+		if err := tx.Raw(`SELECT p.id,a.version,a.last_seen,a.offline_time,a.overdue_time,COALESCE(p.details->>'version','') AS target_version,p.entry_time
    FROM logs_pendingaction p JOIN agents_agent a ON a.id=p.agent_id
    WHERE p.action_type='agentupdate' AND p.status='pending'
-   ORDER BY a.id,p.id FOR UPDATE OF p,a`).Scan(&rows).Error; err != nil {
+   ORDER BY a.id,p.id FOR UPDATE OF a SKIP LOCKED`).Scan(&rows).Error; err != nil {
 			return errors.New("read pending agent updates")
 		}
 		report.Selected = len(rows)
 		ids := []int64{}
 		for _, row := range rows {
-			version, err := canonicalVersion(row.Version)
-			if err != nil {
+			if !pendingVersionReached(row, latest) {
 				continue
 			}
-			if version != latest {
+			// A post-dispatch heartbeat reporting the exact target is installation evidence,
+			// even if the device has since been shut down.
+			if row.TargetVersion != "" {
+				ids = append(ids, row.ID)
 				continue
 			}
+
 			online, err := agentOnline(now, row.LastSeen, row.OfflineTime, row.OverdueTime)
 			if err != nil {
 				return fmt.Errorf("invalid status timing for pending action %d", row.ID)
@@ -136,4 +140,19 @@ func ResolvePendingActions(ctx context.Context, db *gorm.DB, options PendingOpti
 		return report, err
 	}
 	return report, nil
+}
+
+func pendingVersionReached(row pendingAgent, latest string) bool {
+	version, err := canonicalVersion(row.Version)
+	if err != nil {
+		return false
+	}
+	target := latest
+	if row.TargetVersion != "" {
+		target, err = canonicalVersion(row.TargetVersion)
+		if err != nil || row.LastSeen == nil || !row.LastSeen.After(row.EntryTime) {
+			return false
+		}
+	}
+	return version == target
 }

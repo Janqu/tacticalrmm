@@ -29,18 +29,24 @@ func TestNativeScheduleOwnership(t *testing.T) {
 			t.Fatalf("missing native execution or legacy ownership guard: %s", name)
 		}
 	}
-	if len(units) != 18 {
-		t.Fatalf("expected two services and sixteen timers, got %d", len(units))
+	if len(units) != 20 {
+		t.Fatalf("expected two services and eighteen timers, got %d", len(units))
 	}
 	for name := range units {
-		for _, excluded := range []string{"mesh", "matrix", "policy", "inventory", "backup"} {
+		for _, excluded := range []string{"mesh", "matrix", "policy", "backup"} {
 			if strings.Contains(name, excluded) {
 				t.Fatalf("unexpected producer: %s", name)
 			}
 		}
 	}
+	if !strings.Contains(units["qdt-rmm-native-inventory-due-digest.timer"], "OnCalendar=*-*-* 06:30:00 UTC") {
+		t.Fatal("daily inventory digest schedule missing")
+	}
 	if units["qdt-rmm-native-refresh-client-site-checks.timer"] == "" || units["qdt-rmm-native-resolve-alerts.timer"] == "" || units["qdt-rmm-native-remove-orphaned-tasks.timer"] == "" {
 		t.Fatal("current Go job timers missing")
+	}
+	if !strings.Contains(units["qdt-rmm-native-agent-rollout.timer"], "OnCalendar=*-*-* *:*:00 UTC") {
+		t.Fatal("rollout observation timer missing")
 	}
 	if units["qdt-rmm-native-cache-db-fields.timer"] != "" {
 		t.Fatal("retired pickle cache schedule leaked into native units")
@@ -115,9 +121,9 @@ func TestNativeScheduleInstallRollback(t *testing.T) {
 			want := 0
 			switch mode {
 			case "success":
-				want = 18
+				want = 20
 			case "success-no-legacy":
-				want = 16
+				want = 18
 			case "existing", "dangling":
 				want = 1
 			}

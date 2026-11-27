@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestBackgroundWorkersEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		value       string
+		want, fails bool
+	}{{"", true, false}, {"true", true, false}, {"false", false, false}, {"invalid", false, true}} {
+		t.Setenv("QDT_BACKGROUND_WORKERS_ENABLED", tc.value)
+		if got, err := backgroundWorkersEnabled(); got != tc.want || (err != nil) != tc.fails {
+			t.Fatalf("%q: %v %v", tc.value, got, err)
+		}
+	}
+}
+
 func TestScriptRuntimeConfig(t *testing.T) {
 	// An explicit empty Deno policy must not regain the permissive default.
 	t.Setenv("DENO_DEFAULT_PERMISSIONS", "")
@@ -26,5 +38,19 @@ func TestScriptRuntimeConfig(t *testing.T) {
 	config, err = scriptRuntimeConfig()
 	if err != nil || config.NushellEnableConfig || config.DenoDefaultPermissions != nil {
 		t.Fatal("missing settings did not retain defaults")
+	}
+}
+
+func TestServerScriptsDisabledByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		disable, hosted string
+		want, fails     bool
+	}{{"", "", true, false}, {"false", "", false, false}, {"true", "", true, false}, {"false", "true", true, false}, {"nope", "", true, true}} {
+		t.Setenv("TRMM_DISABLE_SERVER_SCRIPTS", tc.disable)
+		t.Setenv("HOSTED", tc.hosted)
+		t.Setenv("DEMO", "")
+		if got, err := serverScriptsDisabled(); got != tc.want || (err != nil) != tc.fails {
+			t.Fatalf("%+v: %v %v", tc, got, err)
+		}
 	}
 }

@@ -51,6 +51,49 @@ services:
       - ./api/go/migrations/038_remote_control.sql:/docker-entrypoint-initdb.d/038_remote_control.sql:ro
       - ./api/go/migrations/039_usb_events.sql:/docker-entrypoint-initdb.d/039_usb_events.sql:ro
       - ./api/go/migrations/040_usb_monitor.sql:/docker-entrypoint-initdb.d/040_usb_monitor.sql:ro
+      - ./api/go/migrations/041_snmp_retention.sql:/docker-entrypoint-initdb.d/041_snmp_retention.sql:ro
+      - ./api/go/migrations/042_inventory_floorplans.sql:/docker-entrypoint-initdb.d/042_inventory_floorplans.sql:ro
+      - ./api/go/migrations/043_inventory_placement_icon.sql:/docker-entrypoint-initdb.d/043_inventory_placement_icon.sql:ro
+      - ./api/go/migrations/044_inventory_racks.sql:/docker-entrypoint-initdb.d/044_inventory_racks.sql:ro
+      - ./api/go/migrations/045_mcp_permissions.sql:/docker-entrypoint-initdb.d/045_mcp_permissions.sql:ro
+      - ./api/go/migrations/046_mcp_oauth.sql:/docker-entrypoint-initdb.d/046_mcp_oauth.sql:ro
+      - ./api/go/migrations/047_agent_setup.sql:/docker-entrypoint-initdb.d/047_agent_setup.sql:ro
+      - ./api/go/migrations/048_remote_permissions.sql:/docker-entrypoint-initdb.d/048_remote_permissions.sql:ro
+      - ./api/go/migrations/049_rustdesk.sql:/docker-entrypoint-initdb.d/049_rustdesk.sql:ro
+      - ./api/go/migrations/050_agent_setup_devices.sql:/docker-entrypoint-initdb.d/050_agent_setup_devices.sql:ro
+      - ./api/go/migrations/051_service_desk.sql:/docker-entrypoint-initdb.d/051_service_desk.sql:ro
+      - ./api/go/migrations/052_account_security.sql:/docker-entrypoint-initdb.d/052_account_security.sql:ro
+      - ./api/go/migrations/053_patch_transactions.sql:/docker-entrypoint-initdb.d/053_patch_transactions.sql:ro
+      - ./api/go/migrations/054_remediation_confirmation.sql:/docker-entrypoint-initdb.d/054_remediation_confirmation.sql:ro
+      - ./api/go/migrations/055_service_desk_portal.sql:/docker-entrypoint-initdb.d/055_service_desk_portal.sql:ro
+      - ./api/go/migrations/056_remediation_outbox.sql:/docker-entrypoint-initdb.d/056_remediation_outbox.sql:ro
+      - ./api/go/migrations/057_remediation_outbox_status.sql:/docker-entrypoint-initdb.d/057_remediation_outbox_status.sql:ro
+      - ./api/go/migrations/058_remediation_outbox_alerts.sql:/docker-entrypoint-initdb.d/058_remediation_outbox_alerts.sql:ro
+      - ./api/go/migrations/059_service_desk_workflow.sql:/docker-entrypoint-initdb.d/059_service_desk_workflow.sql:ro
+      - ./api/go/migrations/060_service_desk_templates.sql:/docker-entrypoint-initdb.d/060_service_desk_templates.sql:ro
+      - ./api/go/migrations/061_floorplan_backgrounds.sql:/docker-entrypoint-initdb.d/061_floorplan_backgrounds.sql:ro
+      - ./api/go/migrations/061_service_desk_whatsapp.sql:/docker-entrypoint-initdb.d/061_service_desk_whatsapp.sql:ro
+      - ./api/go/migrations/062_service_desk_providers.sql:/docker-entrypoint-initdb.d/062_service_desk_providers.sql:ro
+      - ./api/go/migrations/063_documentation_revisions.sql:/docker-entrypoint-initdb.d/063_documentation_revisions.sql:ro
+      - ./api/go/migrations/064_documentation_word.sql:/docker-entrypoint-initdb.d/064_documentation_word.sql:ro
+      - ./api/go/migrations/064_service_desk_media.sql:/docker-entrypoint-initdb.d/064_service_desk_media.sql:ro
+      - ./api/go/migrations/065_service_desk_reply_channel.sql:/docker-entrypoint-initdb.d/065_service_desk_reply_channel.sql:ro
+      - ./api/go/migrations/066_service_desk_saved_views.sql:/docker-entrypoint-initdb.d/066_service_desk_saved_views.sql:ro
+      - ./api/go/migrations/067_service_portal_screenshots.sql:/docker-entrypoint-initdb.d/067_service_portal_screenshots.sql:ro
+      - ./api/go/migrations/068_service_desk_work_time.sql:/docker-entrypoint-initdb.d/068_service_desk_work_time.sql:ro
+      - ./api/go/migrations/069_service_portal_registration.sql:/docker-entrypoint-initdb.d/069_service_portal_registration.sql:ro
+      - ./api/go/migrations/070_service_device_sessions.sql:/docker-entrypoint-initdb.d/070_service_device_sessions.sql:ro
+      - ./api/go/migrations/070_service_device_sessions.sql:/docker-entrypoint-initdb.d/070_service_device_sessions.sql:ro
+      - ./api/go/migrations/071_service_rmm_tickets.sql:/docker-entrypoint-initdb.d/071_service_rmm_tickets.sql:ro
+      - ./api/go/migrations/072_automation_flows.sql:/docker-entrypoint-initdb.d/072_automation_flows.sql:ro
+      - ./api/go/migrations/073_automation_flow_debug.sql:/docker-entrypoint-initdb.d/073_automation_flow_debug.sql:ro
+      - ./api/go/migrations/074_automation_flow_intent.sql:/docker-entrypoint-initdb.d/074_automation_flow_intent.sql:ro
+      - ./api/go/migrations/075_service_time_entries.sql:/docker-entrypoint-initdb.d/075_service_time_entries.sql:ro
+      - ./api/go/migrations/076_documentation_visibility.sql:/docker-entrypoint-initdb.d/076_documentation_visibility.sql:ro
+      - ./api/go/migrations/077_ticket_manager_role.sql:/docker-entrypoint-initdb.d/077_ticket_manager_role.sql:ro
+      - ./api/go/migrations/078_automation_flow_queue.sql:/docker-entrypoint-initdb.d/078_automation_flow_queue.sql:ro
+      - ./api/go/migrations/079_automation_flow_pause_request.sql:/docker-entrypoint-initdb.d/079_automation_flow_pause_request.sql:ro
+      - ./api/go/migrations/082_mcp_flow_approval.sql:/docker-entrypoint-initdb.d/082_mcp_flow_approval.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
@@ -115,11 +158,13 @@ services:
       NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
       NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
       NATS_AUTH_CONFIG: /app/nats-config/auth.conf
+      SERVICE_DESK_SETTINGS_DIR: /app/service-desk-settings
       AGENT_TELEMETRY: 'true'
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
       QDT_MATRIX_DELIVERIES_ENABLED: ${QDT_MATRIX_DELIVERIES_ENABLED:-false}
       QDT_SMS_DELIVERIES_ENABLED: ${QDT_SMS_DELIVERIES_ENABLED:-false}
       QDT_ALERT_ACTIONS_ENABLED: ${QDT_ALERT_ACTIONS_ENABLED:-false}
+      QDT_AUTOMATION_FLOWS_ENABLED: ${QDT_AUTOMATION_FLOWS_ENABLED:-false}
       QDT_TASK_DISPATCH_ENABLED: ${QDT_TASK_DISPATCH_ENABLED:-false}
       QDT_REMOTE_PROXY_ENABLED: ${QDT_REMOTE_PROXY_ENABLED:-false}
       GUACD_ADDR: guacd:4822
@@ -133,6 +178,7 @@ services:
       - nats-auth:/app/nats-config
       - ./nats-tls:/app/nats-tls:ro
       - reporting-assets:/opt/tactical/reporting/assets
+      - service-desk-settings:/app/service-desk-settings
     depends_on:
       bootstrap:
         condition: service_completed_successfully
@@ -214,6 +260,7 @@ volumes:
   redis:
   nats-auth:
   reporting-assets:
+  service-desk-settings:
 
 networks:
   remote-proxy:

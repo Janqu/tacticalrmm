@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+if [ -f /etc/systemd/system/rmm-go-trial.service ]; then
+	echo 'Go RMM is installed; use the native Go deployment runbook. This legacy installer installs Python.' >&2
+	exit 1
+fi
+
 SCRIPT_VERSION="92"
 SCRIPT_URL="https://raw.githubusercontent.com/amidaware/tacticalrmm/master/install.sh"
 

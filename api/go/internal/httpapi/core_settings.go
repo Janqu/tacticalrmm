@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )

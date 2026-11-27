@@ -73,10 +73,12 @@ func (s *Server) queryAlerts(c fiber.Ctx) error {
 		return err
 	}
 	db := s.DB.WithContext(c.Context())
+	top, dashboard := input["top"]
 	query := db.Table("alerts_alert al").
 		Joins("LEFT JOIN agents_agent a ON a.id = al.agent_id LEFT JOIN clients_site s ON s.id = a.site_id LEFT JOIN clients_client cl ON cl.id = s.client_id")
 	p := principal(c)
-	if !p.User.IsSuperuser && (p.Role == nil || !p.Role.IsSuperuser) {
+	scoped := !p.User.IsSuperuser && (p.Role == nil || !p.Role.IsSuperuser)
+	if scoped {
 		query = agentScope(query, c).Or("al.agent_id IS NULL AND al.assigned_check_id IS NULL AND al.assigned_task_id IS NULL")
 	}
 	// Group the role OR predicates before adding the common hidden/filter clauses.
@@ -89,16 +91,20 @@ func (s *Server) queryAlerts(c fiber.Ctx) error {
 	if hasOrigins {
 		joins = "LEFT JOIN agents_agent a ON a.id = al.agent_id LEFT JOIN qdt_snmp_alert_context origin ON origin.alert_id = al.id LEFT JOIN clients_site s ON s.id = COALESCE(origin.site_id, a.site_id) LEFT JOIN clients_client cl ON cl.id = s.client_id"
 	}
-	query = db.Table("alerts_alert al").
-		Joins(joins).
-		Where("al.id IN (?)", allowed).Where("NOT al.hidden")
+	query = db.Table("alerts_alert al").Where("NOT al.hidden")
+	if scoped {
+		query = query.Where("al.id IN (?)", allowed)
+	}
+	// Dashboard filters need only alert IDs; enrich after the bounded selection.
+	if !dashboard {
+		query = query.Joins(joins)
+	}
 	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
 	query, err = restrictSNMPAlertOrigins(db, query, "al.id", sites)
 	if err != nil {
 		return err
 	}
 	var count int64
-	top, dashboard := input["top"]
 	if dashboard {
 		limit, ok := alertQueryInteger(top)
 		if !ok || limit < 0 {
@@ -109,6 +115,7 @@ func (s *Server) queryAlerts(c fiber.Ctx) error {
 			return err
 		}
 		query = query.Order("al.alert_time, al.id").Limit(int(limit))
+		query = db.Table("(?) AS al", query.Select("al.*")).Joins(joins).Order("al.alert_time, al.id")
 	} else {
 		for _, filter := range []struct{ key, column string }{{"resolvedFilter", "al.resolved"}, {"snoozedFilter", "al.snoozed"}} {
 			raw, exists := input[filter.key]

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -74,8 +74,8 @@ func TestPolicyTaskRunPostgres(t *testing.T) {
 	manager, viewer := int64(1), int64(2)
 	for _, row := range []any{
 		&accounts.Role{ID: 1, CanManageAutomationPolicies: true}, &accounts.Role{ID: 2, CanListAutomationPolicies: true},
-		&accounts.User{ID: 1, Username: "manager", RoleID: &manager, IsActive: true}, &accounts.APIKey{ID: 1, UserID: 1, Key: "policy-manager"},
-		&accounts.User{ID: 2, Username: "viewer", RoleID: &viewer, IsActive: true}, &accounts.APIKey{ID: 2, UserID: 2, Key: "policy-viewer"},
+		&accounts.User{ID: 1, Username: "manager", RoleID: &manager, IsActive: true}, &accounts.APIKey{ID: 1, UserID: 1, Key: accounts.HashAPIKey("policy-manager")},
+		&accounts.User{ID: 2, Username: "viewer", RoleID: &viewer, IsActive: true}, &accounts.APIKey{ID: 2, UserID: 2, Key: accounts.HashAPIKey("policy-viewer")},
 	} {
 		if err := tx.Create(row).Error; err != nil {
 			t.Fatal(err)

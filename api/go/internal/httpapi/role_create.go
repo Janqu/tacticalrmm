@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -127,6 +127,16 @@ func validateRole(tx *gorm.DB, input map[string]json.RawMessage, role accounts.R
 				problems[name] = messages
 			} else {
 				fields.Field(i).SetBool(value)
+			}
+		}
+	}
+	for name, target := range map[string]**bool{"can_remote_input": &role.CanRemoteInput, "can_remote_clipboard": &role.CanRemoteClipboard} {
+		if raw, exists := input[name]; exists {
+			value, messages := booleanField(raw)
+			if len(messages) > 0 {
+				problems[name] = messages
+			} else {
+				*target = &value
 			}
 		}
 	}

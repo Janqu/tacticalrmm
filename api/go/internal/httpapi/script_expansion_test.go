@@ -39,6 +39,25 @@ func TestScriptExpansionValues(t *testing.T) {
 	}
 }
 
+func TestScriptExpansionFieldValuesCannotBreakOut(t *testing.T) {
+	value := func(v string) ScriptValueResolver { return func(string) (any, error) { return v, nil } }
+	args, err := expandScriptArgs([]string{"{{agent.f}}"}, "powershell", value("x\u2019; calc; \u2018'"))
+	if err != nil || args[0] != "'x\u2019\u2019; calc; \u2018\u2018'''" {
+		t.Fatalf("powershell quotes: %q %v", args, err)
+	}
+	for _, v := range []string{"a&calc", "a|b", "a>f", "%PATH%", "!x!", "a^b", `a"b`, "a\nb"} {
+		if _, err := expandScriptArgs([]string{"{{agent.f}}"}, "cmd", value(v)); !errors.Is(err, ErrUnsupportedScriptExpansion) {
+			t.Fatalf("cmd metacharacters accepted in %q", v)
+		}
+	}
+	if args, err := expandScriptArgs([]string{"{{agent.f}}"}, "cmd", value("Program Files (x86)")); err != nil || args[0] != "Program Files (x86)" {
+		t.Fatalf("plain cmd value: %q %v", args, err)
+	}
+	if env, err := expandScriptEnv([]string{"A={{agent.f}}"}, "cmd", value("a&b")); err != nil || env[0] != "A=a&b" {
+		t.Fatalf("env values are not parsed by cmd and stay unchanged: %q %v", env, err)
+	}
+}
+
 func TestScriptExpansionResolverFailure(t *testing.T) {
 	failure := errors.New("resolver unavailable")
 	result, err := expandScriptArgs([]string{"plain", "{{value}}"}, "cmd", func(string) (any, error) { return nil, failure })

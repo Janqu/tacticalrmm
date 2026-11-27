@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -143,10 +144,13 @@ func (f *fakeJobBus) Publish(ctx context.Context, subject string, payload map[st
 // scheduledJobsDB loads the full schema into a committed scratch schema so the
 // jobs' own transactions, advisory locks and competing runners are exercised.
 func scheduledJobsDB(t *testing.T) *gorm.DB {
-	if os.Getenv("TRMM_SCHEDULED_JOBS_TEST_POSTGRES") != "1" {
+	dsn := os.Getenv("TRMM_WOL_TEST_POSTGRES")
+	if dsn == "" && os.Getenv("TRMM_SCHEDULED_JOBS_TEST_POSTGRES") != "1" {
 		t.Skip("set TRMM_SCHEDULED_JOBS_TEST_POSTGRES=1 for isolated local PostgreSQL")
 	}
-	dsn := "postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"
+	if dsn == "" {
+		dsn = "postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"
+	}
 	schema := fmt.Sprintf("scheduled_jobs_test_%d", time.Now().UnixNano())
 	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -175,7 +179,18 @@ func scheduledJobsDB(t *testing.T) *gorm.DB {
 			pool.Close()
 		}
 	})
-	db, err := gorm.Open(postgres.Open(dsn+"?search_path="+schema), &gorm.Config{Logger: logger.Discard})
+	scopedDSN := dsn + " search_path=" + schema
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		parsed, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query := parsed.Query()
+		query.Set("search_path", schema)
+		parsed.RawQuery = query.Encode()
+		scopedDSN = parsed.String()
+	}
+	db, err := gorm.Open(postgres.Open(scopedDSN), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +200,7 @@ func scheduledJobsDB(t *testing.T) *gorm.DB {
 		}
 	})
 	for _, q := range []string{
+		`ALTER TABLE agents_agent ALTER COLUMN operating_system SET DEFAULT 'Windows 11 Pro (build 22631)'`,
 		`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'C',false,'{}')`,
 		`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'S',1,false,'{}')`,
 		`INSERT INTO core_coresettings(id,default_time_zone,agent_debug_level,agent_auto_update) VALUES(1,'Europe/Berlin','info',true)`,
@@ -386,7 +402,7 @@ func TestAutoUpdateAgentsPostgres(t *testing.T) {
 	}
 	// Only our fixture's new action is removed to exercise an ambiguous first send.
 	db.Exec("DELETE FROM logs_pendingaction WHERE agent_id=6 AND action_type='agentupdate'")
-	if stats, err := s.autoUpdateAgents(ctx, &fakeJobBus{err: &agentbus.PublishError{Err: errors.New("lost"), Ambiguous: true}}, now, latest, base, false, false, 0, manifest); err == nil || stats.Uncertain != 1 || stats.Published != 0 {
+	if stats, err := s.autoUpdateAgents(ctx, &fakeJobBus{err: &agentbus.PublishError{Err: errors.New("lost"), Ambiguous: true}}, now, latest, base, false, false, 0, manifest); err != nil || stats.Uncertain != 1 || stats.Published != 0 {
 		t.Fatalf("ambiguous: %+v %v", stats, err)
 	}
 	again := &fakeJobBus{}

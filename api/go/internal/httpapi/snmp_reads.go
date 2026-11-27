@@ -121,9 +121,9 @@ func (s *Server) latestSNMPReadings(c fiber.Ctx) error {
 		return err
 	}
 	rows := []snmpLatestReading{}
-	err = query.Joins("JOIN qdt_snmp_snmpreading r ON r.device_id = d.id").
-		Select("DISTINCT ON (r.device_id, r.metric) r.device_id, r.metric, r.value, r.timestamp").
-		Order("r.device_id, r.metric, r.timestamp DESC").Find(&rows).Error
+	err = query.Joins("JOIN go_snmp_latest r ON r.device_id = d.id").
+		Select("r.device_id, r.metric, r.value, r.timestamp").
+		Order("r.device_id, r.metric").Find(&rows).Error
 	if err != nil {
 		return err
 	}

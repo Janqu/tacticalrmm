@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"gorm.io/gorm"
 )
 

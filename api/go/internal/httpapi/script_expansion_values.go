@@ -16,13 +16,17 @@ type ScriptObjectField struct {
 }
 type ScriptObject []ScriptObjectField
 
+// PowerShell closes a single-quoted string on ' and on U+2018-U+201B alike;
+// doubling only the ASCII quote lets a custom field value break out.
+var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
 func formatScriptValue(value any, shell string, quotes bool) (string, error) {
 	switch value := value.(type) {
 	case nil:
 		return "", nil
 	case string:
 		if shell == "powershell" {
-			value = strings.ReplaceAll(value, "'", "''")
+			value = powershellQuotes.Replace(value)
 		}
 		if quotes {
 			value = "'" + value + "'"

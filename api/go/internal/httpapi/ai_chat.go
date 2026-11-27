@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
@@ -85,10 +88,28 @@ func (s *Server) aiChatGate(c fiber.Ctx, methods ...string) (map[string]any, err
 	if core["ai_chat_enabled"] != true {
 		return nil, c.Status(400).JSON("AI chat is disabled")
 	}
-	if !principal(c).Can("can_list_agents") {
+	if p := principal(c); !p.Can("can_list_agents") || !aiChatRoleAllowed(p) {
 		return nil, fiber.NewError(403, "You do not have permission to perform this action.")
 	}
 	return core, nil
+}
+
+// aiChatRoleAllowed binds chat to configured role ids (QDT_AI_CHAT_ROLE_IDS).
+// Empty keeps the old behaviour; when set, user-level superusers need the role too.
+func aiChatRoleAllowed(p *accounts.Principal) bool {
+	allowed := strings.TrimSpace(os.Getenv("QDT_AI_CHAT_ROLE_IDS"))
+	if allowed == "" {
+		return true
+	}
+	if p == nil || p.User.RoleID == nil {
+		return false
+	}
+	for _, id := range strings.Split(allowed, ",") {
+		if strings.TrimSpace(id) == strconv.FormatInt(*p.User.RoleID, 10) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) aiChatSessions(c fiber.Ctx) error {
@@ -292,11 +313,20 @@ type aiChatTurn struct {
 	ctx       context.Context
 	llm       aiProvider
 	call      aiCall
-	sessionID any // the request's session_id, as Django audits it
+	sessionID any              // the request's session_id, as Django audits it
+	native    aiNativeChat     // Claude/OpenAI with native tools; nil = legacy tags
+	inline    []map[string]any // read-only tools the native provider already ran
 }
 
 // complete calls the LLM; the returned text is safe to show (key redacted).
 func (t *aiChatTurn) complete(messages []aiMessage) (string, error) {
+	if t.native != nil {
+		text, inline, err := t.native.complete(t.ctx, messages, func(name string, args map[string]any) (map[string]any, error) {
+			return t.execute(name, args, false)
+		})
+		t.inline = append(t.inline, inline...)
+		return text, err
+	}
 	status, body, err := t.llm.post(t.ctx, messages, 0.3, aiChatLLMTimeout)
 	if err != nil {
 		return "", fmt.Errorf("LLM request failed: %s", err)
@@ -411,10 +441,14 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 		title = string(r[:100])
 	}
 	llm := aiProviderFrom(core)
-	if llm.token == "" {
+	native, problem := aiPickNative(pyStr(field("provider")), core)
+	if problem != "" {
+		return c.Status(400).JSON(problem)
+	}
+	if llm.token == "" && native == nil {
 		return c.Status(400).JSON(llm.missingKey())
 	}
-	turn := &aiChatTurn{s: s, c: c, ctx: ctx, llm: llm, sessionID: field("session_id"),
+	turn := &aiChatTurn{s: s, c: c, ctx: ctx, llm: llm, native: native, sessionID: field("session_id"),
 		call: aiInternalCall(ctx, api, c.Get("Authorization"), c.Get("X-API-KEY"))}
 	chat := append([]aiMessage{{"system", aiChatSystemPrompt}}, messages...)
 	content, err := turn.complete(chat)
@@ -427,6 +461,7 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 		return err
 	}
 	respond := func(message string, executed, pending []map[string]any) error {
+		executed = append(append([]map[string]any{}, turn.inline...), executed...)
 		return c.JSON(fiber.Map{"message": message, "executed_tools": executed, "pending_tool_calls": pending, "session_id": session})
 	}
 	calls := aiExtractToolCalls(content)
@@ -596,4 +631,33 @@ func aiSaveTurn(db *gorm.DB, session string, messages []aiMessage, assistant str
 		}
 		return nil
 	})
+}
+
+// aiPickNative chooses the provider for this request: "anthropic" (Claude, key
+// from QDT_ANTHROPIC_API_KEY), "openai" (key from Global Settings), or empty
+// for Claude, then OpenAI, then the legacy text-tag provider.
+func aiPickNative(requested string, core map[string]any) (aiNativeChat, string) {
+	openai := newAIOpenAITools(core)
+	switch requested {
+	case "anthropic":
+		if aiClaudeChat == nil {
+			return nil, "Claude ist auf dem Server nicht eingerichtet."
+		}
+		return aiClaudeChat, ""
+	case "openai":
+		if openai == nil {
+			return nil, "OpenAI API Key fehlt. Global Settings > Open AI."
+		}
+		return openai, ""
+	case "", "None":
+		if aiClaudeChat != nil {
+			return aiClaudeChat, ""
+		}
+		if openai != nil {
+			return openai, ""
+		}
+		return nil, ""
+	default:
+		return nil, "Unbekannter KI-Anbieter."
+	}
 }

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )

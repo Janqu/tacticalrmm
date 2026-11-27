@@ -23,9 +23,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/oauth2"
@@ -607,6 +607,11 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, matches[0]).Error; err != nil {
 				return nil, "", err
 			}
+			// An IdP that issues the admin's address must not become an admin login:
+			// privileged accounts are only linked from inside an authenticated session.
+			if privileged, err := ssoPrivilegedUser(tx, &user); err != nil || privileged {
+				return nil, "unknown", err
+			}
 			if err := ssoWipePassword(tx, &user, email); err != nil {
 				return nil, "", err
 			}
@@ -632,6 +637,20 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 		return nil, "unknown", nil // perform_login stops at the inactive-account stage
 	}
 	return &user, "", nil
+}
+
+func ssoPrivilegedUser(tx *gorm.DB, user *accounts.User) (bool, error) {
+	if user.IsSuperuser {
+		return true, nil
+	}
+	if user.RoleID == nil {
+		return false, nil
+	}
+	var role accounts.Role
+	if err := tx.First(&role, *user.RoleID).Error; err != nil {
+		return false, err
+	}
+	return role.IsSuperuser || role.Allows("can_manage_accounts") || role.Allows("can_manage_roles"), nil
 }
 
 // ssoUsersByEmail ports filter_users_by_email (exact lowercase matches).

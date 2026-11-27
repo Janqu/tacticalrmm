@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -24,6 +24,7 @@ import (
 func (s *Server) registerTaskWrites(app *fiber.App) {
 	manage := require("can_manage_autotasks")
 	pk := ":pk<regex(^[0-9]+$)>"
+	app.Get("/tasks/:pk<regex(^[0-9]+$)>/remediation/", s.authenticate, requireRead("can_list_autotasks", "can_manage_autotasks"), s.readRemediationHistory)
 	app.Post("/tasks/", s.authenticate, manage, s.addTask)
 	// Like checks, GetAddAutoTasks.post does not accept the policy URL kwarg.
 	app.Post("/automation/policies/"+pk+"/tasks/", s.authenticate, manage, djangoAliasPostError)
@@ -31,7 +32,7 @@ func (s *Server) registerTaskWrites(app *fiber.App) {
 	app.Delete("/tasks/"+pk+"/", s.authenticate, manage, s.deleteTask)
 }
 
-var taskColumns = []string{"agent", "policy", "custom_field", "actions", "assigned_check", "name", "collector_all_output", "enabled",
+var taskColumns = []string{"remediation_max_24h", "remediation_cooldown_minutes", "remediation_start_hour", "remediation_end_hour", "agent", "policy", "custom_field", "actions", "assigned_check", "name", "collector_all_output", "enabled",
 	"continue_on_error", "alert_severity", "email_alert", "text_alert", "dashboard_alert", "task_type", "win_task_name", "run_time_date",
 	"expire_date", "daily_interval", "run_time_bit_weekdays", "weekly_interval", "run_time_minute", "monthly_days_of_month",
 	"monthly_months_of_year", "monthly_weeks_of_month", "task_repetition_duration", "task_repetition_interval", "stop_task_at_duration_end",
@@ -46,7 +47,7 @@ var taskSyncFields = []string{"run_time_bit_weekdays", "run_time_date", "expire_
 var taskRelations = map[string]string{"agent": "agents_agent", "policy": "automation_policy", "custom_field": "core_customfield", "assigned_check": "checks_check"}
 
 func taskDefaults() map[string]any {
-	return map[string]any{"id": nil, "agent": nil, "policy": nil, "custom_field": nil, "actions": []any{}, "assigned_check": nil, "name": "",
+	return map[string]any{"remediation_max_24h": 1, "remediation_cooldown_minutes": 30, "remediation_start_hour": 0, "remediation_end_hour": 24, "id": nil, "agent": nil, "policy": nil, "custom_field": nil, "actions": []any{}, "assigned_check": nil, "name": "",
 		"collector_all_output": false, "enabled": true, "continue_on_error": true, "alert_severity": "info", "email_alert": false,
 		"text_alert": false, "dashboard_alert": false, "task_type": "manual", "win_task_name": nil, "run_time_date": nil, "expire_date": nil,
 		"daily_interval": nil, "run_time_bit_weekdays": nil, "weekly_interval": nil, "run_time_minute": nil, "monthly_days_of_month": nil,
@@ -88,6 +89,7 @@ func anyJSON(raw json.RawMessage) (any, any) {
 func taskParsers() map[string]parser {
 	char := func(max int) parser { return charSpec(max, true, true) }
 	return map[string]parser{
+		"remediation_max_24h": drfInt(false, 1, 100), "remediation_cooldown_minutes": drfInt(false, 0, 1440), "remediation_start_hour": drfInt(false, 0, 23), "remediation_end_hour": drfInt(false, 1, 24),
 		"actions": anyJSON, "name": charSpec(255, false, false), "win_task_name": charSpec(255, false, true),
 		"collector_all_output": nonNullBool, "enabled": nonNullBool, "continue_on_error": nonNullBool,
 		"email_alert": nonNullBool, "text_alert": nonNullBool, "dashboard_alert": nonNullBool,

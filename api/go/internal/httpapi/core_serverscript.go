@@ -15,7 +15,7 @@ import (
 
 func (s *Server) registerServerScriptTest(app *fiber.App) {
 	// Django only routes this path when server scripts are not disabled globally.
-	if envTrue("HOSTED") || envTrue("TRMM_DISABLE_SERVER_SCRIPTS") || envTrue("DEMO") {
+	if s.ServerScriptsDisabled {
 		return
 	}
 	app.Post("/core/serverscript/test/", s.authenticate, require("can_run_server_scripts"), s.testServerScript)

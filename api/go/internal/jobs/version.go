@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 )
 
 var qdtBuildVersion = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)-qdt([0-9]+)$`)

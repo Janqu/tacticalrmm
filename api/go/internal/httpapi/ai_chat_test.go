@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/cmdsafety"
+	"github.com/Janqu/qdt-rmm-go/internal/cmdsafety"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 )
@@ -190,5 +191,21 @@ func TestAIProviderPost(t *testing.T) {
 	p.url = "http://127.0.0.1:1"
 	if _, _, err := p.post(context.Background(), nil, 0.3, time.Second); err == nil || strings.Contains(err.Error(), "sk-test") {
 		t.Fatalf("transport error %v", err)
+	}
+}
+
+func TestAIChatRoleAllowed(t *testing.T) {
+	gf, tech := int64(1), int64(2)
+	p := func(role *int64, superuser bool) *accounts.Principal {
+		return &accounts.Principal{User: accounts.User{RoleID: role, IsSuperuser: superuser}}
+	}
+	t.Setenv("QDT_AI_CHAT_ROLE_IDS", "")
+	if !aiChatRoleAllowed(p(&tech, false)) {
+		t.Fatal("empty setting must keep old behaviour")
+	}
+	t.Setenv("QDT_AI_CHAT_ROLE_IDS", " 1 ")
+	if !aiChatRoleAllowed(p(&gf, false)) || aiChatRoleAllowed(p(&tech, false)) ||
+		aiChatRoleAllowed(p(nil, true)) || aiChatRoleAllowed(nil) {
+		t.Fatal("chat must be bound to the configured role")
 	}
 }

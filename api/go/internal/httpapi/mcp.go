@@ -10,8 +10,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -31,9 +34,24 @@ type mcpToolDefinition struct {
 // All tools call the same authenticated REST handlers in-process: no admin
 // credential, alternate database access, network target, or Python executor.
 func (s *Server) registerMCP(app *fiber.App, origins []string) {
-	handler := newMCPHandler(adaptor.FiberApp(app))
+	s.registerMCPOAuth(app, origins)
+	phone := s.registerMCPPhone(app)
+	var approvals []func(context.Context, string, string, map[string]any) error
+	if phone != nil {
+		approvals = append(approvals, func(ctx context.Context, credential, tool string, args map[string]any) error {
+			ctx, cancel := context.WithTimeout(ctx, mcpPhoneSlotTimeout)
+			defer cancel()
+			release, err := s.acquireMCPPhoneSlot(ctx, phone.owner)
+			if err != nil {
+				return err
+			}
+			defer release()
+			return phone.checkTool(ctx, credential, tool, args)
+		})
+	}
+	handler := newMCPHandler(mcpInternalAPI(app), s.authorizeMCPTool, approvals...)
 	allowed := map[string]bool{}
-	for _, origin := range append(append([]string{}, origins...), s.AgentAPIURL) {
+	for _, origin := range append(append([]string{}, origins...), s.AgentAPIURL, s.mcpOAuthIssuer()) {
 		if u, err := url.Parse(origin); err == nil && u.Host != "" {
 			allowed[u.Host] = true
 		}
@@ -48,23 +66,89 @@ func (s *Server) registerMCP(app *fiber.App, origins []string) {
 				return fiber.ErrForbidden
 			}
 		}
-		// Do not accept dashboard cookies or bearer/session tokens at this boundary.
-		p, err := s.Auth.Authenticate(c.Context(), "", c.Get("X-API-KEY"), false)
-		if err != nil {
-			return err
+		// Dashboard sessions and cookies are not MCP credentials.
+		header := http.Header{}
+		header.Set("Authorization", c.Get("Authorization"))
+		header.Set("X-API-KEY", c.Get("X-API-KEY"))
+		credential := mcpCredential(header)
+		unauthorized := func() error {
+			c.Set("WWW-Authenticate", `Bearer resource_metadata="`+s.mcpOAuthIssuer()+`/.well-known/oauth-protected-resource/mcp", scope="mcp"`)
+			return fiber.ErrUnauthorized
 		}
-		if p.User.AgentID != nil || p.User.IsInstallerUser {
+		if credential == "" || (phone != nil && !strings.HasPrefix(credential, "Bearer ")) {
+			return unauthorized()
+		}
+		p, err := s.authenticateMCPCredential(c.Context(), credential)
+		if err != nil {
+			return unauthorized()
+		}
+		if !mcpRoleAllows(p, true) || (phone != nil && p.User.ID != phone.owner) {
 			return errForbidden()
 		}
+		c.Locals("principal", p)
 		c.Set("Cache-Control", "no-store")
 		return c.Next()
 	}
+	ipRate := s.mcpLimitRate("protocol-ip", 180, time.Minute, mcpRateIP)
+	accountRate := s.mcpLimitRate("protocol-owner", 240, time.Minute, mcpRateOwner)
 	for _, path := range []string{"/mcp", "/mcp/"} {
-		app.All(path, guard, adaptor.HTTPHandlerWithContext(handler))
+		app.All(path, ipRate, func(c fiber.Ctx) error {
+			if len(c.Body()) > 64*1024 {
+				return fiber.ErrRequestEntityTooLarge
+			}
+			return c.Next()
+		}, guard, accountRate, adaptor.HTTPHandlerWithContext(handler))
 	}
 }
 
-func newMCPHandler(api http.Handler) http.Handler {
+func mcpRoleAllows(p *accounts.Principal, readOnly bool) bool {
+	return p != nil && p.User.AgentID == nil && !p.User.IsInstallerUser &&
+		p.Can("can_use_mcp") && (readOnly || p.Can("can_write_mcp"))
+}
+
+// Automation can execute commands or scripts indirectly; require both grants.
+func mcpExecutionAllowed(p *accounts.Principal, tool string) bool {
+	if p == nil {
+		return false
+	}
+	switch tool {
+	case "run_command":
+		return p.Can("can_mcp_run_commands")
+	case "run_script", "run_script_code", "take_screenshot", "save_script", "discover_snmp_device", "scan_snmp_subnet",
+		"create_backup_profile", "update_backup_profile", "start_backup":
+		return p.Can("can_mcp_run_scripts")
+	case "save_automation_policy", "save_automation_item", "save_alert_template", "run_automation_task", "run_checks",
+		"create_flow", "update_flow", "publish_flow", "set_flow_enabled", "delete_flow_draft", "run_flow",
+		"pause_flow_run", "continue_flow_run", "confirm_flow_run", "abort_flow_run":
+		return p.Can("can_mcp_run_commands") && p.Can("can_mcp_run_scripts")
+	default:
+		return true
+	}
+}
+
+// Empty preserves the existing global policy; a configured list also restricts superusers.
+func mcpWriteUserAllowed(userID int64) bool {
+	allowed := strings.TrimSpace(os.Getenv("QDT_MCP_WRITE_USER_IDS"))
+	if allowed == "" {
+		return true
+	}
+	for _, id := range strings.Split(allowed, ",") {
+		if strings.TrimSpace(id) == strconv.FormatInt(userID, 10) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) authorizeMCPTool(ctx context.Context, key, tool string, readOnly bool) error {
+	p, err := s.authenticateMCPCredential(ctx, key)
+	if err != nil || !mcpRoleAllows(p, readOnly) || !mcpExecutionAllowed(p, tool) || (!readOnly && !mcpWriteUserAllowed(p.User.ID)) {
+		return fmt.Errorf("MCP access denied (403): role does not permit this operation or API key is no longer valid")
+	}
+	return nil
+}
+
+func newMCPHandler(api http.Handler, authorize func(context.Context, string, string, bool) error, approval ...func(context.Context, string, string, map[string]any) error) http.Handler {
 	// Operator-controlled at startup; never accept write grants from tool arguments or headers.
 	allowedWrites := map[string]bool{}
 	for _, name := range strings.Split(os.Getenv("QDT_MCP_ALLOWED_WRITE_TOOLS"), ",") {
@@ -91,8 +175,14 @@ func newMCPHandler(api http.Handler) http.Handler {
 		server.AddTool(&mcp.Tool{Name: definition.Name, Description: definition.Description, InputSchema: definition.InputSchema,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: definition.ReadOnly, DestructiveHint: &destructive}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				if req.Extra == nil || req.Extra.Header.Get("X-API-KEY") == "" {
-					return mcpFailure("API key required"), nil
+				if req.Extra == nil || mcpCredential(req.Extra.Header) == "" {
+					return mcpFailure("MCP credentials required"), nil
+				}
+				if authorize == nil {
+					return mcpFailure("MCP authorization is not configured"), nil
+				}
+				if err := authorize(ctx, mcpCredential(req.Extra.Header), definition.Name, definition.ReadOnly); err != nil {
+					return mcpFailure(err.Error()), nil
 				}
 				if !writeAllowed {
 					return mcpFailure("Tool disabled by server policy. Ask an operator to review and enable this specific tool outside MCP."), nil
@@ -107,12 +197,32 @@ func newMCPHandler(api http.Handler) http.Handler {
 				if err := resolved.ApplyDefaults(&args); err != nil {
 					return mcpFailure("Invalid tool defaults"), nil
 				}
+				for _, check := range approval {
+					// This tool only stages a request; the phone gates the later flow start.
+					if definition.Name == "schedule_flow_run" {
+						break
+					}
+					if err := check(ctx, mcpCredential(req.Extra.Header), definition.Name, args); err != nil {
+						return mcpFailure(err.Error()), nil
+					}
+				}
 				call := func(method, path string, query url.Values, data any) (any, error) {
-					return mcpAPI(ctx, api, req.Extra.Header.Get("X-API-KEY"), method, path, query, data)
+					return mcpAPI(ctx, api, mcpCredential(req.Extra.Header), method, path, query, data)
 				}
 				value, err := executeMCPTool(definition.Name, args, call)
 				if err != nil {
 					return mcpFailure(err.Error()), nil
+				}
+				if definition.Name == "take_screenshot" {
+					image, ok := value.(map[string]any)
+					if !ok || image["mime_type"] != "image/jpeg" {
+						return mcpFailure("Invalid screenshot response"), nil
+					}
+					data, ok := image["image"].(string)
+					if !ok {
+						return mcpFailure("Invalid screenshot response"), nil
+					}
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: []byte(data), MIMEType: "image/jpeg"}}}, nil
 				}
 				raw, err := json.Marshal(value)
 				if err != nil {
@@ -145,6 +255,9 @@ func mcpAPI(ctx context.Context, api http.Handler, key, method, path string, que
 		return nil, err
 	}
 	u.RawQuery = query.Encode()
+	if strings.HasPrefix(key, "Bearer ") {
+		ctx = context.WithValue(ctx, mcpInternalCredentialKey{}, key)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -152,7 +265,9 @@ func mcpAPI(ctx context.Context, api http.Handler, key, method, path string, que
 	// Fiber's in-process adaptor consumes the server-side RequestURI, while
 	// http.NewRequest only fills URL for an outgoing client request.
 	req.RequestURI = u.RequestURI()
-	req.Header.Set("X-API-KEY", key)
+	if !strings.HasPrefix(key, "Bearer ") {
+		req.Header.Set("X-API-KEY", key)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	out := httptest.NewRecorder()
 	api.ServeHTTP(out, req)

@@ -36,7 +36,7 @@ The temporary check, results, alerts, container and secret config are removed;
 the labeled test agent remains for inspection. Production and api2 are unchanged.
 
 The local proxy now preserves `/api/v3/` and `/api/v4/`. Run
-`python3 docker/qdt-rmm/check_routes.py` from the repository root to verify the
+`go run ./api/go/cmd/check-routes/main.go` from the repository root to verify the
 callback authentication boundaries and frontend routing.
 
 Native GET/POST `/api/v3/installer/` and POST `/api/v3/newagent/` are implemented.

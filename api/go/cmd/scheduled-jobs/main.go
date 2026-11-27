@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
-	"github.com/amidaware/tacticalrmm/api/go/internal/httpapi"
-	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
+	"github.com/Janqu/qdt-rmm-go/internal/jobs"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -31,7 +31,7 @@ func envTruthy(name string) bool {
 }
 
 func run() error {
-	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache")
+	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | agent-rollout | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache")
 	latest := flag.String("latest-agent-version", os.Getenv("LATEST_AGENT_VER"), "configured latest agent version")
 	dryRun := flag.Bool("dry-run", false, "report eligible work without changing state or publishing")
 	at := flag.String("now", "", "explicit RFC3339 job clock; defaults to current UTC time")
@@ -57,7 +57,7 @@ func run() error {
 	defer stop()
 
 	switch *job {
-	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache":
+	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "agent-rollout", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache":
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		db, err := database.Open(ctx, dsn)
@@ -75,7 +75,7 @@ func run() error {
 			report, err = jobs.Housekeeping(ctx, db, *job, now, *days, *dryRun)
 		} else if *job == "prune-backup-retention" {
 			report, err = worker.PruneBackupRetention(ctx, now, *dryRun)
-		} else if *job == "install-scheduled-win-updates" || *job == "agent-auto-update" {
+		} else if *job == "install-scheduled-win-updates" || (*job == "agent-auto-update" || *job == "agent-rollout") {
 			if *scanPause < 0 {
 				return errors.New("--scan-pause must not be negative")
 			}
@@ -83,7 +83,9 @@ func run() error {
 			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
 				bus = natsClient(address)
 			}
-			if *job == "agent-auto-update" {
+			if *job == "agent-rollout" {
+				report, err = worker.RunAgentRollout(ctx, bus, now, *dryRun)
+			} else if *job == "agent-auto-update" {
 				report, err = worker.AutoUpdateAgents(ctx, bus, now, *latest, os.Getenv("AGENT_ARTIFACT_BASE_URL"), *dryRun, envTruthy("TRMM_DISABLE_AGENT_AUTO_UPDATE_TASK"), *scanPause)
 			} else {
 				report, err = worker.InstallScheduledWinUpdates(ctx, bus, now, *dryRun, envTruthy("TRMM_DISABLE_WINUPDATES_INSTALL_TASK"), *scanPause)

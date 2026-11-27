@@ -48,11 +48,15 @@ func snmpHistoryWindow(raw, name string, maximum int64) (int64, string) {
 }
 
 type snmpHistoryReading struct {
-	Metric    string    `json:"metric"`
-	Value     *float64  `json:"value"`
-	Text      *string   `json:"text"`
-	Timestamp time.Time `json:"-"`
-	Stamp     *string   `json:"timestamp" gorm:"-"`
+	Metric     string    `json:"metric"`
+	Value      *float64  `json:"value"`
+	Text       *string   `json:"text"`
+	Timestamp  time.Time `json:"-"`
+	Stamp      *string   `json:"timestamp" gorm:"-"`
+	Minimum    *float64  `json:"minimum,omitempty"`
+	Maximum    *float64  `json:"maximum,omitempty"`
+	Average    *float64  `json:"average,omitempty"`
+	Resolution string    `json:"resolution"`
 }
 
 func (s *Server) snmpReadings(c fiber.Ctx) error {
@@ -68,8 +72,13 @@ func (s *Server) snmpReadings(c fiber.Ctx) error {
 	if message != "" {
 		return c.Status(400).JSON(message)
 	}
-	query := s.DB.WithContext(c.Context()).Table("qdt_snmp_snmpreading").
-		Select("metric,value,text,timestamp").Where("device_id=? AND timestamp>=?", id, time.Now().Add(-time.Duration(days)*24*time.Hour))
+	// Keep value as the last sample: averaging counters would change their meaning.
+	query := s.DB.WithContext(c.Context()).Table(`(
+ SELECT device_id,metric,value,text,timestamp,NULL::double precision AS minimum,
+ NULL::double precision AS maximum,NULL::double precision AS average,'raw' AS resolution FROM qdt_snmp_snmpreading
+ UNION ALL SELECT device_id,metric,value,text,timestamp,minimum,maximum,total/NULLIF(samples,0),'hour'
+ FROM go_snmp_hourly) AS history`).
+		Where("device_id=? AND timestamp>=?", id, time.Now().Add(-time.Duration(days)*24*time.Hour))
 	if metric, present := lastQuery(c, "metric"); present {
 		query = query.Where("metric=?", metric)
 	}
@@ -86,6 +95,7 @@ func (s *Server) snmpReadings(c fiber.Ctx) error {
 type snmpCounterReading struct {
 	Timestamp time.Time
 	Value     float64
+	Reset     bool
 }
 
 type snmpCounterMonth struct {
@@ -104,7 +114,7 @@ func snmpCounterMonths(rows []snmpCounterReading, months int) []snmpCounterMonth
 	for i, row := range rows {
 		stamp := row.Timestamp.UTC()
 		month := stamp.Year()*12 + int(stamp.Month())
-		reset := i > 0 && row.Value < rows[i-1].Value
+		reset := row.Reset || i > 0 && row.Value < rows[i-1].Value
 		if month == previousMonth && len(out) > 0 {
 			last := &out[len(out)-1]
 			last.Counter, last.Reset = row.Value, last.Reset || reset
@@ -139,10 +149,11 @@ func (s *Server) snmpCounters(c fiber.Ctx) error {
 		return c.Status(400).JSON(message)
 	}
 	rows := []snmpCounterReading{}
-	// ponytail: retain Python's whole-series reset calculation; stream rows if
-	// retained history grows too large to hold one device's samples in memory.
-	err = s.DB.WithContext(c.Context()).Table("qdt_snmp_snmpreading").Select("timestamp,value").
-		Where("device_id=? AND metric='pages.total' AND value IS NOT NULL", id).Order("timestamp").Find(&rows).Error
+	err = s.DB.WithContext(c.Context()).Raw(`
+ SELECT timestamp,value,false AS reset FROM qdt_snmp_snmpreading
+ WHERE device_id=? AND metric='pages.total' AND value IS NOT NULL
+ UNION ALL SELECT timestamp,value,reset FROM go_snmp_counter_monthly WHERE device_id=?
+ ORDER BY timestamp`, id, id).Scan(&rows).Error
 	if err != nil {
 		return err
 	}

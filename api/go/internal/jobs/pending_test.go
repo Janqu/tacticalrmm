@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 )
 
 func TestPEP440Equality(t *testing.T) {
@@ -104,5 +104,33 @@ func TestPendingAgentOnline(t *testing.T) {
 	}
 	if _, err := agentOnline(now, &now, 2147483647, 30); err == nil {
 		t.Fatal("accepted Python datetime overflow")
+	}
+}
+
+func TestPendingVersionUsesPinnedFallback(t *testing.T) {
+	now := time.Now().UTC()
+	seen := now.Add(time.Minute)
+	latest, _ := canonicalVersion("2.11.1-qdt11")
+	row := pendingAgent{Version: "2.11.1-qdt11", TargetVersion: "2.11.1-qdt10", EntryTime: now, LastSeen: &seen}
+	if pendingVersionReached(row, latest) {
+		t.Fatal("fallback marked complete while target is still on new version")
+	}
+	row.Version = "2.11.1-qdt10"
+	if !pendingVersionReached(row, latest) {
+		t.Fatal("confirmed fallback not accepted")
+	}
+	row.LastSeen = &now
+	if pendingVersionReached(row, latest) {
+		t.Fatal("pre-dispatch heartbeat accepted")
+	}
+	row.TargetVersion = "invalid"
+	row.LastSeen = &seen
+	if pendingVersionReached(row, latest) {
+		t.Fatal("invalid target accepted")
+	}
+	row.TargetVersion = ""
+	row.Version = "2.11.1-qdt11"
+	if !pendingVersionReached(row, latest) {
+		t.Fatal("legacy pending action no longer resolves")
 	}
 }

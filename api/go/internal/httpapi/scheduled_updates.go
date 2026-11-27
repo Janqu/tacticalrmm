@@ -9,8 +9,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -41,15 +41,16 @@ type PublishJobStats struct {
 }
 
 type scheduledAgent struct {
-	ID          int64
-	AgentID     string
-	Hostname    string
-	Version     string
-	Plat        string
-	GoArch      *string `gorm:"column:goarch"`
-	LastSeen    *time.Time
-	OfflineTime int64
-	OverdueTime int64
+	ID              int64
+	AgentID         string
+	Hostname        string
+	Version         string
+	Plat            string
+	OperatingSystem string
+	GoArch          *string `gorm:"column:goarch"`
+	LastSeen        *time.Time
+	OfflineTime     int64
+	OverdueTime     int64
 }
 
 var errDryRunRollback = errors.New("dry run rollback")
@@ -100,7 +101,7 @@ func publishPaced(ctx context.Context, bus JobPublisher, stats *PublishJobStats,
 
 func scheduledAgents(conn *gorm.DB, where string, args ...any) ([]scheduledAgent, error) {
 	var agents []scheduledAgent
-	query := conn.Table("agents_agent").Select("id,agent_id,hostname,version,plat,goarch,last_seen,offline_time,overdue_time").Order("id")
+	query := conn.Table("agents_agent").Select("id,agent_id,hostname,version,plat,operating_system,goarch,last_seen,offline_time,overdue_time").Order("id")
 	if where != "" {
 		query = query.Where(where, args...)
 	}
@@ -272,6 +273,9 @@ func (s *Server) InstallScheduledWinUpdates(ctx context.Context, bus JobPublishe
 // URLs follow the Go /agents/update/ route (QDT artifacts), not the upstream
 // code-signing/GitHub URL.
 func (s *Server) AutoUpdateAgents(ctx context.Context, bus JobPublisher, now time.Time, latest, artifactBase string, dryRun, disabled bool, pause time.Duration) (PublishJobStats, error) {
+	if client, ok := bus.(*agentbus.Client); ok {
+		bus = acknowledgedAgentUpdate{client}
+	}
 	return s.autoUpdateAgents(ctx, bus, now, latest, artifactBase, dryRun, disabled, pause, loadAgentUpdateManifest)
 }
 
@@ -317,6 +321,14 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 			var details map[string]any
 			claimed := false
 			if err := conn.Transaction(func(tx *gorm.DB) error {
+				blocked, err := rolloutBlocksUpdates(tx)
+				if err != nil {
+					return err
+				}
+				if blocked {
+					stats.Skipped++
+					return nil
+				}
 				// Share the agent row lock with manual updates and recheck live metadata.
 				var current scheduledAgent
 				if err := tx.Table("agents_agent").Where("id=?", agent.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current).Error; err != nil {
@@ -326,6 +338,10 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 					return nil
 				}
 				stats.Eligible++
+				if !agentUpdateOSCompatible(current.Plat, current.OperatingSystem) {
+					stats.Skipped++
+					return nil
+				}
 				status := agentStatus(&agentListRow{LastSeen: current.LastSeen, OfflineTime: current.OfflineTime, OverdueTime: current.OverdueTime}, now)
 				if status != "online" || !agentUpdateOlder("1.3.0", current.Version) {
 					stats.Skipped++
@@ -343,15 +359,16 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 					stats.Skipped++
 					return nil
 				}
-				var pending bool
-				if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM logs_pendingaction WHERE agent_id=? AND action_type='agentupdate' AND status='pending')", current.ID).Scan(&pending).Error; err != nil {
+				pendingID, due, err := pendingAgentUpdateDue(tx, current.ID, now)
+				if err != nil {
 					return err
 				}
-				if pending {
+				if !due {
 					stats.Skipped++
 					return nil
 				}
-				if hashes[name] == "" {
+				name, err = publishedAgentArtifact(hashes, latest, current.Plat, *current.GoArch, false)
+				if err != nil {
 					return errors.New("published agent package has no verified checksum")
 				}
 				details = map[string]any{"url": base + "/" + name, "version": latest, "inno": name, "sha256": hashes[name]}
@@ -363,11 +380,11 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 				if err != nil {
 					return err
 				}
-				if err := tx.Exec("INSERT INTO logs_pendingaction (agent_id,entry_time,action_type,status,details) VALUES (?,?,'agentupdate','pending',?::jsonb)", current.ID, now, string(encoded)).Error; err != nil {
+				claimed, err = claimAgentUpdate(tx, current.ID, pendingID, encoded, now)
+				if err != nil {
 					return err
 				}
 				agent.AgentID = current.AgentID
-				claimed = true
 				return nil
 			}); err != nil {
 				return err
@@ -376,7 +393,9 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 				continue
 			}
 			if err := publishPaced(ctx, bus, &stats, pause, agent.AgentID, map[string]any{"func": "agentupdate", "payload": details}); err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 			}
 		}
 		return nil

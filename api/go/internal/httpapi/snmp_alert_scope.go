@@ -27,7 +27,9 @@ func restrictSNMPAlertOrigins(db, query *gorm.DB, alertID string, sites *gorm.DB
 	if err != nil || !exists {
 		return query, err
 	}
-	return query.Where("(NOT EXISTS (SELECT 1 FROM qdt_snmp_alert_context origin WHERE origin.alert_id="+alertID+") OR EXISTS (SELECT 1 FROM qdt_snmp_alert_context origin WHERE origin.alert_id="+alertID+" AND origin.site_id IN (?)))", sites), nil
+	// alert_id is a non-null primary key; exclude forbidden origins once instead
+	// of evaluating two correlated existence checks for every historical alert.
+	return query.Where(alertID+" NOT IN (SELECT origin.alert_id FROM qdt_snmp_alert_context origin WHERE NOT EXISTS (SELECT 1 FROM (?) allowed_site WHERE allowed_site.id = origin.site_id))", sites), nil
 }
 
 func snmpAlertOriginPermission(db *gorm.DB, c fiber.Ctx, id int64) error {

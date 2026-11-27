@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/jobs"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

@@ -34,6 +34,20 @@ func TestDashboardRoutesRejectAnonymous(t *testing.T) {
 	}
 }
 
+func TestDashboardLiveExposesOnlyStreamAndHealth(t *testing.T) {
+	app := NewDashboardLive(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	for path, want := range map[string]int{"/healthz": 200, "/ws/dashinfo/": 401, "/core/dashinfo/": 404, "/agents/": 404} {
+		res, err := app.Test(httptest.NewRequest("GET", path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("%s: got %d, want %d", path, res.StatusCode, want)
+		}
+	}
+}
+
 func TestDashboardCertificateDays(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	public, private, err := ed25519.GenerateKey(rand.Reader)

@@ -160,6 +160,10 @@ func TestSMTPDelivery(t *testing.T) {
 
 func TestMIMEAndHeaderSafety(t *testing.T) {
 	settings := Settings{From: "from@example.com", FromName: "Büro", Recipients: []string{"to@example.com"}}
+	htmlMessage, _, _, err := encode(settings, Message{Subject: "Ticket", Body: "<p>Antwort</p>", HTML: true})
+	if err != nil || !bytes.Contains(htmlMessage, []byte("Content-Type: text/html; charset=utf-8")) {
+		t.Fatal("formatted ticket mail must be sent as HTML", err)
+	}
 	for _, kind := range []string{"pdf", "html", "plaintext"} {
 		message := Message{Subject: "Grüße", Body: "Hallo\n.Zeile", Attachment: []byte("ä\x00binary"), AttachmentName: "Bericht ü", AttachmentType: kind}
 		data, from, to, err := encode(settings, message)

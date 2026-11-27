@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )

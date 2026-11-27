@@ -1,0 +1,10 @@
+/var/log/nginx/qdt-go-callbacks.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su www-data adm
+}

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"gorm.io/gorm"

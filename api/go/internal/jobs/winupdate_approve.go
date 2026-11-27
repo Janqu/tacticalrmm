@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"gorm.io/gorm"
 )
 

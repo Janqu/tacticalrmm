@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"gorm.io/gorm"
 )
 
@@ -29,23 +29,31 @@ func mergeWinUpdatePolicy(agent, parent map[string]any) map[string]any {
 	for key, value := range parent {
 		result[key] = value
 	}
+	for _, key := range winUpdateOverrides(agent) {
+		result[key] = agent[key]
+	}
+	return result
+}
+
+func winUpdateOverrides(agent map[string]any) []string {
+	keys := []string{}
 	for _, key := range []string{"critical", "important", "moderate", "low", "other", "reboot_after_install"} {
 		if agent[key] != "inherit" {
-			result[key] = agent[key]
+			keys = append(keys, key)
 		}
 	}
 	if agent["run_time_frequency"] != "inherit" {
 		for _, key := range []string{"run_time_frequency", "run_time_hour", "run_time_days"} {
-			result[key] = agent[key]
+			keys = append(keys, key)
 		}
 	}
 	// run_time_day and reprocess_failed_inherit deliberately remain the parent values.
 	if agent["reprocess_failed_inherit"] == false {
 		for _, key := range []string{"reprocess_failed", "reprocess_failed_times", "email_if_fail"} {
-			result[key] = agent[key]
+			keys = append(keys, key)
 		}
 	}
-	return result
+	return keys
 }
 
 // effectiveWinUpdatePolicy requires the caller's transaction. It resolves fresh
@@ -106,20 +114,25 @@ func effectiveWinUpdatePolicy(tx *gorm.DB, agentID string, actor *patchPolicyAud
 	if err != nil {
 		return nil, err
 	}
+	parent, _, err := inheritedWinUpdatePolicy(tx, context)
+	if err != nil {
+		return nil, err
+	}
+	return mergeWinUpdatePolicy(own, parent), nil
+}
+
+func inheritedWinUpdatePolicy(tx *gorm.DB, context agentPolicyContext) (map[string]any, int64, error) {
 	for _, policy := range context.Policies {
-		ids = nil
+		var ids []int64
 		if err := tx.Table("winupdate_winupdatepolicy").Where("policy_id = ?", policy.ID).Order("id").Limit(1).Pluck("id", &ids).Error; err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if len(ids) > 0 {
 			parent, err := readRow(tx, "winupdate_winupdatepolicy", ids[0], false)
-			if err != nil {
-				return nil, err
-			}
-			return mergeWinUpdatePolicy(own, parent), nil
+			return parent, policy.ID, err
 		}
 	}
-	return own, nil
+	return nil, 0, nil
 }
 
 func approveAgentUpdates(tx *gorm.DB, agentID string, actor *patchPolicyAuditContext) (int64, error) {

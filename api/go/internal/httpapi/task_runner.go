@@ -17,6 +17,9 @@ func (s *Server) registerTaskRunner(app *fiber.App) {
 	path := "/api/v3/:pk<regex(^[0-9]+$)>/:agentid/taskrunner/"
 	app.Get(path, s.authenticateAgentCallback, s.taskRunnerRead)
 	app.Patch(path, s.authenticateAgentCallback, s.taskRunnerResult)
+	base := "/api/v3/:agentid/remediation/:pk<regex(^[0-9]+$)>"
+	app.Post(base+"/start/", s.authenticateAgentCallback, s.startRemediation)
+	app.Post(base+"/check/", s.authenticateAgentCallback, s.remediationCheck)
 }
 
 func effectiveAgentTask(db *gorm.DB, agentPK, taskPK int64, agentID string, lock bool) (map[string]any, error) {
@@ -197,6 +200,17 @@ func (s *Server) taskRunnerResult(c fiber.Ctx) error {
 		if agent["agent_id"] != c.Params("agentid") {
 			return agentNotFound()
 		}
+		preserveLatest := false
+		if run := c.Get(remediationHeader); run != "" {
+			duplicate, err := completeRemediationTask(tx, agentPK, taskPK, run, output)
+			if err != nil || duplicate {
+				return err
+			}
+			// Buffered evidence must not replace another result received after this run started.
+			if err := tx.Raw(`SELECT EXISTS(SELECT 1 FROM autotasks_taskresult t JOIN qdt_task_dispatch d ON d.agent_id=t.agent_id AND d.task_id=t.task_id WHERE d.id=? AND d.agent_id=? AND t.last_run>d.started_at)`, run, agentPK).Scan(&preserveLatest).Error; err != nil {
+				return err
+			}
+		}
 		task, err := effectiveAgentTask(tx, agentPK, taskPK, c.Params("agentid"), true)
 		if err != nil {
 			return err
@@ -205,7 +219,7 @@ func (s *Server) taskRunnerResult(c fiber.Ctx) error {
 		if output.Retcode != 0 {
 			status = "failing"
 		}
-		if field := int64(checkResultInt(task["custom_field_id"])); field > 0 {
+		if field := int64(checkResultInt(task["custom_field_id"])); field > 0 && !preserveLatest {
 			status = "failing"
 			if output.Stderr == "" {
 				collector, err := loadScriptCollector(tx, agentPK, field, true)
@@ -223,9 +237,11 @@ func (s *Server) taskRunnerResult(c fiber.Ctx) error {
 			}
 		}
 		now := time.Now().UTC()
-		if err := tx.Exec(`INSERT INTO autotasks_taskresult(agent_id,task_id,stdout,stderr,retcode,execution_time,last_run,status,sync_status,run_status)
+		if !preserveLatest {
+			if err := tx.Exec(`INSERT INTO autotasks_taskresult(agent_id,task_id,stdout,stderr,retcode,execution_time,last_run,status,sync_status,run_status)
  VALUES(?,?,?,?,?,?,?,?, 'initial','completed') ON CONFLICT(agent_id,task_id) DO UPDATE SET stdout=EXCLUDED.stdout,stderr=EXCLUDED.stderr,retcode=EXCLUDED.retcode,execution_time=EXCLUDED.execution_time,last_run=EXCLUDED.last_run,status=EXCLUDED.status,run_status='completed',locked_at=NULL`, agentPK, taskPK, output.Stdout, output.Stderr, output.Retcode, strconv.FormatFloat(output.ExecutionTime, 'f', -1, 64), now, status).Error; err != nil {
-			return err
+				return err
+			}
 		}
 		raw, err := json.Marshal(output)
 		if err != nil {
@@ -233,6 +249,9 @@ func (s *Server) taskRunnerResult(c fiber.Ctx) error {
 		}
 		if err := tx.Exec(`INSERT INTO agents_agenthistory(agent_id,time,type,command,username,script_results,collector_all_output,save_to_agent_note) VALUES(?,?,'task_run',?,'',?::jsonb,false,false)`, agentPK, now, checkResultText(task["name"]), string(raw)).Error; err != nil {
 			return err
+		}
+		if preserveLatest {
+			return nil
 		}
 		limited, err = s.taskRunnerAlerts(tx, agent, task, status, now)
 		return err
@@ -260,7 +279,7 @@ func (s *Server) taskRunnerAlerts(tx *gorm.DB, agent, task map[string]any, statu
 	if err := tx.Raw(`SELECT EXISTS(SELECT 1 FROM agents_agent_matrix_channels r JOIN alerts_matrixchannel m ON m.id=r.matrixchannel_id WHERE r.agent_id=? AND m.enabled) OR EXISTS(SELECT 1 FROM alerts_alerttemplate_matrix_channels r JOIN alerts_matrixchannel m ON m.id=r.matrixchannel_id WHERE r.alerttemplate_id=? AND m.enabled)`, agentID, checkResultInt(template["id"])).Scan(&matrix).Error; err != nil {
 		return false, err
 	}
-	external := matrix || task["email_alert"] == true || task["text_alert"] == true || flag("task_always_email") || flag("task_always_text") || flag("task_script_actions") || flag("task_email_on_resolved") || flag("task_text_on_resolved")
+	external := matrix || task["email_alert"] == true || task["text_alert"] == true || flag("task_always_email") || flag("task_always_text") || flag("task_script_actions") || flag("task_email_on_resolved") || flag("task_text_on_resolved") || flag("task_create_ticket")
 	var open []int64
 	if err := tx.Table("alerts_alert").Where("agent_id=? AND assigned_task_id=? AND resolved=false", agentID, taskID).Order("id").Pluck("id", &open).Error; err != nil {
 		return false, err
@@ -272,6 +291,9 @@ func (s *Server) taskRunnerAlerts(tx *gorm.DB, agent, task map[string]any, statu
 		}
 		transition = true
 		for _, id := range open {
+			if err := syncServiceRMMTicket(tx, id, agent, template, "task", now); err != nil {
+				return false, err
+			}
 			if err := s.enqueueEmailAlert(tx, id, true); err != nil {
 				return false, err
 			}
@@ -326,6 +348,9 @@ func (s *Server) taskRunnerAlerts(tx *gorm.DB, agent, task map[string]any, statu
 			}
 		}
 		for _, id := range open {
+			if err := syncServiceRMMTicket(tx, id, agent, template, "task", now); err != nil {
+				return false, err
+			}
 			if err := s.enqueueEmailAlert(tx, id, false); err != nil {
 				return false, err
 			}

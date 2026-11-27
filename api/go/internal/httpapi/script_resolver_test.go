@@ -30,6 +30,23 @@ func TestScriptResolverBoundary(t *testing.T) {
 	if _, err := resolver("alert.name"); !errors.Is(err, ErrUnsupportedScriptExpansion) {
 		t.Fatal("unsupported root accepted")
 	}
+	// Per-site probe keys never resolve across sites (agent roots read site_id from the DB).
+	for _, tc := range []struct {
+		root scriptModelRef
+		name string
+		ok   bool
+	}{
+		{scriptModelRef{"site", 7}, "snmp_api_key_7", true},
+		{scriptModelRef{"site", 7}, "snmp_api_key_8", false},
+		{scriptModelRef{"site", 7}, "snmp_api_key_07x", false},
+		{scriptModelRef{"client", 7}, "snmp_api_key_7", false},
+		{scriptModelRef{"", 0}, "snmp_api_key_7", false},
+		{scriptModelRef{"client", 7}, "other_key", true},
+	} {
+		if err := checkSiteBoundGlobal(nil, tc.root, tc.name); (err == nil) != tc.ok {
+			t.Fatalf("%+v %s: %v", tc.root, tc.name, err)
+		}
+	}
 }
 
 func TestScriptResolverContract(t *testing.T) {

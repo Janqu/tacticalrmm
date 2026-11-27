@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"gorm.io/gorm"
 )
 

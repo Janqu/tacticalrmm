@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -19,7 +19,6 @@ import (
 type apiKeyResponse struct {
 	ID           int64   `json:"id"`
 	Name         string  `json:"name"`
-	Key          string  `json:"key"`
 	User         int64   `json:"user"`
 	Username     string  `json:"username"`
 	Expiration   *string `json:"expiration"`
@@ -35,14 +34,14 @@ func (s *Server) apiKeys(c fiber.Ctx) error {
 		Username string
 	}
 	err := s.DB.WithContext(c.Context()).Table("accounts_apikey AS k").
-		Select("k.*, u.username").Joins("JOIN accounts_user u ON u.id = k.user_id").Scan(&rows).Error
+		Select("k.id, k.name, k.user_id, k.expiration, k.created_by, k.modified_by, k.created_time, k.modified_time, u.username").Joins("JOIN accounts_user u ON u.id = k.user_id").Scan(&rows).Error
 	if err != nil {
 		return err
 	}
 	response := make([]apiKeyResponse, 0, len(rows))
 	for _, row := range rows {
 		response = append(response, apiKeyResponse{
-			ID: row.ID, Name: row.Name, Key: row.Key, User: row.UserID, Username: row.Username,
+			ID: row.ID, Name: row.Name, User: row.UserID, Username: row.Username,
 			Expiration: datetime(row.Expiration), CreatedBy: row.CreatedBy, ModifiedBy: row.ModifiedBy,
 			CreatedTime: datetime(row.CreatedTime), ModifiedTime: datetime(row.ModifiedTime),
 		})
@@ -55,6 +54,7 @@ func (s *Server) updateAPIKey(c fiber.Ctx) error { return s.saveAPIKey(c, true) 
 
 func (s *Server) saveAPIKey(c fiber.Ctx, update bool) error {
 	var id int64
+	var secret string
 	if update {
 		var err error
 		id, err = identifier(c)
@@ -69,6 +69,9 @@ func (s *Server) saveAPIKey(c fiber.Ctx, update bool) error {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&key, id).Error; err != nil {
 				return lookupError(err, "APIKey")
 			}
+			if !canManageAPIKey(principal(c), key.UserID) {
+				return errForbidden()
+			}
 			var err error
 			before, err = apiKeyAuditValue(tx, key)
 			if err != nil {
@@ -81,6 +84,9 @@ func (s *Server) saveAPIKey(c fiber.Ctx, update bool) error {
 		}
 		if err := validateAPIKey(tx, input, &key, update); err != nil {
 			return err
+		}
+		if !canManageAPIKey(principal(c), key.UserID) {
+			return errForbidden()
 		}
 		actor := principal(c).User.Username
 		if key.CreatedBy == nil || *key.CreatedBy == "" {
@@ -101,10 +107,11 @@ func (s *Server) saveAPIKey(c fiber.Ctx, update bool) error {
 			}
 			return tx.Model(&key).Select("name", "user_id", "expiration", "created_by", "modified_by", "modified_time").Updates(&key).Error
 		}
-		key.Key, err = accounts.GenerateAPIKey()
+		secret, err = accounts.GenerateAPIKey()
 		if err != nil {
 			return err
 		}
+		key.Key = accounts.HashAPIKey(secret)
 		key.CreatedTime = &now
 		if err := writeAPIKeyAudit(tx, c, "add", "APIKey object (None)", nil, after, nil); err != nil {
 			return err
@@ -121,7 +128,12 @@ func (s *Server) saveAPIKey(c fiber.Ctx, update bool) error {
 	if update {
 		return c.JSON("The API Key was edited")
 	}
-	return c.JSON("The API Key was added")
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(fiber.Map{"key": secret, "detail": "The API Key was added. Save it now; it will not be shown again."})
+}
+
+func canManageAPIKey(p *accounts.Principal, userID int64) bool {
+	return p.User.ID == userID || p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser)
 }
 
 func (s *Server) deleteAPIKey(c fiber.Ctx) error {
@@ -133,6 +145,9 @@ func (s *Server) deleteAPIKey(c fiber.Ctx) error {
 		var key accounts.APIKey
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&key, id).Error; err != nil {
 			return lookupError(err, "APIKey")
+		}
+		if !canManageAPIKey(principal(c), key.UserID) {
+			return errForbidden()
 		}
 		before, err := apiKeyAuditValue(tx, key)
 		if err != nil {

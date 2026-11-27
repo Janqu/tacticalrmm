@@ -3,6 +3,7 @@ package httpapi
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -23,6 +24,33 @@ var scriptModelFields = map[string]map[string]bool{
 	"client": scriptFieldSet("id name block_policy_inheritance workstation_policy_id server_policy_id alert_template_id"),
 }
 
+// snmp_api_key_<site> holds a per-site probe credential in the otherwise global
+// store; it only resolves for an agent (or the site itself) at that site.
+func checkSiteBoundGlobal(db *gorm.DB, root scriptModelRef, name string) error {
+	suffix, ok := strings.CutPrefix(name, "snmp_api_key_")
+	if !ok {
+		return nil
+	}
+	site, err := strconv.ParseInt(suffix, 10, 64)
+	if err != nil || root.id <= 0 {
+		return ErrScriptValueMissing
+	}
+	rootSite := root.id
+	switch root.model {
+	case "site":
+	case "agent":
+		if err := db.Table("agents_agent").Select("site_id").Where("id = ?", root.id).Scan(&rootSite).Error; err != nil {
+			return err
+		}
+	default:
+		return ErrScriptValueMissing
+	}
+	if rootSite != site {
+		return ErrScriptValueMissing
+	}
+	return nil
+}
+
 func scriptFieldSet(fields string) map[string]bool {
 	set := map[string]bool{}
 	for _, field := range strings.Fields(fields) {
@@ -40,6 +68,9 @@ func newScriptValueResolver(db *gorm.DB, model string, id int64) ScriptValueReso
 	return func(expression string) (any, error) {
 		parts := strings.Split(strings.TrimSpace(expression), ".")
 		if len(parts) == 2 && parts[0] == "global" {
+			if err := checkSiteBoundGlobal(db, root, parts[1]); err != nil {
+				return nil, err
+			}
 			var rows []struct{ Value string }
 			if err := db.Table("core_globalkvstore").Select("value").Where("name = ?", parts[1]).Limit(2).Find(&rows).Error; err != nil {
 				return nil, err
