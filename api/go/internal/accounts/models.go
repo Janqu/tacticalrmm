@@ -30,11 +30,12 @@ type User struct {
 func (User) TableName() string { return "accounts_user" }
 
 type Token struct {
-	Digest   string     `gorm:"primaryKey" json:"digest"`
-	TokenKey string     `json:"-"`
-	UserID   int64      `json:"-"`
-	Created  time.Time  `json:"created"`
-	Expiry   *time.Time `json:"expiry"`
+	SetupOnly bool       `json:"-"`
+	Digest    string     `gorm:"primaryKey" json:"digest"`
+	TokenKey  string     `json:"-"`
+	UserID    int64      `json:"-"`
+	Created   time.Time  `json:"created"`
+	Expiry    *time.Time `json:"expiry"`
 }
 
 func (Token) TableName() string { return "knox_authtoken" }

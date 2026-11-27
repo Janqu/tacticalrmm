@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
@@ -41,6 +42,20 @@ func TokenDigest(token string) (string, error) {
 }
 
 func (a *Authenticator) Authenticate(ctx context.Context, authorization, apiKey string, tokenOnly bool) (*Principal, error) {
+	return a.authenticate(ctx, authorization, apiKey, tokenOnly, false)
+}
+
+// Setup credentials are accepted only by the explicit TOTP setup/logout routes.
+func (a *Authenticator) AuthenticateSetup(ctx context.Context, authorization string) (*Principal, error) {
+	return a.authenticate(ctx, authorization, "", true, true)
+}
+
+func HashAPIKey(raw string) string {
+	digest := sha256.Sum256([]byte(raw))
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+func (a *Authenticator) authenticate(ctx context.Context, authorization, apiKey string, tokenOnly, allowSetup bool) (*Principal, error) {
 	parts := strings.Fields(authorization)
 	isToken := len(parts) > 0 && strings.EqualFold(parts[0], "Token")
 	if !isToken && (apiKey == "" || tokenOnly) {
@@ -61,8 +76,10 @@ func (a *Authenticator) Authenticate(ctx context.Context, authorization, apiKey 
 		if err != nil {
 			return nil, err
 		}
-		// Match Knox AUTO_REFRESH and MIN_REFRESH_INTERVAL, including setup tokens.
-		if token.Expiry != nil {
+		if token.SetupOnly && !allowSetup {
+			return nil, &AuthError{"TOTP setup must be completed before signing in."}
+		}
+		if token.Expiry != nil && !token.SetupOnly {
 			expiry := now.Add(TokenTTL)
 			if expiry.Sub(*token.Expiry) > 10*time.Minute {
 				if err := db.Model(token).Update("expiry", expiry).Error; err != nil {
@@ -75,7 +92,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, authorization, apiKey 
 		principal.User.ID = token.UserID
 	case apiKey != "" && !tokenOnly:
 		var key APIKey
-		if err := db.Where("key = ?", apiKey).First(&key).Error; err != nil {
+		if err := db.Where("key = ?", HashAPIKey(apiKey)).First(&key).Error; err != nil {
 			return nil, authLookupError(err)
 		}
 		// User activity is checked before API-key expiration, as in Django.

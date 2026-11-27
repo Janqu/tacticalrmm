@@ -4,6 +4,10 @@ import "time"
 
 // Role maps accounts.Role, including its audit fields and permission flags.
 type Role struct {
+	CanMCPRunCommands           bool       `gorm:"column:can_mcp_run_commands" json:"can_mcp_run_commands"`
+	CanMCPRunScripts            bool       `gorm:"column:can_mcp_run_scripts" json:"can_mcp_run_scripts"`
+	CanUseMCP                   bool       `gorm:"column:can_use_mcp" json:"can_use_mcp"`
+	CanWriteMCP                 bool       `gorm:"column:can_write_mcp" json:"can_write_mcp"`
 	CanViewMDM                  bool       `gorm:"column:can_view_mdm" json:"can_view_mdm"`
 	CanManageMDM                bool       `gorm:"column:can_manage_mdm" json:"can_manage_mdm"`
 	CanManageUSB                bool       `gorm:"column:can_manage_usb" json:"can_manage_usb"`
@@ -16,6 +20,8 @@ type Role struct {
 	IsSuperuser                 bool       `gorm:"column:is_superuser" json:"is_superuser"`
 	CanListAgents               bool       `gorm:"column:can_list_agents" json:"can_list_agents"`
 	CanUseMesh                  bool       `gorm:"column:can_use_mesh" json:"can_use_mesh"`
+	CanRemoteInput              *bool      `gorm:"column:can_remote_input" json:"can_remote_input"`
+	CanRemoteClipboard          *bool      `gorm:"column:can_remote_clipboard" json:"can_remote_clipboard"`
 	CanUninstallAgents          bool       `gorm:"column:can_uninstall_agents" json:"can_uninstall_agents"`
 	CanUpdateAgents             bool       `gorm:"column:can_update_agents" json:"can_update_agents"`
 	CanEditAgent                bool       `gorm:"column:can_edit_agent" json:"can_edit_agent"`
@@ -52,7 +58,9 @@ type Role struct {
 	CanListClients              bool       `gorm:"column:can_list_clients" json:"can_list_clients"`
 	CanManageClients            bool       `gorm:"column:can_manage_clients" json:"can_manage_clients"`
 	CanListSites                bool       `gorm:"column:can_list_sites" json:"can_list_sites"`
+	CanRestoreBackups           bool       `gorm:"column:can_restore_backups" json:"can_restore_backups"`
 	CanManageSites              bool       `gorm:"column:can_manage_sites" json:"can_manage_sites"`
+	CanManageTickets            bool       `gorm:"column:can_manage_tickets" json:"can_manage_tickets"`
 	CanListDeployments          bool       `gorm:"column:can_list_deployments" json:"can_list_deployments"`
 	CanManageDeployments        bool       `gorm:"column:can_manage_deployments" json:"can_manage_deployments"`
 	CanListAutomationPolicies   bool       `gorm:"column:can_list_automation_policies" json:"can_list_automation_policies"`
@@ -88,6 +96,14 @@ func (Role) TableName() string { return "accounts_role" }
 
 func (r *Role) Allows(permission string) bool {
 	switch permission {
+	case "can_mcp_run_commands":
+		return r.CanMCPRunCommands
+	case "can_mcp_run_scripts":
+		return r.CanMCPRunScripts
+	case "can_use_mcp":
+		return r.CanUseMCP
+	case "can_write_mcp":
+		return r.CanWriteMCP
 	case "can_view_mdm":
 		return r.CanViewMDM
 	case "can_manage_mdm":
@@ -98,6 +114,10 @@ func (r *Role) Allows(permission string) bool {
 		return r.CanListAgents
 	case "can_use_mesh":
 		return r.CanUseMesh
+	case "can_remote_input":
+		return r.CanUseMesh && (r.CanRemoteInput == nil || *r.CanRemoteInput)
+	case "can_remote_clipboard":
+		return r.CanUseMesh && (r.CanRemoteClipboard == nil || *r.CanRemoteClipboard)
 	case "can_uninstall_agents":
 		return r.CanUninstallAgents
 	case "can_update_agents":
@@ -170,8 +190,12 @@ func (r *Role) Allows(permission string) bool {
 		return r.CanManageClients
 	case "can_list_sites":
 		return r.CanListSites
+	case "can_restore_backups":
+		return r.CanRestoreBackups
 	case "can_manage_sites":
 		return r.CanManageSites
+	case "can_manage_tickets":
+		return r.CanManageTickets
 	case "can_list_deployments":
 		return r.CanListDeployments
 	case "can_manage_deployments":
