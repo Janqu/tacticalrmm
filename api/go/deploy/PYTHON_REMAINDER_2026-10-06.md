@@ -1,5 +1,8 @@
 # Verbleibendes Python — 06.10.2026
 
+Überholt für den Produktionsbetrieb: [Abschluss und Live-Nachweise vom
+28.10.2026](PYTHON_RETIREMENT_2026-10-28.md). Die folgenden Angaben sind historisch.
+
 ## Fortschreibung 14.10.2026
 
 Der lokale Pflichtpfad ist Python-frei: GitHub-CI, Release-Images, Compose-Test,
@@ -30,7 +33,7 @@ keine erneute Bestätigung aktiver Dienste und keine Produktionsänderung heute.
 | Produktionsdienste | Zuletzt Django/uWSGI (`rmm`), ASGI (`daphne`), Celery und Celery Beat aktiv | SSH-Zugang wiederherstellen; Go-Jobs trocken prüfen, Python-Warteschlangen prüfen und Zuständigkeit kontrolliert übergeben |
 | Freies altes Reporting | Jinja/ORM/Plotly/WeasyPrint bleiben 501; geprüfter Monats-PDF-Adapter liegt in `api/go` (`legacy-reports`, Migration 031) | Binary unter `/opt/rmm-go-trial/legacy-reports` ablegen, Timer über `native-schedules.sh` nach Celery-Drain aktivieren; weitere Vorlagen nur mit Fingerprint-Review |
 | SNMP auf Geräten | API provisioniert native Launcher statt Python; Polling/`--dump`/`--scan` sind Go. Binary muss im Agent-ProgramDir liegen; Sites nach Auslieferung neu reparieren | Binary aus `build-agents` neben den Agent legen, Poller reparieren, Messwerte prüfen |
-| Entwicklungswerkzeuge | 106 Python-Dateien unter `api/go/tools/` | Vergleichstests und Testhelfer bedarfsweise migrieren; keine Voraussetzung für den Go-API-Prozess |
+| Entwicklungswerkzeuge | 103 Python-Dateien unter `api/go/tools/` | Vergleichstests und Testhelfer bedarfsweise migrieren; keine Voraussetzung für den Go-API-Prozess |
 | Alter Django-Quellbaum | Referenz, Vergleichstests und Rückfalloption | Bis zur vollständigen Betriebsübergabe aufbewahren |
 | Kundenskripte | Frei gewählte Python-Skripte auf Zielgeräten | Unabhängig von der Backend-Migration behandeln |
 

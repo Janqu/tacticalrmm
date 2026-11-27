@@ -238,8 +238,8 @@ class GetUpdateDeleteAlertTemplate(APIView):
         resolved_action_type = request.data.get(
             "resolved_action_type", alert_template.resolved_action_type
         )
-        if action_type == (
-            AlertTemplateActionType.SERVER
+        if (
+            action_type == AlertTemplateActionType.SERVER
             or resolved_action_type == AlertTemplateActionType.SERVER
         ) and not RunServerScriptPerms().has_permission(request, self):
             raise PermissionDenied()

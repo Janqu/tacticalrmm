@@ -107,7 +107,7 @@ def run(seed, go_request, redis_url):
                 "permissions": {f.name: getattr(role, f.name) for f in Role._meta.fields if f.get_internal_type()=="BooleanField"},
                 "sites": sorted(role.can_view_sites.values_list("id", flat=True)),
                 "clients": sorted(role.can_view_clients.values_list("id", flat=True)),
-                "store_matches": GlobalKVStore.objects.filter(name="snmp_api_key_"+key.name.removeprefix("snmp-probe-"), value=key.key).exists(),
+                "store_matches": any(key.key in (value, "sha256:" + hashlib.sha256(value.encode()).hexdigest()) for value in GlobalKVStore.objects.filter(name="snmp_api_key_"+key.name.removeprefix("snmp-probe-")).values_list("value", flat=True)),
                 "expired": bool(key.expiration and key.expiration <= timezone.now()),
             })
         return {"scripts": [(s.name, s.shell, s.default_timeout, hashlib.sha256(s.script_body.encode()).hexdigest()) for s in scripts], "tasks": tasks, "credentials": credentials}
@@ -168,7 +168,8 @@ def run(seed, go_request, redis_url):
             state = projection()
             assert state["scripts"][0][3] == script_digest
             key = APIKey.objects.get(name="snmp-probe-1")
-            assert len(key.key) == 32 and key.key.isascii() and key.key.isalnum()
+            secret = GlobalKVStore.objects.get(name="snmp_api_key_1").value
+            assert len(secret) == 32 and key.key == "sha256:" + hashlib.sha256(secret.encode()).hexdigest()
             assert not key.user.has_usable_password() and key.user.block_dashboard_login
             assert TaskResult.objects.filter(task_id=before_ids[0]).count() <= 1
             args = AutomatedTask.objects.get().actions[0]["script_args"]
@@ -179,7 +180,7 @@ def run(seed, go_request, redis_url):
             assert go_request("POST", f"{base}/sites/51/probe/", {}, user_id=1)[0] == 200
             other = APIKey.objects.get(name="snmp-probe-51")
             assert other.key != key.key and other.user_id != key.user_id
-            assert go_request("GET", f"{base}/probe/go-snmp-provision-foreign-003/devices/", headers={"X-API-KEY":key.key})[0] == 403
+            assert go_request("GET", f"{base}/probe/go-snmp-provision-foreign-003/devices/", headers={"X-API-KEY":secret})[0] == 403
             count += 3
             setup()
             with ThreadPoolExecutor(max_workers=8) as pool:

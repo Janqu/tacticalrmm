@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )

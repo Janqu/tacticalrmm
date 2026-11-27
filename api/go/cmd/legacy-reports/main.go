@@ -6,8 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
-	"github.com/amidaware/tacticalrmm/api/go/internal/httpapi"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 	"os"
 	"time"
 )

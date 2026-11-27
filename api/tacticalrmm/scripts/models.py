@@ -7,8 +7,8 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.fields import CharField, TextField
 
-from logs.models import BaseAuditModel
-from tacticalrmm.constants import ScriptShell, ScriptType
+from logs.models import BaseAuditModel, DebugLog
+from tacticalrmm.constants import DebugLogType, ScriptShell, ScriptType
 from tacticalrmm.utils import replace_arg_db_values
 
 
@@ -221,6 +221,13 @@ class Script(BaseAuditModel):
                     shell=shell,
                     quotes=shell != ScriptShell.CMD,
                 )
+                # cmd args are unquoted: a field value must not add operators or redirections
+                if shell == ScriptShell.CMD and any(c in value for c in '&|<>^%!"\r\n'):
+                    DebugLog.error(
+                        log_type=DebugLogType.SCRIPTING,
+                        message=f"Refused value for: {string}. cmd arguments cannot contain shell metacharacters",
+                    )
+                    value = ""
 
                 if value:
                     try:

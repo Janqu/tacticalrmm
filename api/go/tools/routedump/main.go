@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/httpapi"
+	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 )
 
 func main() {

@@ -12,8 +12,8 @@ import (
 	"html/template"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/jobs"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mailer"
+	"github.com/Janqu/qdt-rmm-go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"github.com/go-pdf/fpdf"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"

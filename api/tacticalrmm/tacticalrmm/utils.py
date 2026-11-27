@@ -327,6 +327,12 @@ def get_db_value(
 
     # value is in the global keystore and replace value
     if props[0] == "global" and len(props) == 2:
+        # per-site SNMP probe credential: only resolves for an agent/site at that site
+        if props[1].startswith("snmp_api_key_"):
+            model = instance._meta.model_name if instance is not None else None
+            site_id = {"agent": getattr(instance, "site_id", None), "site": getattr(instance, "pk", None)}.get(model)
+            if site_id is None or props[1] != f"snmp_api_key_{site_id}":
+                return None
         try:
             return GlobalKVStore.objects.get(name=props[1]).value
         except GlobalKVStore.DoesNotExist:
@@ -408,8 +414,10 @@ def replace_arg_db_values(
 
     # format args for str
     if isinstance(value, str):
-        if shell == ScriptShell.POWERSHELL and "'" in value:
-            value = value.replace("'", "''")
+        if shell == ScriptShell.POWERSHELL:
+            # PowerShell also closes single-quoted strings on U+2018-U+201B
+            for q in ("'", "\u2018", "\u2019", "\u201a", "\u201b"):
+                value = value.replace(q, q + q)
 
         return f"'{value}'" if quotes else value
 

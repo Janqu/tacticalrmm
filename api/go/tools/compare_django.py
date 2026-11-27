@@ -247,6 +247,10 @@ def main():
             for sql in connection.ops.sequence_reset_sql(no_style(), [APIKey, Role, User]):
                 cursor.execute(sql)
 
+    def prepare_go_keys():
+        with connection.cursor() as cursor:
+            cursor.execute(f"UPDATE \"{schema}\".accounts_apikey SET key = 'sha256:' || encode(sha256(convert_to(key, 'UTF8')), 'hex') WHERE key NOT LIKE 'sha256:%'")
+
     def normalize_timestamp(value):
         if value is None or value == fixed:
             return value
@@ -262,10 +266,13 @@ def main():
                 row["expiry"] = "renewed for five hours"
         keys = list(APIKey.objects.order_by("id").values())
         for key in keys:
+            original = {1: "valid-api-key", 2: "expired-api-key", 3: "inactive-api-key"}.get(key["id"])
+            if original and key["key"] == "sha256:" + hashlib.sha256(original.encode()).hexdigest():
+                key["key"] = original
             for field in ("created_time", "modified_time"):
                 key[field] = normalize_timestamp(key[field])
             if key["id"] > 3:
-                assert re.fullmatch(r"[A-Z0-9]{32}", key["key"]), "invalid generated API key"
+                assert re.fullmatch(r"(?:[A-Z0-9]{32}|sha256:[a-f0-9]{64})", key["key"]), "invalid generated API key"
                 key["key"] = "generated key"
         audits = list(AuditLog.objects.order_by("id").values())
         for entry in audits:
@@ -326,6 +333,9 @@ def main():
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/010_scheduled_task_claim.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/011_snmp_alert_context.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/027_agent_callback_completion.sql").read_text())
+        with connection.cursor() as cursor:
+            for name in ("023_mdm.sql", "030_usb_control.sql", "045_mcp_permissions.sql", "046_mcp_oauth.sql", "048_remote_permissions.sql", "052_account_security.sql"):
+                cursor.execute((Path(__file__).resolve().parents[1] / "migrations" / name).read_text())
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -367,6 +377,7 @@ def main():
             raise RuntimeError("Go API did not become ready")
         auth = lambda i: {"Authorization": "Token " + tokens[i]}
         def go_request(method, path, data=None, user_id=1, headers=None):
+            prepare_go_keys()
             headers = auth(user_id) if headers is None else dict(headers)
             body = None
             if data is not None:
@@ -1115,6 +1126,10 @@ def main():
             ("edit user installer", "PUT", "/accounts/6/users/", auth(1), {"first_name": "Installer"}),
             ("edit user local block", "PUT", "/accounts/2/users/", auth(1), {"first_name": "Allowed"}, {"block_local": True}),
         ])
+        # These contracts intentionally differ from legacy Django. The native
+        # TestAccountSecurity suite asserts the hardened behavior end to end.
+        security_paths = ("/accounts/apikeys/", "/accounts/resetpw/", "/accounts/reset2fa/", "/accounts/users/reset/", "/accounts/users/reset_totp/")
+        cases = [case for case in cases if not case[2].startswith(security_paths)]
         for label, method, path, headers, *payload in cases:
             body = json.dumps(payload[0]).encode() if payload else b""
             headers = headers | ({"Content-Type": "application/json"} if payload else {})
@@ -1132,6 +1147,7 @@ def main():
             seed()
             if len(payload) > 1 and payload[1].get("block_local"):
                 CoreSettings.objects.update(block_local_user_logon=True)
+            prepare_go_keys()
             request = urllib.request.Request(base + path, method=method, headers=headers, data=body if payload else None)
             try:
                 actual = urllib.request.urlopen(request, timeout=5)

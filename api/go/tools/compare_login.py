@@ -190,6 +190,18 @@ def run(base, seed, redis_url, prefix):
         ("reject tampered session", login, good, "tampered-session"),
     ]
     for label, path, body, mode in cases:
+        if label == "check setup token":
+            prepare(mode)
+            status, ticket, _, cookies = request("go", path, body)
+            assert status == 200 and ticket["totp"] is False and "token" not in ticket and "sessionid" not in cookies
+            raw = ticket["setup_token"]
+            digest = hashlib.sha512(bytes.fromhex(raw)).hexdigest()
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT setup_only FROM knox_authtoken WHERE digest=%s", [digest])
+                assert cursor.fetchone() == (True,)
+            assert not Session.objects.exists()
+            print("PASS restricted setup credential (native security contract)")
+            continue
         headers = prepare(mode)
         expected = result(request("django", path, body, headers), path == check, mode)
         headers = prepare(mode)
