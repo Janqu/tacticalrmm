@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"golang.org/x/net/websocket"
@@ -144,8 +144,54 @@ func (w *wsConn) receive() (map[string]json.RawMessage, bool, error) {
 }
 
 type cmdSession struct {
-	agentID string
-	record  func(context.Context, streamCommand) (int64, error)
+	agentID  string
+	record   func(context.Context, streamCommand) (int64, error)
+	validate func(context.Context) error
+}
+
+func (s *Server) agentSessionValidator(c fiber.Ctx, id, permission string) func(context.Context) error {
+	token := strings.Clone(c.Query("access_token"))
+	return func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		p, err := s.Auth.Authenticate(ctx, "Token "+token, "", true)
+		if err != nil {
+			return err
+		}
+		if p.User.BlockDashboardLogin || p.User.IsInstallerUser || !p.Can(permission) {
+			return errForbidden()
+		}
+		return s.hasPermOnAgentFor(ctx, p, id)
+	}
+}
+
+// Idle shells must also close after a reset, without waiting for another frame.
+func watchWSAuthorization(w *wsConn, validate func(context.Context) error) func() {
+	if validate == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				check, finish := context.WithTimeout(ctx, 5*time.Second)
+				err := validate(check)
+				finish()
+				if err != nil {
+					w.ws.Close()
+					return
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 func (s *Server) agentCmdWS(c fiber.Ctx, origins []string) error {
@@ -191,7 +237,7 @@ func (s *Server) agentCmdWS(c fiber.Ctx, origins []string) error {
 		})
 	}
 	username, ip := p.User.Username, c.IP()
-	sess := cmdSession{agentID: id, record: func(ctx context.Context, cmd streamCommand) (int64, error) {
+	sess := cmdSession{agentID: id, validate: s.agentSessionValidator(c, id, "can_send_cmd"), record: func(ctx context.Context, cmd streamCommand) (int64, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		var historyID int64
@@ -215,6 +261,8 @@ func (s *Server) agentCmdWS(c fiber.Ctx, origins []string) error {
 }
 
 func (s *Server) cmdSession(w *wsConn, sess cmdSession) {
+	stop := watchWSAuthorization(w, sess.validate)
+	defer stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() {
@@ -227,6 +275,9 @@ func (s *Server) cmdSession(w *wsConn, sess cmdSession) {
 		content, ok, err := w.receive()
 		if err != nil || !ok {
 			return // Channels drops the connection on undecodable JSON.
+		}
+		if sess.validate != nil && sess.validate(ctx) != nil {
+			return
 		}
 		cmd, err := parseStreamCommand(content)
 		if err != nil {

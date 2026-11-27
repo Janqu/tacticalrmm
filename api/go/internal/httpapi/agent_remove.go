@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -94,6 +94,8 @@ func agentRemovalAllowed(tx *gorm.DB, pk int64) error {
 func (s *Server) ProcessAgentRemovals(ctx context.Context) (bool, error) {
 	processed := false
 	err := s.DB.WithContext(ctx).Connection(func(db *gorm.DB) (runErr error) {
+		// Keep statements independent while retaining the connection for the advisory lock.
+		db = db.Session(&gorm.Session{NewDB: true})
 		const lockID int64 = 0x514454524d4f5645
 		var locked bool
 		if err := db.Raw("SELECT pg_try_advisory_lock(?)", lockID).Scan(&locked).Error; err != nil {
@@ -200,10 +202,8 @@ func finishAgentRemoval(tx *gorm.DB, job agentRemoval) error {
 	if err := agentRemovalAllowed(tx, job.AgentPK); err != nil {
 		return err
 	}
-	for _, statement := range agentDeleteStatements {
-		if err := tx.Exec(statement, map[string]any{"a": job.AgentPK}).Error; err != nil {
-			return err
-		}
+	if err := deleteAgentRelations(tx, job.AgentPK); err != nil {
+		return err
 	}
 	if err := tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error; err != nil {
 		return err

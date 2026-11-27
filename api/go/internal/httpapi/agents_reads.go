@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -477,6 +477,16 @@ func (s *Server) agentHistory(v2 bool) fiber.Handler {
 		if err != nil {
 			return err
 		}
+		search, _ := lastQuery(c, "search")
+		if len(search) > 1024 || !utf8.ValidString(search) || utf8.RuneCountInString(search) > 256 || strings.ContainsRune(search, 0) {
+			return validationError{"search": {"Enter at most 256 characters of valid search text."}}
+		}
+		if search = strings.TrimSpace(search); search != "" {
+			// Treat SQL wildcard characters literally. Filtering precedes both
+			// counting and pagination and retains the role/agent scope above.
+			pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search) + "%"
+			query = query.Where("(h.type ILIKE ? OR h.command ILIKE ? OR h.username ILIKE ? OR sc.name ILIKE ?)", pattern, pattern, pattern, pattern)
+		}
 		var count int64
 		if err := query.Count(&count).Error; err != nil {
 			return err
@@ -523,11 +533,15 @@ func historyOrder(c fiber.Ctx) (string, error) {
 	default:
 		return "h.time DESC, h.id DESC", nil
 	}
+	column := "h." + name
+	if name == "command" {
+		column = "CASE WHEN h.type = 'script_run' THEN sc.name ELSE h.command END"
+	}
 	switch ordering {
 	case name:
-		return "h." + name + ", h.id DESC", nil
+		return column + ", h.id DESC", nil
 	case "-" + name:
-		return "h." + name + " DESC, h.id DESC", nil
+		return column + " DESC, h.id DESC", nil
 	}
 	return "", errors.New("invalid order_by arguments") // Django raises FieldError
 }

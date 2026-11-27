@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/ugorji/go/codec"
 	"gorm.io/gorm"
@@ -95,6 +95,12 @@ func bulkPeer(t *testing.T) (string, <-chan map[string]any) {
 						if len(parts) == 4 {
 							replySubject := parts[2]
 							sid := subs[replySubject]
+							for subject, candidate := range subs {
+								if strings.HasSuffix(subject, ".*") && strings.HasPrefix(replySubject, strings.TrimSuffix(subject, "*")) {
+									sid = candidate
+									break
+								}
+							}
 							if sid == "" {
 								return
 							}
@@ -204,7 +210,7 @@ func newBulkFixture(t *testing.T) bulkFixture {
 	f.exec(`ALTER TABLE clients_site ADD COLUMN name text`)
 	f.exec(`INSERT INTO clients_client VALUES (1,'Acme')`)
 	f.exec(`UPDATE clients_site SET name='Site '||id`)
-	f.exec(`INSERT INTO agents_agent VALUES (21,?,'win-host',11,'windows','2.0.0','server',false,?, 'amd64'),(23,?,'lin-host',11,'linux','2.0.0','workstation',false,?,'arm64'),(22,?,'hidden-host',12,'windows','2.0.0','server',false,NULL,'amd64')`,
+	f.exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,plat,version,monitoring_type,maintenance_mode,mesh_node_id,goarch) VALUES (21,?,'win-host',11,'windows','2.0.0','server',false,?, 'amd64'),(23,?,'lin-host',11,'linux','2.0.0','workstation',false,?,'arm64'),(22,?,'hidden-host',12,'windows','2.0.0','server',false,NULL,'amd64')`,
 		bulkVisibleWin, strings.Repeat("ab", 48), bulkVisibleLinux, strings.Repeat("cd", 48), bulkHidden)
 	f.exec(`CREATE TABLE agents_agenthistory (id bigserial PRIMARY KEY, agent_id bigint, time timestamptz, type text, command text, username text, script_id bigint, custom_field_id bigint, collector_all_output boolean, save_to_agent_note boolean)`)
 	f.exec(`CREATE TABLE scripts_script (id bigint PRIMARY KEY, name text, shell text, script_body text, run_as_user boolean)`)
@@ -219,7 +225,7 @@ func newBulkFixture(t *testing.T) bulkFixture {
 	for _, row := range []any{
 		&accounts.Role{ID: roleID, CanRunBulk: true, CanEditAgent: true, CanRecoverAgents: true, CanUseMesh: true},
 		&accounts.User{ID: 9, Username: "bulk-test", RoleID: &roleID, IsActive: true},
-		&accounts.APIKey{ID: 1, UserID: 9, Key: "bulk-test-key"},
+		&accounts.APIKey{ID: 1, UserID: 9, Key: accounts.HashAPIKey("bulk-test-key")},
 	} {
 		if err := tx.Create(row).Error; err != nil {
 			t.Fatal(err)

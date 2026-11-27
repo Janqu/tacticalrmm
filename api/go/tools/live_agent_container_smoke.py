@@ -64,8 +64,7 @@ def check_cycle(container, agent_pk):
 
 
 def main():
-    env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
-    token = request("POST", "/api/v2/checkcreds/", payload={"username": env["ROOT_USER"].strip("\"'"), "password": env["BOOTSTRAP_ADMIN_PASSWORD"].strip("\"'")})["token"]
+    token = os.environ["QDT_SMOKE_TOKEN"]  # Supply a session obtained after confirmed MFA.
     print("PASS dashboard login", flush=True)
     installer = request("POST", "/api/agents/installer/", token, {"installMethod": "manual", "client": 1, "site": 1, "expires": 1, "agenttype": "workstation", "plat": "linux", "goarch": "arm64"})
     scoped = re.search(r"-auth (qdti1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", installer["cmd"]).group(1)
@@ -106,7 +105,7 @@ def main():
                 time.sleep(2)
             logs = docker("logs", "--tail=30", name, check=False)
             safe = logs.stdout + logs.stderr
-            for value in [token, scoped, agent["token"], env["BOOTSTRAP_ADMIN_PASSWORD"]]:
+            for value in [token, scoped, agent["token"]]:
                 safe = safe.replace(value, "[REDACTED]")
             print(safe)
             raise RuntimeError("actual agent ping/inventory did not complete")

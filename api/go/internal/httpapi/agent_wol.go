@@ -1,16 +1,17 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
+	"net"
 	"net/netip"
-	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -31,7 +32,7 @@ func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 	var agent struct {
 		Hostname, PublicIP string
 		SiteID             int64
-		WMIDetail          json.RawMessage
+		WMIDetail          json.RawMessage `gorm:"column:wmi_detail"`
 	}
 	db := s.DB.WithContext(c.Context())
 	if err := db.Table("agents_agent").Select("hostname,COALESCE(public_ip,'') AS public_ip,site_id,wmi_detail").Where("agent_id=?", id).Take(&agent).Error; err != nil {
@@ -43,25 +44,27 @@ func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
 	Hostname, PublicIP string
 	SiteID             int64
-	WMIDetail          json.RawMessage
+	WMIDetail          json.RawMessage `gorm:"column:wmi_detail"`
 }) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent messaging is not configured.")
 	}
-	mac, err := wolMAC(target.WMIDetail)
-	if err != nil {
+	targets := wolTargets(target.WMIDetail)
+	if len(targets) == 0 {
 		if err := s.auditNativeWOL(c, targetID, target.Hostname, map[string]any{"outcome": "target_inventory_missing"}); err != nil {
 			return err
 		}
 		return wolFailure(c, 400, "wol_target_inventory_missing", "Wake-on-LAN requires a current MAC address in agent inventory.")
 	}
-	broadcasts := wolBroadcasts(target.WMIDetail)
-	hasNetworkHints := len(broadcasts) > 0
+	hasNetworkHints := false
+	for _, target := range targets {
+		hasNetworkHints = hasNetworkHints || len(target.Broadcasts) > 0
+	}
 	var relays []wolRelay
 	if err := s.DB.WithContext(c.Context()).Table("agents_agent").
 		Select("agent_id,COALESCE(public_ip,'') AS public_ip,wmi_detail,remote_control,last_seen").
-		Where("site_id=? AND agent_id<>? AND last_seen IS NOT NULL AND last_seen >= ? - (offline_time * interval '1 minute')", target.SiteID, targetID, time.Now().UTC()).
-		Order("last_seen DESC").Limit(25).Find(&relays).Error; err != nil {
+		Where("site_id=? AND agent_id<>? AND last_seen IS NOT NULL AND last_seen >= CAST(? AS timestamptz) - (offline_time * interval '1 minute')", target.SiteID, targetID, time.Now().UTC()).
+		Order("last_seen DESC, agent_id").Find(&relays).Error; err != nil {
 		return err
 	}
 	discovered := len(relays)
@@ -83,23 +86,20 @@ func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
 	}); err != nil {
 		return err
 	}
-	missingLocalNetworks := 0
-	for _, relay := range relays {
-		reply, err := s.NATS.Request(c.Context(), relay.AgentID, map[string]any{"func": "wol_send", "payload": map[string]string{
-			"mac": mac, "broadcasts": strings.Join(broadcasts, ","),
-		}}, 3*time.Second)
-		if wolReplyConfirmed(reply, err) {
-			return c.JSON("Wake-on-LAN sent to " + target.Hostname)
+	dispatchedAfter := time.Now().UTC()
+	confirmed, missingLocalNetworks := dispatchWOLRequests(c.Context(), relays, targets, s.NATS.Request)
+	if confirmed > 0 {
+		message := "Wake-on-LAN sent to " + target.Hostname
+		if c.Query("observe") == "1" {
+			return c.JSON(fiber.Map{"message": message, "sent_after": dispatchedAfter})
 		}
-		if data, ok := reply.(map[string]any); err == nil && ok && data["error"] == "broadcast target required" {
-			missingLocalNetworks++
-		}
+		return c.JSON(message)
 	}
 	if s.Logger != nil {
 		s.Logger.Warn("Wake-on-LAN was not confirmed", "agent_id", targetID, "relays_contacted", len(relays), "target_network_hints", hasNetworkHints)
 	}
 	if !hasNetworkHints {
-		if missingLocalNetworks == len(relays) {
+		if missingLocalNetworks == len(relays)*len(targets) {
 			return wolFailure(c, 400, "wol_target_network_stale", "Neither target inventory nor eligible relays provide a usable IPv4 broadcast network.")
 		}
 		return wolFailure(c, 502, "wol_target_network_stale", "Wake-on-LAN relays could not confirm delivery and the target network inventory is stale or missing.")
@@ -107,9 +107,39 @@ func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
 	return wolFailure(c, 502, "wol_unconfirmed", "Wake-on-LAN was sent to eligible relays but none confirmed delivery.")
 }
 
+// A successful UDP write confirms sending only, so every selected relay is tried.
+func dispatchWOLRequests(ctx context.Context, relays []wolRelay, targets []wolTarget, request func(context.Context, string, map[string]any, time.Duration) (any, error)) (confirmed, missingNetworks int) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, relay := range relays {
+		wg.Go(func() {
+			for _, target := range targets {
+				if ctx.Err() != nil {
+					return
+				}
+				reply, err := request(ctx, relay.AgentID, map[string]any{"func": "wol_send", "payload": map[string]string{
+					"mac": target.MAC, "broadcasts": strings.Join(target.Broadcasts, ","),
+				}}, 3*time.Second)
+				mu.Lock()
+				if wolReplyConfirmed(reply, err) {
+					confirmed++
+				}
+				if data, ok := reply.(map[string]any); err == nil && ok && data["error"] == "broadcast target required" {
+					missingNetworks++
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return
+}
+
 type wolRelay struct {
 	AgentID, PublicIP string
-	WMIDetail         json.RawMessage
+	WMIDetail         json.RawMessage `gorm:"column:wmi_detail"`
 	RemoteControl     json.RawMessage
 	LastSeen          time.Time
 }
@@ -122,19 +152,27 @@ func prioritizeWOLRelays(relays []wolRelay, publicIP string, inventory json.RawM
 		}
 	}
 	relays = eligible
-	targetPrefix, hasPrefix := wolLANPrefix(inventory)
-	sort.SliceStable(relays, func(i, j int) bool {
-		score := func(relay wolRelay) int {
-			capability := wolRelayCapability(relay.RemoteControl) * 10
-			if publicIP != "" && relay.PublicIP == publicIP {
-				return capability + 2
+	targetPrefixes := wolLANPrefixes(inventory)
+	scores := make(map[string]int, len(relays))
+	score := func(relay wolRelay) int {
+		capability := wolRelayCapability(relay.RemoteControl)
+		for _, prefix := range wolLANPrefixes(relay.WMIDetail) {
+			for _, targetPrefix := range targetPrefixes {
+				if prefix == targetPrefix {
+					return capability + 100
+				}
 			}
-			if prefix, ok := wolLANPrefix(relay.WMIDetail); hasPrefix && ok && prefix == targetPrefix {
-				return capability + 1
-			}
-			return capability
 		}
-		return score(relays[i]) > score(relays[j])
+		if publicIP != "" && relay.PublicIP == publicIP {
+			return capability + 10
+		}
+		return capability
+	}
+	for _, relay := range relays {
+		scores[relay.AgentID] = score(relay)
+	}
+	sort.SliceStable(relays, func(i, j int) bool {
+		return scores[relays[i].AgentID] > scores[relays[j].AgentID]
 	})
 	if len(relays) > 5 {
 		relays = relays[:5]
@@ -142,8 +180,8 @@ func prioritizeWOLRelays(relays []wolRelay, publicIP string, inventory json.RawM
 	return relays
 }
 
-// 2 explicitly supports relay WOL, 1 is a compatibility fallback, 0 is
-// explicitly unavailable or advertises a capability list without wol_relay.
+// 2 explicitly supports relay WOL, 1 is a compatibility fallback, and 0
+// advertises an available remote-control capability list without wol_relay.
 func wolRelayCapability(raw json.RawMessage) int {
 	if len(raw) == 0 {
 		return 1
@@ -190,28 +228,50 @@ func wolReplyConfirmed(reply any, err error) bool {
 	return ok && sent > 0
 }
 
-var wolMACPattern = regexp.MustCompile(`(?i)^[0-9a-f]{2}([-:][0-9a-f]{2}){5}$`)
-
-func wolMAC(raw json.RawMessage) (string, error) {
-	var data map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &data) != nil {
-		return "", errors.New("missing inventory")
-	}
-	records := reportWMIRecords(data["network_config"])
-	for _, record := range records {
-		mac := strings.TrimSpace(pyStr(record["MACAddress"]))
-		if wolMACPattern.MatchString(mac) {
-			return mac, nil
-		}
-	}
-	return "", errors.New("missing mac")
+type wolTarget struct {
+	MAC        string
+	Broadcasts []string
 }
 
-func wolLANPrefix(raw json.RawMessage) (string, bool) {
+func wolTargets(raw json.RawMessage) []wolTarget {
+	var data map[string]any
+	if json.Unmarshal(raw, &data) != nil {
+		return nil
+	}
+	var targets []wolTarget
+	seen := make(map[string]int)
+	for _, record := range reportWMIRecords(data["network_config"]) {
+		mac, err := net.ParseMAC(strings.TrimSpace(pyStr(record["MACAddress"])))
+		if err != nil || len(mac) != 6 || mac[0]&1 != 0 || mac.String() == "00:00:00:00:00:00" {
+			continue
+		}
+		inventory, _ := json.Marshal(map[string]any{"network_config": []any{record}})
+		broadcasts := wolBroadcasts(inventory)
+		key := strings.ToUpper(mac.String())
+		if index, ok := seen[key]; ok {
+			for _, broadcast := range broadcasts {
+				found := false
+				for _, existing := range targets[index].Broadcasts {
+					found = found || existing == broadcast
+				}
+				if !found {
+					targets[index].Broadcasts = append(targets[index].Broadcasts, broadcast)
+				}
+			}
+			continue
+		}
+		seen[key] = len(targets)
+		targets = append(targets, wolTarget{MAC: key, Broadcasts: broadcasts})
+	}
+	return targets
+}
+
+func wolLANPrefixes(raw json.RawMessage) []netip.Prefix {
 	var data map[string]any
 	if len(raw) == 0 || json.Unmarshal(raw, &data) != nil {
-		return "", false
+		return nil
 	}
+	var prefixes []netip.Prefix
 	for _, record := range reportWMIRecords(data["network_config"]) {
 		ips := wolStringList(record["IPAddress"])
 		subnets := wolStringList(record["IPSubnet"])
@@ -220,17 +280,17 @@ func wolLANPrefix(raw json.RawMessage) (string, bool) {
 				continue
 			}
 			addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-			if err != nil || !addr.Is4() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
+			if err != nil || !addr.Is4() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
 				continue
 			}
 			bits, ok := wolIPv4MaskBits(strings.TrimSpace(subnets[i]))
 			if !ok {
 				continue
 			}
-			return netip.PrefixFrom(addr, bits).Masked().String(), true
+			prefixes = append(prefixes, netip.PrefixFrom(addr, bits).Masked())
 		}
 	}
-	return "", false
+	return prefixes
 }
 
 func wolBroadcasts(raw json.RawMessage) []string {
@@ -248,7 +308,7 @@ func wolBroadcasts(raw json.RawMessage) []string {
 			}
 			addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 			bits, ok := wolIPv4MaskBits(strings.TrimSpace(subnets[i]))
-			if err != nil || !addr.Is4() || !ok {
+			if err != nil || !addr.Is4() || !ok || addr.IsUnspecified() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
 				continue
 			}
 			bytes := addr.As4()
@@ -275,9 +335,7 @@ func wolStringList(value any) []string {
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {
-			if text := strings.TrimSpace(pyStr(item)); text != "" && text != "None" {
-				out = append(out, text)
-			}
+			out = append(out, strings.TrimSpace(pyStr(item)))
 		}
 		return out
 	default:
@@ -304,7 +362,7 @@ func wolIPv4MaskBits(mask string) (int, bool) {
 			}
 		}
 	}
-	if bits == 0 || bits == 32 {
+	if bits == 0 || bits >= 31 {
 		return 0, false
 	}
 	return bits, true

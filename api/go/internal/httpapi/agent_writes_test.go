@@ -14,13 +14,39 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func TestOfflineAgentRemovalWithoutPushTokensPostgres(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(fmt.Sprintf("queued=%v", queued), func(t *testing.T) {
+			f := newAgentWritesFixture(t)
+			f.exec("DROP TABLE agents_pushtoken CASCADE")
+			if err := f.tx.Create(&accounts.User{ID: 30, Username: "old-agent", AgentID: ptr(int64(21)), IsActive: true}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if queued {
+				err := finishAgentRemoval(f.tx, agentRemoval{AgentPK: 21, AgentID: writeVisible, Hostname: "win-host", RequestedBy: "scoped"})
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.call("DELETE", "/agents/"+writeVisible+"/?force=true", "scoped-key", "", 200)
+			}
+			if f.count("agents_agent", "id=21") != 0 || f.count("accounts_user", "id=30") != 0 {
+				t.Fatal("agent or agent credentials remain")
+			}
+			if f.count("agents_agent", "id IN (22,23)") != 2 || f.count("logs_auditlog", "action='delete'") != 1 {
+				t.Fatal("unrelated agents changed or deletion audit missing")
+			}
+		})
+	}
+}
 
 func TestUninstallScriptsMatchDjango(t *testing.T) {
 	for file, embedded := range map[string]string{"agent_linux.sh": linuxAgentScript, "mac_uninstall.sh": macUninstallScript} {
@@ -111,8 +137,8 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 		&accounts.Role{ID: roleID, Name: "Scoped", CanEditAgent: true, CanUninstallAgents: true, CanUseMesh: true},
 		&accounts.User{ID: 9, Username: "scoped", RoleID: &roleID, IsActive: true},
 		&accounts.User{ID: 10, Username: "admin", IsSuperuser: true, IsActive: true},
-		&accounts.APIKey{ID: 1, Name: "scoped", UserID: 9, Key: "scoped-key"},
-		&accounts.APIKey{ID: 2, Name: "admin", UserID: 10, Key: "admin-key"},
+		&accounts.APIKey{ID: 1, Name: "scoped", UserID: 9, Key: accounts.HashAPIKey("scoped-key")},
+		&accounts.APIKey{ID: 2, Name: "admin", UserID: 10, Key: accounts.HashAPIKey("admin-key")},
 	} {
 		if err := tx.Create(row).Error; err != nil {
 			t.Fatal(err)

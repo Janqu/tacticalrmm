@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -144,6 +144,14 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 		}
 		if _, err := loadOrg(tx, true, agent.Site, true); err != nil {
 			return err
+		}
+		if scope, ok := c.Locals("installerScope").(*installerScope); ok && scope.SetupGrant != "" {
+			if agent.Platform != "windows" || agent.GoArch != "amd64" {
+				return fiber.NewError(403, forbiddenMessage)
+			}
+			if err := consumeSetupGrant(tx, scope.SetupGrant, scope.User); err != nil {
+				return err
+			}
 		}
 		now, actor := time.Now().UTC(), principal(c).User.Username
 		if err := tx.Raw(`INSERT INTO agents_agent

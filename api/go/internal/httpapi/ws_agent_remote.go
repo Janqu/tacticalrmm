@@ -14,8 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -66,6 +66,8 @@ func (s *Server) newRemoteProxyTicketWithCredentials(agentID, hostname string, u
 }
 
 func (s *Server) storeRemoteSessionTicket(ticket remoteSessionTicket, now time.Time) (remoteSessionTicket, bool) {
+	// Tickets outlive Fiber's borrowed route parameter storage.
+	ticket.AgentID = strings.Clone(ticket.AgentID)
 	state := s.state()
 	state.remoteMu.Lock()
 	defer state.remoteMu.Unlock()
@@ -147,10 +149,17 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 	ip := strings.Clone(c.IP())
 	return wsUpgrade(c, origins, func(w *wsConn) {
 		username := p.User.Username
+		canInput, canClipboard := p.Can("can_remote_input"), p.Can("can_remote_clipboard")
 		s.remoteSession(w, remoteSession{
 			agentID: id, sessionID: ticket.ID,
+			authorize: func(permission string) bool {
+				return permission == "can_remote_input" && canInput || permission == "can_remote_clipboard" && canClipboard
+			},
 			validate: func(ctx context.Context) error {
-				_, err := s.remoteSessionPrincipal(ctx, ticket, time.Now())
+				current, err := s.remoteSessionPrincipal(ctx, ticket, time.Now())
+				if err == nil && (canInput && !current.Can("can_remote_input") || canClipboard && !current.Can("can_remote_clipboard")) {
+					return errForbidden()
+				}
 				return err
 			},
 			record: func(ctx context.Context) error {
@@ -158,14 +167,14 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 				defer cancel()
 				return audit.Write(s.DB.WithContext(ctx), audit.Entry{Username: username, Agent: &ticket.Hostname, AgentID: &id,
 					Action: "remote_session", ObjectType: "agent", Message: username + " initiated a remote session to " + ticket.Hostname + ".",
-					DebugInfo: map[string]any{"ip": ip, "transport": "go_agent"}})
+					DebugInfo: map[string]any{"ip": ip, "transport": "go_agent", "session_id": ticket.ID}})
 			},
 			recordAction: func(ctx context.Context, action string, metadata map[string]any) error {
 				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				return audit.Write(s.DB.WithContext(ctx), audit.Entry{Username: username, Agent: &ticket.Hostname, AgentID: &id,
 					Action: "remote_session_action", ObjectType: "agent", Message: username + " used " + action + " during a remote session to " + ticket.Hostname + ".",
-					AfterValue: metadata, DebugInfo: map[string]any{"ip": ip, "transport": "go_agent"}})
+					AfterValue: metadata, DebugInfo: map[string]any{"ip": ip, "transport": "go_agent", "session_id": ticket.ID}})
 			},
 		})
 	})
@@ -190,7 +199,7 @@ func (s *Server) remoteSessionPrincipal(ctx context.Context, ticket remoteSessio
 		return nil, errForbidden()
 	}
 	var token accounts.Token
-	if err := db.Where("digest = ? AND user_id = ? AND (expiry IS NULL OR expiry > ?)", ticket.TokenDigest, ticket.UserID, now.UTC()).First(&token).Error; err != nil {
+	if err := db.Where("digest = ? AND user_id = ? AND NOT setup_only AND (expiry IS NULL OR expiry > ?)", ticket.TokenDigest, ticket.UserID, now.UTC()).First(&token).Error; err != nil {
 		return nil, err
 	}
 	p.Token = &token
@@ -207,6 +216,9 @@ func (s *Server) remoteSessionPrincipal(ctx context.Context, ticket remoteSessio
 		}
 	}
 	if !p.Can("can_use_mesh") {
+		return nil, errForbidden()
+	}
+	if ticket.Kind == remoteSessionKindProxy && !remoteProxyPermissions(p, ticket.Protocol) {
 		return nil, errForbidden()
 	}
 	if err := s.hasPermOnAgentFor(ctx, p, ticket.AgentID); err != nil {
@@ -228,12 +240,29 @@ type remoteSession struct {
 	record             func(context.Context) error
 	recordAction       func(context.Context, string, map[string]any) error
 	validate           func(context.Context) error
+	authorize          func(string) bool
 	revalidateEvery    time.Duration
 }
 
 func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	ctx, cancel := context.WithTimeout(context.Background(), remoteSessionTTL)
 	defer cancel()
+	opened := time.Now()
+	var endReason atomic.Value
+	endReason.Store("connection_closed")
+	started := false
+	defer func() {
+		if !started {
+			return
+		}
+		reason := endReason.Load().(string)
+		if ctx.Err() == context.DeadlineExceeded {
+			reason = "session_expired"
+		}
+		auditCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		s.recordRemoteAction(auditCtx, session, "session_ended", map[string]any{"reason": reason, "duration_seconds": int64(time.Since(opened).Seconds())})
+	}()
 	go func() {
 		if session.validate == nil {
 			<-ctx.Done()
@@ -256,6 +285,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				err := session.validate(check)
 				done()
 				if err != nil {
+					endReason.Store("authorization_revoked")
 					cancel()
 					w.ws.Close()
 					return
@@ -290,6 +320,9 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		if frame["action"] == "clipboard" && !clipboardPull.CompareAndSwap(true, false) {
 			return // Clipboard crosses the trust boundary only after an explicit pull.
 		}
+		if frame["action"] == "end" {
+			endReason.Store("agent_ended")
+		}
 		if w.send(frame) != nil || frame["action"] == "end" {
 			w.ws.Close()
 		}
@@ -299,19 +332,93 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		return
 	}
 
-	started := false
+	var pingPending atomic.Bool
+	selectableSessions := map[int64]bool{}
 	for {
 		content, ok, err := w.receive()
 		if err != nil || !ok {
 			return
 		}
 		action := jsonString(content["action"])
+		permission := remoteActionPermission(action)
+		if action == "input" && remoteReleaseInput(content["event"]) {
+			// Releasing held keys remains safe after input permission is revoked.
+			permission = ""
+			content["event"] = json.RawMessage(`{"type":"release"}`)
+		}
+		if permission != "" && session.authorize != nil && !session.authorize(permission) {
+			endReason.Store("action_denied")
+			s.recordRemoteAction(ctx, session, "action_denied", map[string]any{"action": action})
+			w.send(fiber.Map{"action": "error", "code": "permission_denied", "message": "Your role does not allow this remote action."})
+			return
+		}
 		payload := map[string]string{"session_id": session.sessionID}
 		fn := ""
 		switch action {
+		case "ping":
+			nonce, valid := remoteInteger(content["nonce"], 0, 1<<53)
+			if valid && pingPending.CompareAndSwap(false, true) {
+				go func(nonce int64) {
+					defer pingPending.Store(false)
+					probeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+					defer done()
+					reply, probeErr := s.NATS.Request(probeCtx, session.agentID, map[string]any{"func": "ping"}, 5*time.Second)
+					if ctx.Err() != nil {
+						return
+					}
+					response := fiber.Map{"action": "pong", "nonce": nonce}
+					if probeErr != nil || reply != "pong" {
+						response["error"] = "agent_timeout"
+					}
+					w.send(response)
+				}(nonce)
+			}
+			continue
+		case "sessions":
+			if started {
+				continue
+			}
+			selectableSessions = map[int64]bool{}
+			if !s.recordRemoteAction(ctx, session, "sessions", nil) {
+				return
+			}
+			requestCtx, done := context.WithTimeout(ctx, 10*time.Second)
+			reply, requestErr := s.NATS.Request(requestCtx, session.agentID, map[string]any{"func": "remote_desktop_sessions"}, 10*time.Second)
+			done()
+			if requestErr != nil {
+				w.send(fiber.Map{"action": "error", "code": "sessions_unavailable", "message": "Windows session enumeration is unavailable; the agent may be offline or require an update."})
+				continue
+			}
+			frame, valid := remoteDesktopSessionsReply(reply)
+			if !valid {
+				w.send(fiber.Map{"action": "error", "code": "sessions_unavailable", "message": "The agent did not return a valid Windows session list."})
+				continue
+			}
+			for _, row := range frame["sessions"].([]fiber.Map) {
+				selectableSessions[row["id"].(int64)] = row["selectable"].(bool)
+			}
+			w.send(frame)
+			continue
 		case "start":
 			if started {
 				continue
+			}
+			if raw, exists := content["desktop_mode"]; exists {
+				mode := jsonString(raw)
+				if !validRemoteDesktopMode(mode) {
+					w.send(fiber.Map{"action": "error", "code": "invalid_desktop_mode", "message": "Invalid desktop mode."})
+					continue
+				}
+				if mode != "auto" {
+					check, done := context.WithTimeout(ctx, 5*time.Second)
+					reply, err := s.NATS.Request(check, session.agentID, map[string]any{"func": "remote_preflight", "payload": map[string]string{"desktop_mode": mode}}, 5*time.Second)
+					done()
+					if err != nil || !remotePreflightAllowsMode(reply, mode) {
+						w.send(fiber.Map{"action": "error", "code": "desktop_mode_unavailable", "message": "The selected desktop mode is unavailable; refresh the connection check or update the agent."})
+						continue
+					}
+				}
+				payload["desktop_mode"] = mode
 			}
 			width, height, dpr, valid := remoteDisplay(content)
 			if !valid {
@@ -329,13 +436,23 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				}
 				displays = requested
 			}
+			if raw, exists := content["windows_session_id"]; exists {
+				selected, valid := remoteInteger(raw, 1, 4294967294)
+				if !valid || !selectableSessions[selected] {
+					w.send(fiber.Map{"action": "error", "code": "invalid_session", "message": "Invalid Windows session selection."})
+					continue
+				}
+				if !s.recordRemoteAction(ctx, session, "start_session", map[string]any{"windows_session_id": selected}) {
+					return
+				}
+				payload["windows_session_id"] = strconv.FormatInt(selected, 10)
+			}
 			if session.record != nil {
 				if err := session.record(ctx); err != nil {
 					s.Logger.Error("remote session audit failed", "error_type", fmt.Sprintf("%T", err))
 					return
 				}
 			}
-			started = true
 			fn = "remote_session_start"
 			payload["mode"] = "control"
 			payload["width"] = strconv.FormatInt(width, 10)
@@ -355,13 +472,20 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				continue
 			}
 			fn, payload["event"] = "remote_session_input", string(encoded)
-		case "resize":
+		case "resize", "quality":
 			if !started {
 				continue
 			}
 			width, height, dpr, valid := remoteDisplay(content)
 			if !valid {
 				continue
+			}
+			if action == "quality" {
+				fps, valid := remoteInteger(content["fps"], 1, 30)
+				if !valid {
+					continue
+				}
+				payload["fps"] = strconv.FormatInt(fps, 10)
 			}
 			fn = "remote_session_resize"
 			payload["width"] = strconv.FormatInt(width, 10)
@@ -384,6 +508,13 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			name := jsonString(content["name"])
 			if !remoteShortcutAllowed(name) {
 				continue
+			}
+			if strings.HasPrefix(name, "windows_") {
+				requestID := jsonString(content["request_id"])
+				if _, err := uuid.Parse(requestID); err != nil {
+					continue
+				}
+				payload["request_id"] = requestID
 			}
 			if !s.recordRemoteAction(ctx, session, "shortcut", map[string]any{"name": name}) {
 				return
@@ -421,22 +552,57 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				continue
 			}
 		case "stop":
+			endReason.Store("user_stopped")
 			stop()
 			return
 		default:
 			w.send(fiber.Map{"action": "error", "code": "unknown_action", "message": "Unknown remote control action."})
 			continue
 		}
+		if fn == "remote_session_start" {
+			requestCtx, done := context.WithTimeout(ctx, 45*time.Second)
+			reply, requestErr := s.NATS.Request(requestCtx, session.agentID, map[string]any{"func": fn, "payload": payload}, 45*time.Second)
+			done()
+			if requestErr != nil {
+				w.send(fiber.Map{"action": "error", "code": "start_unavailable", "message": "Agent startup was not acknowledged. Check agent connectivity and desktop-helper availability."})
+				return // uncertain startup must be stopped before another attempt
+			}
+			if failure := remoteStartFailure(reply, session.sessionID); failure != nil {
+				w.send(failure)
+				continue
+			}
+			started = true
+			continue
+		}
 		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
 		err = stream.Publish(pctx, session.agentID, map[string]any{"func": fn, "payload": payload})
 		pcancel()
 		if err != nil {
+			endReason.Store("transport_unavailable")
 			if fn == "remote_session_clipboard_get" {
 				clipboardPull.Store(false)
 			}
 			return
 		}
 	}
+}
+
+func remoteActionPermission(action string) string {
+	switch action {
+	case "input", "shortcut":
+		return "can_remote_input"
+	case "clipboard":
+		return "can_remote_clipboard"
+	default:
+		return ""
+	}
+}
+
+func remoteReleaseInput(raw json.RawMessage) bool {
+	var event struct {
+		Type string `json:"type"`
+	}
+	return len(raw) <= remoteMaxInputBytes && json.Unmarshal(raw, &event) == nil && event.Type == "release"
 }
 
 func (s *Server) recordRemoteAction(ctx context.Context, session remoteSession, action string, metadata map[string]any) bool {
@@ -454,7 +620,11 @@ func remoteShortcutAllowed(name string) bool {
 	switch name {
 	case "ctrl_shift_escape", "alt_tab", "alt_f4", "win_d", "win_r", "win_e", "win_l",
 		"ctrl_alt_end", "ctrl_alt_delete", "ctrl_c", "ctrl_v", "ctrl_x", "ctrl_a",
-		"ctrl_z", "ctrl_y", "ctrl_s":
+		"ctrl_z", "ctrl_y", "ctrl_s", "ctrl_f", "ctrl_p", "ctrl_tab", "ctrl_shift_tab", "alt_shift_tab",
+		"windows_task_manager", "windows_control_panel", "windows_registry_editor", "windows_device_manager",
+		"windows_event_viewer", "windows_services", "windows_computer_management", "windows_disk_management",
+		"windows_system_information", "windows_system_properties", "windows_network_connections",
+		"windows_programs_features", "windows_settings", "windows_file_explorer", "windows_resource_monitor":
 		return true
 	default:
 		return false
@@ -514,8 +684,35 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 		return nil, false
 	}
 	out := fiber.Map{"action": action}
+	if action == "status" || action == "error" {
+		if raw, exists := input["request_id"]; exists {
+			id, ok := raw.(string)
+			if _, err := uuid.Parse(id); !ok || err != nil {
+				return nil, false
+			}
+			out["request_id"] = id
+		}
+	}
 	switch action {
 	case "ready":
+		for _, key := range []string{"desktop_mode", "desktop_backend"} {
+			if value, exists := input[key]; exists {
+				text, valid := remoteSessionText(value, 64)
+				if !valid {
+					return nil, false
+				}
+				out[key] = text
+			}
+		}
+		if supported, ok := input["text_input"].(bool); ok && supported {
+			out["text_input"] = true
+		}
+		if supported, ok := input["windows_tools"].(bool); ok && supported {
+			out["windows_tools"] = true
+		}
+		if fps, valid := remoteNumber(input["max_fps"], 1, 30); valid {
+			out["max_fps"] = fps
+		}
 		monitors, selected, exists, valid := validRemoteMonitors(input)
 		if !valid {
 			return nil, false
@@ -647,4 +844,64 @@ func remoteNumber(value any, min, max int64) (int64, bool) {
 func boundedRemoteText(value any) (string, bool) {
 	text, ok := value.(string)
 	return text, ok && strings.TrimSpace(text) != "" && len(text) <= remoteMaxStatusLength
+}
+
+// Return only bounded, typed fields across the agent-to-browser trust boundary.
+func remoteDesktopSessionsReply(reply any) (fiber.Map, bool) {
+	input, ok := reply.(map[string]any)
+	if !ok || input["status"] != "ok" {
+		return nil, false
+	}
+	items, ok := input["sessions"].([]any)
+	if !ok || len(items) > 128 {
+		return nil, false
+	}
+	console, ok := remoteNumber(input["console_session_id"], 0, 4294967295)
+	if !ok {
+		return nil, false
+	}
+	rows := make([]fiber.Map, 0, len(items))
+	seen := map[int64]bool{}
+	for _, item := range items {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		id, idOK := remoteNumber(row["id"], 0, 4294967294)
+		user, userOK := remoteSessionText(row["username"], 256)
+		station, stationOK := remoteSessionText(row["station"], 256)
+		state, stateOK := remoteSessionText(row["state"], 64)
+		protocol, protocolOK := remoteSessionText(row["protocol"], 64)
+		selectable, selectableOK := row["selectable"].(bool)
+		if !idOK || seen[id] || !userOK || !stationOK || !stateOK || !protocolOK || !selectableOK || (id == 0 && selectable) {
+			return nil, false
+		}
+		seen[id] = true
+		rows = append(rows, fiber.Map{"id": id, "username": user, "station": station, "state": state, "protocol": protocol, "selectable": selectable})
+	}
+	return fiber.Map{"action": "sessions", "status": "ok", "sessions": rows, "console_session_id": console}, true
+}
+func remoteSessionText(raw any, max int) (string, bool) {
+	value, ok := raw.(string)
+	return value, ok && len(value) <= max && utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) < 0
+}
+func remoteStartFailure(reply any, sessionID string) fiber.Map {
+	row, ok := reply.(map[string]any)
+	if ok && row["status"] == "started" && row["session_id"] == sessionID {
+		return nil
+	}
+	code, message := "agent_start_failed", "The agent rejected remote desktop startup."
+	if ok {
+		if text, valid := remoteSessionText(row["message"], remoteMaxStatusLength); valid && strings.TrimSpace(text) != "" {
+			message = text
+		}
+		if text, valid := remoteSessionText(row["code"], 64); valid && strings.TrimSpace(text) != "" {
+			code = text
+		}
+		if row["status"] == "unsupported" {
+			code = "unsupported"
+			message = "Remote desktop is not supported by this agent."
+		}
+	}
+	return fiber.Map{"action": "error", "code": code, "message": message}
 }

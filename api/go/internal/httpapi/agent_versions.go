@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
 
 func (s *Server) registerAgentVersions(app *fiber.App) {
+	s.registerAgentRollout(app)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/agents/versions/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.agentVersions)
 	app.Post("/agents/update/", s.authenticate, require("can_update_agents"), s.agentUpdate)
 }
@@ -35,7 +36,8 @@ func (s *Server) agentVersions(c fiber.Ctx) error {
 	if err := agentScope(db, c).Select("a.id,a.hostname,a.agent_id,cl.name AS client,s.name AS site").Scan(&agents).Error; err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"versions": []string{s.LatestAgentVersion}, "agents": agents})
+	p := principal(c)
+	return c.JSON(fiber.Map{"versions": []string{s.LatestAgentVersion}, "agents": agents, "rollout_admin": p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser)})
 }
 
 type agentUpdateRequest struct {
@@ -54,7 +56,7 @@ type agentUpdateTarget struct {
 func (s *Server) agentUpdate(c fiber.Ctx) error {
 	var publish func(context.Context, string, map[string]any, time.Duration) error
 	if s.NATS != nil {
-		publish = s.NATS.Publish
+		publish = acknowledgedAgentUpdate{s.NATS}.Publish
 	}
 	return s.agentUpdateWithPublisher(c, publish, loadAgentUpdateManifest)
 }
@@ -74,7 +76,7 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 	if _, ok := agentUpdateVersion(version); !ok {
 		return fiber.NewError(503, "Invalid published agent version.")
 	}
-	queued, skipped := 0, 0
+	queued, skipped, deferred := 0, 0, 0
 	if len(in.AgentIDs) == 0 {
 		return c.JSON(fiber.Map{"queued": queued, "skipped": skipped})
 	}
@@ -95,6 +97,8 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 		return err
 	}
 	var hashes map[string]string
+	deliveryCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+	defer cancel()
 	for _, target := range targets {
 		if !agentUpdateOlder(target.Version, version) {
 			skipped++
@@ -114,7 +118,8 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 				return fiber.NewError(503, "Published agent checksums could not be verified. No update was dispatched for this agent.")
 			}
 		}
-		if hashes[name] == "" {
+		name, err = publishedAgentArtifact(hashes, version, target.Plat, target.GoArch, false)
+		if err != nil {
 			return fiber.NewError(503, "The published agent package has no verified checksum.")
 		}
 		payload := map[string]any{
@@ -132,6 +137,13 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 		}
 		claimed := false
 		if err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+			blocked, err := rolloutBlocksUpdates(tx)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				return fiber.NewError(409, "A protected rollout is active or paused. Use the rollout controls.")
+			}
 			agent, err := readRow(tx, "agents_agent", target.PK, true)
 			if err != nil {
 				return err
@@ -139,15 +151,19 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 			if !agentUpdateOlder(checkResultText(agent["version"]), version) {
 				return nil
 			}
-			var pending bool
-			if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM logs_pendingaction WHERE agent_id = ? AND action_type = 'agentupdate' AND status = 'pending')", target.PK).Scan(&pending).Error; err != nil {
-				return err
-			}
-			if pending {
+			if !agentUpdateOSCompatible(checkResultText(agent["plat"]), checkResultText(agent["operating_system"])) {
 				return nil
 			}
-			claimed = true
-			return tx.Exec("INSERT INTO logs_pendingaction (agent_id,entry_time,action_type,status,details) VALUES (?, ?, 'agentupdate', 'pending', ?::jsonb)", target.PK, time.Now().UTC(), string(details)).Error
+			now := time.Now().UTC()
+			pendingID, due, err := pendingAgentUpdateDue(tx, target.PK, now)
+			if err != nil {
+				return err
+			}
+			if !due {
+				return nil
+			}
+			claimed, err = claimAgentUpdate(tx, target.PK, pendingID, details, now)
+			return err
 		}); err != nil {
 			return err
 		}
@@ -155,13 +171,13 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 			skipped++
 			continue
 		}
-		if err := publish(c.Context(), target.AgentID, payload, 10*time.Second); err != nil {
-			// Preserve the pending action: publication may have reached the agent.
-			return fiber.NewError(503, "Update delivery could not be confirmed. Pending actions were retained; check their status before retrying.")
-		}
 		queued++
+		if deliveryCtx.Err() != nil || publish(deliveryCtx, target.AgentID, payload, 5*time.Second) != nil {
+			// All selected agents still get durable claims when one is unreachable.
+			deferred++
+		}
 	}
-	return c.JSON(fiber.Map{"queued": queued, "skipped": skipped})
+	return c.JSON(fiber.Map{"queued": queued, "skipped": skipped, "deferred": deferred})
 }
 
 var agentUpdateVersionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-qdt([0-9]+))?$`)

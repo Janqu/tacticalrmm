@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -54,6 +55,9 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := tx.Exec("ALTER TABLE accounts_role ADD COLUMN can_view_mdm boolean NOT NULL DEFAULT false, ADD COLUMN can_manage_mdm boolean NOT NULL DEFAULT false, ADD COLUMN can_manage_usb boolean NOT NULL DEFAULT false, ADD COLUMN can_remote_input boolean DEFAULT true, ADD COLUMN can_remote_clipboard boolean DEFAULT true").Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := tx.Create(&accounts.Role{ID: 7, Name: "Scoped", CanInstallAgents: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -70,11 +74,32 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 	}})
 	s.Login.SecretKey = strings.Repeat("test-secret-", 4)
 	s.AgentAPIURL = "http://localhost:8088"
-	s.AgentArtifactBaseURL = "http://localhost:8088/downloads"
+	s.LatestAgentVersion = "2.11.1-qdt16"
+	artifacts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/2.11.1-qdt16/manifest.json" {
+			fmt.Fprintf(w, `{"version":"2.11.1-qdt16","artifacts":[{"file":"qdt-rmm-agent-linux-amd64","sha256":"%s"}]}`, strings.Repeat("ab", 32))
+			return
+		}
+		if r.Method == http.MethodHead && r.URL.Path == "/2.11.1-qdt16/qdt-rmm-agent-linux-amd64" {
+			w.Header().Set("Content-Length", "128")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer artifacts.Close()
+	transport := http.DefaultTransport
+	http.DefaultTransport = artifacts.Client().Transport
+	defer func() { http.DefaultTransport = transport }()
+	s.AgentArtifactBaseURL = artifacts.URL + "/2.11.1-qdt16"
 	p.User.ID = 42
 	app.Post("/generate/", func(c fiber.Ctx) error { c.Locals("principal", p); return c.Next() }, require("can_install_agents"), s.agentInstaller)
-	for _, tc := range []struct{ site, client, status int }{{1, 1, 200}, {2, 1, 403}, {1, 2, 400}} {
-		payload := fmt.Sprintf(`{"installMethod":"manual","site":%d,"client":%d,"expires":1,"agenttype":"server","plat":"linux","goarch":"amd64"}`, tc.site, tc.client)
+	for _, tc := range []struct{ site, client, hours, status int }{
+		{1, 1, 1, 200}, {1, 1, 25, 200}, {1, 1, 168, 200}, {1, 1, 720, 200},
+		{1, 1, 0, 400}, {1, 1, -1, 400}, {1, 1, 721, 400},
+		{2, 1, 1, 403}, {1, 2, 1, 400},
+	} {
+		before := time.Now().Unix()
+		payload := fmt.Sprintf(`{"installMethod":"manual","site":%d,"client":%d,"expires":%d,"agenttype":"server","plat":"linux","goarch":"amd64"}`, tc.site, tc.client, tc.hours)
 		req := httptest.NewRequest("POST", "/generate/", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		res, err := app.Test(req)
@@ -88,12 +113,15 @@ func TestAgentEnrollmentPostgres(t *testing.T) {
 		}
 		if tc.status == 200 {
 			var output map[string]string
-			if json.Unmarshal(body, &output) != nil || !strings.Contains(output["cmd"], "-m installui") || strings.Contains(output["cmd"], "-auth") || output["token"] == "" || output["url"] != "http://localhost:8088/downloads/qdt-rmm-agent-linux-amd64" {
+			if json.Unmarshal(body, &output) != nil || !strings.Contains(output["cmd"], "-m installui") || strings.Contains(output["cmd"], "-auth") || output["token"] == "" || output["url"] != s.AgentArtifactBaseURL+"/qdt-rmm-agent-linux-amd64" {
 				t.Fatal("invalid installer response")
 			}
 			scope, err := verifyInstaller(output["token"], s.Login.SecretKey, time.Now())
 			if err != nil || scope.Site != 1 || scope.User != 42 {
 				t.Fatal("invalid generated scope")
+			}
+			if scope.Expires < before+int64(tc.hours)*3600 || scope.Expires > time.Now().Unix()+int64(tc.hours)*3600 {
+				t.Fatalf("installer did not retain requested validity of %d hours", tc.hours)
 			}
 		}
 	}

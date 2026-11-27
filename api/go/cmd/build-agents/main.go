@@ -2,6 +2,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +25,7 @@ var targets = [][2]string{
 
 type signingConfig struct {
 	tool, password, ca, timestamp string
+	crl, tsaCRL                   string
 	// Either a PKCS#12 file or a PKCS#11 token holds the key; a hardware
 	// token cannot be exported to a PFX.
 	pfx                     string
@@ -47,6 +53,7 @@ func (c *signingConfig) keyArgs() []string {
 type buildConfig struct {
 	signing   *signingConfig
 	windowsUI bool
+	version   string
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
@@ -58,6 +65,11 @@ func run(args []string, out io.Writer) int {
 	snmpModule := flags.String("snmp-module", "api/go", "Go module containing ./cmd/snmp-probe; empty disables probe builds")
 	output := flags.String("output", "docker/qdt-rmm/artifacts", "local artifact directory")
 	windowsUI := flags.Bool("windows-ui", false, "build Windows agent artifacts with the optional Fyne installer UI")
+	releaseVersion := flags.String("release-version", "", "build a complete signed immutable release, including Windows update packages")
+	innoCompiler := flags.String("inno-compiler", "iscc", "Inno Setup compiler executable (or executable wrapper)")
+	innoExtract := flags.String("innoextract", "innoextract", "Inno extractor executable for embedded client verification")
+	setupModule := flags.String("windows-setup-module", "", "build only the signed Easy Setup from this Go module (e.g. api/go)")
+	setupAPI := flags.String("setup-api", "https://api.q-dt.de", "HTTPS API origin pinned into Easy Setup")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -72,6 +84,19 @@ func run(args []string, out io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return 1
+	}
+	if *setupModule != "" {
+		if *releaseVersion != "" || *windowsUI {
+			fmt.Fprintln(out, "Easy Setup must be built separately from agent releases and Windows UI builds.")
+			return 2
+		}
+		manifest, err := buildWindowsSetup(*setupModule, *output, *setupAPI, signing)
+		if err != nil {
+			fmt.Fprintln(out, err)
+			return 1
+		}
+		fmt.Fprintln(out, "Signed and verified Easy Setup prepared:", manifest)
+		return 0
 	}
 	sourcePath, err := absolutePath(*source)
 	if err != nil {
@@ -108,6 +133,14 @@ func run(args []string, out io.Writer) int {
 		return 1
 	}
 	config := buildConfig{signing: signing, windowsUI: *windowsUI}
+	if *releaseVersion != "" {
+		config.version = *releaseVersion
+		if err := buildRelease(sourcePath, outputPath, snmpPath, *innoCompiler, *innoExtract, config, out); err != nil {
+			fmt.Fprintln(out, err)
+			return 1
+		}
+		return 0
+	}
 	if config.windowsUI {
 		for _, arch := range []string{"amd64", "386"} {
 			if _, err := windowsUICCompiler(arch); err != nil {
@@ -175,7 +208,8 @@ func loadSigningConfig() (*signingConfig, error) {
 	if err != nil {
 		return nil, errors.New("Windows signing requires osslsigncode on PATH")
 	}
-	config := &signingConfig{tool: tool, pfx: pfx, password: password, ca: os.Getenv("QDT_CODESIGN_CA_FILE")}
+	config := &signingConfig{tool: tool, pfx: pfx, password: password, ca: os.Getenv("QDT_CODESIGN_CA_FILE"),
+		crl: os.Getenv("QDT_CODESIGN_CRL_FILE"), tsaCRL: os.Getenv("QDT_CODESIGN_TSA_CRL_FILE")}
 	if token {
 		if err := config.loadToken(module, cert); err != nil {
 			return nil, err
@@ -190,6 +224,7 @@ func loadSigningConfig() (*signingConfig, error) {
 	}{
 		{"pfx", &config.pfx, true, false}, {"password", &config.password, true, false},
 		{"ca", &config.ca, false, false}, {"pkcs11 module", &config.module, false, false},
+		{"signing CRL", &config.crl, false, false}, {"timestamp CRL", &config.tsaCRL, false, false},
 		{"pkcs11 provider", &config.provider, false, true},
 		{"pkcs11 engine", &config.engine, false, true},
 	} {
@@ -276,12 +311,31 @@ func buildAgent(source, output, platform, arch string, config buildConfig) error
 	}
 	defer os.RemoveAll(tmp)
 	name := artifactName(platform, arch)
+	withSupport := platform == "windows" && hasSupportUI(source)
+	if withSupport {
+		cleanup, err := prepareSupportUI(source, tmp, arch, config.signing)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+	}
 	artifact := filepath.Join(tmp, name)
-	args := []string{"build", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", artifact}
+	ldflags := "-s -w"
+	if config.version != "" {
+		ldflags += " -X main.version=" + config.version
+	}
+	args := []string{"build", "-mod=readonly", "-trimpath", "-ldflags=" + ldflags, "-o", artifact}
 	cgo := "0"
+	tags := []string{}
+	if withSupport {
+		tags = append(tags, "supportui")
+	}
 	if config.windowsUI && platform == "windows" {
-		args = append(args, "-tags", "fyne")
+		tags = append(tags, "fyne")
 		cgo = "1"
+	}
+	if len(tags) > 0 {
+		args = append(args, "-tags", strings.Join(tags, ","))
 	}
 	args = append(args, ".")
 	cmd := exec.Command("go", args...)
@@ -299,19 +353,8 @@ func buildAgent(source, output, platform, arch string, config buildConfig) error
 	}
 	if config.signing != nil && platform == "windows" {
 		signed := filepath.Join(tmp, "signed-"+name)
-		// Never pass password contents in argv or expose signing-tool output.
-		sign := append([]string{"sign"}, config.signing.keyArgs()...)
-		sign = append(sign, "-readpass", config.signing.password,
-			"-h", "sha256", "-n", "QDT RMM Agent", "-ts", config.signing.timestamp, "-in", artifact, "-out", signed)
-		if err := exec.Command(config.signing.tool, sign...).Run(); err != nil {
-			return errors.New("Windows signing failed")
-		}
-		args := []string{"verify", "-in", signed}
-		if config.signing.ca != "" {
-			args = append(args, "-CAfile", config.signing.ca)
-		}
-		if err := exec.Command(config.signing.tool, args...).Run(); err != nil {
-			return errors.New("Windows signature verification failed")
+		if err := signWindowsArtifact(artifact, signed, config.signing); err != nil {
+			return err
 		}
 		artifact = signed
 	}
@@ -358,4 +401,299 @@ func buildSNMPProbe(module, output, platform, arch string) error {
 		return errors.New("cannot publish built artifact")
 	}
 	return nil
+}
+
+func signWindowsArtifact(input, output string, config *signingConfig) error {
+	// Never pass password contents in argv or expose signing-tool output.
+	args := append([]string{"sign"}, config.keyArgs()...)
+	args = append(args, "-readpass", config.password, "-h", "sha256", "-n", "QDT RMM Agent",
+		"-ts", config.timestamp, "-in", input, "-out", output)
+	if err := exec.Command(config.tool, args...).Run(); err != nil {
+		return errors.New("Windows signing failed")
+	}
+	return verifyWindowsSignature(output, config)
+}
+
+func verifyWindowsSignature(file string, config *signingConfig) error {
+	args := []string{"verify", "-in", file}
+	if config.ca != "" {
+		args = append(args, "-CAfile", config.ca)
+	}
+	if config.crl != "" {
+		args = append(args, "-CRLfile", config.crl)
+	}
+	if config.tsaCRL != "" {
+		args = append(args, "-TSA-CRLfile", config.tsaCRL)
+	}
+	if err := exec.Command(config.tool, args...).Run(); err != nil {
+		return errors.New("Windows signature verification failed")
+	}
+	return nil
+}
+
+type releaseArtifact struct {
+	File          string `json:"file"`
+	SHA256        string `json:"sha256"`
+	PayloadFile   string `json:"payload_file,omitempty"`
+	PayloadSHA256 string `json:"payload_sha256,omitempty"`
+}
+
+func releaseFileHash(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errors.New("release artifact is missing, empty, or not a regular file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func releaseNumericVersion(version string) (string, error) {
+	parts := regexp.MustCompile(`^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(?:-qdt([0-9]{1,5}))?$`).FindStringSubmatch(version)
+	if parts == nil {
+		return "", errors.New("release version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-qdtREVISION")
+	}
+	for i := 1; i < len(parts); i++ {
+		if parts[i] == "" {
+			parts[i] = "0"
+		}
+		n, _ := strconv.Atoi(parts[i])
+		if n > 65535 || strconv.Itoa(n) != parts[i] {
+			return "", errors.New("release version components must be canonical numbers from 0 through 65535")
+		}
+	}
+	return strings.Join(parts[1:], "."), nil
+}
+
+func buildRelease(source, output, snmp, compiler, extractor string, config buildConfig, out io.Writer) error {
+	numericVersion, err := releaseNumericVersion(config.version)
+	if err != nil {
+		return err
+	}
+	if config.signing == nil {
+		return errors.New("release builds require Windows signing configuration; unsigned local builds cannot produce a release")
+	}
+	for _, tool := range []string{compiler, extractor} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("release tool unavailable: %s", tool)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(source, "build", "setup.iss")); err != nil || !info.Mode().IsRegular() {
+		return errors.New("release source must contain build/setup.iss")
+	}
+	for _, path := range []string{source, output} {
+		if strings.ContainsAny(path, "\"\r\n") {
+			return errors.New("release paths cannot contain quotes or line breaks")
+		}
+	}
+	destination := filepath.Join(output, config.version)
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		return errors.New("release destination already exists or cannot be inspected; releases are immutable")
+	}
+	lock := filepath.Join(output, ".release-"+config.version+".lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		return errors.New("cannot acquire release build lock")
+	}
+	defer os.Remove(lock)
+	stage, err := os.MkdirTemp(output, ".release-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	manifest := struct {
+		Version   string            `json:"version"`
+		Artifacts []releaseArtifact `json:"artifacts"`
+	}{Version: config.version}
+	add := func(name string) (releaseArtifact, error) {
+		hash, err := releaseFileHash(filepath.Join(stage, name))
+		return releaseArtifact{File: name, SHA256: hash}, err
+	}
+	for _, target := range targets {
+		platform, arch := target[0], target[1]
+		fmt.Fprintf(out, "Building release client %s/%s\n", platform, arch)
+		if err := buildAgent(source, stage, platform, arch, config); err != nil {
+			return err
+		}
+		name := artifactName(platform, arch)
+		if platform == "windows" {
+			versioned := "qdt-rmm-agent-" + config.version + "-windows-" + arch + ".exe"
+			if err := os.Rename(filepath.Join(stage, name), filepath.Join(stage, versioned)); err != nil {
+				return err
+			}
+			name = versioned
+		}
+		client, err := add(name)
+		if err != nil {
+			return err
+		}
+		manifest.Artifacts = append(manifest.Artifacts, client)
+		if platform == "windows" {
+			update, err := buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor, client, config)
+			if err != nil {
+				return err
+			}
+			manifest.Artifacts = append(manifest.Artifacts, update)
+		}
+		if snmp != "" {
+			if err := buildSNMPProbe(snmp, stage, platform, arch); err != nil {
+				return err
+			}
+			name = snmpProbeArtifactName(platform, arch)
+			if platform == "windows" {
+				file := filepath.Join(stage, name)
+				if err := signWindowsArtifact(file, file+".signed", config.signing); err != nil {
+					return err
+				}
+				if err := os.Rename(file+".signed", file); err != nil {
+					return err
+				}
+			}
+			probe, err := add(name)
+			if err != nil {
+				return err
+			}
+			manifest.Artifacts = append(manifest.Artifacts, probe)
+		}
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "manifest.json"), append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		return errors.New("release destination appeared during build; refusing replacement")
+	}
+	if err := os.Chmod(stage, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, destination); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Complete signed release prepared: %s\nUpload and verify it before changing the active RMM version.\n", destination)
+	return nil
+}
+
+func buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor string, client releaseArtifact, config buildConfig) (releaseArtifact, error) {
+	var result releaseArtifact
+	work, err := os.MkdirTemp(filepath.Dir(stage), ".inno-*")
+	if err != nil {
+		return result, err
+	}
+	defer os.RemoveAll(work)
+	base := "tacticalagent-v" + config.version + "-windows-" + arch
+	args := []string{"/DAgentSource=" + filepath.Join(stage, client.File), "/DAgentVersion=" + config.version,
+		"/DAgentArch=" + arch, "/DVersionInfoVersion=" + numericVersion, "/DOutputDir=" + work, "/DOutputBaseFilename=" + base}
+	if hasSupportUI(source) {
+		args = append(args, "/DBundledSupportUI=1")
+	}
+	args = append(args, filepath.Join(source, "build", "setup.iss"))
+	if err := exec.Command(compiler, args...).Run(); err != nil {
+		return result, errors.New("Inno update packaging failed")
+	}
+	file := base + ".exe"
+	signed := filepath.Join(stage, file)
+	if err := signWindowsArtifact(filepath.Join(work, file), signed, config.signing); err != nil {
+		return result, err
+	}
+	extracted := filepath.Join(work, "extracted")
+	if err := exec.Command(extractor, "-e", "-t", "-s", "-d", extracted, signed).Run(); err != nil {
+		return result, errors.New("cannot verify/extract signed update package; check archive integrity and Inno/extractor format compatibility")
+	}
+	payloadHash, err := releaseFileHash(filepath.Join(extracted, "app", "tacticalrmm.exe"))
+	if err != nil || payloadHash != client.SHA256 {
+		return result, errors.New("update package does not contain the exact signed installation client")
+	}
+	// Check again after packaging so neither path can silently diverge.
+	currentHash, err := releaseFileHash(filepath.Join(stage, client.File))
+	if err != nil || currentHash != client.SHA256 {
+		return result, errors.New("installation client changed during update packaging")
+	}
+	hash, err := releaseFileHash(signed)
+	if err != nil {
+		return result, err
+	}
+	return releaseArtifact{File: file, SHA256: hash, PayloadFile: client.File, PayloadSHA256: client.SHA256}, nil
+}
+
+func buildWindowsSetup(module, output, api string, signing *signingConfig) (string, error) {
+	if signing == nil {
+		return "", errors.New("Easy Setup requires Windows signing configuration")
+	}
+	api = strings.TrimRight(api, "/")
+	u, err := url.Parse(api)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || api != "https://"+u.Host ||
+		strings.Trim(api, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-[]") != "" {
+		return "", errors.New("Easy Setup requires an HTTPS API origin without credentials, path, query or fragment")
+	}
+	module, err = absolutePath(module)
+	if err != nil {
+		return "", errors.New("cannot resolve Easy Setup module")
+	}
+	for _, file := range []string{"go.mod", "cmd/windows-setup/main_windows.go", "cmd/windows-setup/setup.go"} {
+		if info, err := os.Stat(filepath.Join(module, file)); err != nil || !info.Mode().IsRegular() {
+			return "", errors.New("Easy Setup module must contain go.mod and cmd/windows-setup sources")
+		}
+	}
+	output, err = absolutePath(output)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(output, 0755); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(output), ".setup-build-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	unsigned := filepath.Join(stage, "unsigned.exe")
+	signed := filepath.Join(stage, "QDT-Setup.exe")
+	command := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-ldflags=-s -w -X main.setupAPI="+api, "-o", unsigned, "./cmd/windows-setup")
+	command.Dir = module
+	command.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0")
+	if err := command.Run(); err != nil {
+		return "", errors.New("Easy Setup Go build failed; previous setup retained")
+	}
+	if err := signWindowsArtifact(unsigned, signed, signing); err != nil {
+		return "", err
+	}
+	if err := os.Remove(unsigned); err != nil {
+		return "", err
+	}
+	hash, err := releaseFileHash(signed)
+	if err != nil {
+		return "", err
+	}
+	destination := filepath.Join(output, "setup-"+hash)
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		return "", errors.New("Easy Setup destination already exists or cannot be checked; existing setup retained")
+	}
+	manifest, err := json.MarshalIndent(map[string]string{
+		"api": api, "WINDOWS_SETUP_FILE": filepath.Join(destination, "QDT-Setup.exe"), "WINDOWS_SETUP_SHA256": hash,
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "setup.json"), append(manifest, '\n'), 0644); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(signed, 0644); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(stage, 0755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(stage, destination); err != nil {
+		return "", errors.New("cannot publish Easy Setup; previous setup retained")
+	}
+	return filepath.Join(destination, "setup.json"), nil
 }

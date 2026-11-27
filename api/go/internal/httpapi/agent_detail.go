@@ -29,9 +29,10 @@ func (s *Server) agentDetail(c fiber.Ctx) error {
 		Client, SiteName, Plat, DefaultShell, DefaultShellCustom, TimeZone string
 		LastSeen                                                           *time.Time
 		OfflineTime, OverdueTime                                           int64
+		AlertTemplateID                                                    *int64
 	}
 	if err := db.Table("agents_agent a").Joins("JOIN clients_site s ON s.id=a.site_id JOIN clients_client cl ON cl.id=s.client_id").
-		Select("cl.name AS client,s.name AS site_name,a.plat,a.default_shell,a.default_shell_custom,a.time_zone,a.last_seen,a.offline_time,a.overdue_time").Where("a.id=?", pk).Take(&meta).Error; err != nil {
+		Select("cl.name AS client,s.name AS site_name,a.plat,a.default_shell,a.default_shell_custom,a.time_zone,a.last_seen,a.offline_time,a.overdue_time,a.alert_template_id").Where("a.id=?", pk).Take(&meta).Error; err != nil {
 		return err
 	}
 	var core struct {
@@ -96,12 +97,8 @@ func (s *Server) agentDetail(c fiber.Ctx) error {
 		return err
 	}
 	row["checks"] = checks[pk]
-	if row["alert_template_id"] != nil {
-		var templateID int64
-		if err := db.Table("agents_agent").Select("alert_template_id").Where("id=?", pk).Scan(&templateID).Error; err != nil {
-			return err
-		}
-		template, err := readRow(db, "alerts_alerttemplate", templateID, false)
+	if meta.AlertTemplateID != nil {
+		template, err := readRow(db, "alerts_alerttemplate", *meta.AlertTemplateID, false)
 		if err != nil {
 			return err
 		}
@@ -143,13 +140,30 @@ func detailAppliedPolicies(db *gorm.DB, pk int64) (map[string]any, error) {
 		return nil, err
 	}
 	out := map[string]any{"agent_policy": nil, "site_policy": nil, "client_policy": nil, "default_policy": nil}
+	ids := make([]int64, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.PolicyID != nil {
+			ids = append(ids, *candidate.PolicyID)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var policies []AutomationPolicyRow
+	if err := db.Table("automation_policy p").Select(automationPolicyFields).Where("p.id IN ?", ids).Find(&policies).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]AutomationPolicyRow, len(policies))
+	for _, policy := range policies {
+		byID[policy.ID] = policy
+	}
 	for _, candidate := range candidates {
 		if candidate.PolicyID == nil {
 			continue
 		}
-		var policy AutomationPolicyRow
-		if err := db.Table("automation_policy p").Select(automationPolicyFields).Where("p.id=?", *candidate.PolicyID).Take(&policy).Error; err != nil {
-			return nil, err
+		policy, exists := byID[*candidate.PolicyID]
+		if !exists {
+			return nil, gorm.ErrRecordNotFound
 		}
 		out[candidate.Kind] = policy
 	}

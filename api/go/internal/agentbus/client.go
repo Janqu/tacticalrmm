@@ -169,6 +169,14 @@ func jsonCompatible(value any) bool {
 }
 
 func (c *Client) Request(ctx context.Context, subject string, payload map[string]any, timeout time.Duration) (any, error) {
+	reply, err := c.requestBytes(ctx, subject, payload, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return decodeReply(reply)
+}
+
+func (c *Client) requestBytes(ctx context.Context, subject string, payload map[string]any, timeout time.Duration) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrTimeout
@@ -197,7 +205,10 @@ func (c *Client) Request(ctx context.Context, subject string, payload map[string
 	if err != nil {
 		return nil, transportError(ctx, err)
 	}
-	return decodeReply(reply.Data)
+	if len(reply.Data) == 0 || len(reply.Data) > maxReplyBytes {
+		return nil, ErrInvalidReply
+	}
+	return reply.Data, nil
 }
 
 func (c *Client) connect(ctx context.Context) (*nats.Conn, func() bool, error) {

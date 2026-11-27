@@ -107,6 +107,8 @@ func (s *Server) agentCheckinPayload() fiber.Map {
 		"install_nushell_version": config.NushellVersion, "install_nushell_url": config.NushellURL,
 		"install_deno_version": config.DenoVersion, "install_deno_url": config.DenoURL,
 		"nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": permissions}
+	// Older agents start an unconditional ticker; zero would crash their service.
+	out["checkin_syncmesh"] = randomCheckin([2]int{800, 1200})
 	for key, bounds := range config.Intervals {
 		out["checkin_"+key] = randomCheckin(bounds)
 	}

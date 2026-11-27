@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 )
 
 func TestRegistryWritePayload(t *testing.T) {

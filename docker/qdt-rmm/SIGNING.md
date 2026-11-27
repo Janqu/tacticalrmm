@@ -23,7 +23,7 @@ The password is read by `osslsigncode -readpass`; its contents are never passed 
 command-line arguments by this tool. The build requests a SHA-256 signature and
 timestamp, verifies the signed result, then atomically replaces that Windows
 artifact. A failed build, signature, or verification preserves the previously
-published file. Publication is per artifact, not a transaction over all platforms.
+published file. The default local build publishes per artifact, not as a transaction over all platforms.
 A partial signing configuration fails before building, with no unsigned fallback.
 Run from the repository root on macOS or Linux. Use `--source /path/to/rmmagent`
 and `--output /path/to/artifacts` to select other directories. Builds use
@@ -88,3 +88,14 @@ and secret handling. They do not validate a real signing certificate or timestam
 service.
 
 Reference: [official osslsigncode command documentation](https://github.com/mtrojnar/osslsigncode/blob/master/osslsigncode.md).
+
+## Complete installer/update releases
+
+With `--release-version VERSION`, the builder requires signing and packages both
+Windows architectures using the shared `rmmagent/build/setup.iss`. It signs the
+clients, update packages and any Windows SNMP probes, then verifies signatures
+and the extracted update payloads. Only a successful complete build creates the
+new immutable version directory and manifest; no existing release is replaced.
+Inno Setup and a compatible innoextract are required. This mode does not publish
+or activate the release. See [the release contract](../../api/go/deploy/AGENT_RELEASES.md)
+for the command and public-download gate.

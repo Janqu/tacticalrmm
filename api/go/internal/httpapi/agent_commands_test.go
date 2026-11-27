@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 )
 
 func TestRunChecksResponse(t *testing.T) {

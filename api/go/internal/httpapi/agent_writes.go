@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -596,6 +596,24 @@ var agentDeleteStatements = []string{
 	`DELETE FROM agents_agent WHERE id = @a`,
 }
 
+// Older installations do not have the optional mobile push-token table.
+// Check before executing SQL: a missing relation would abort the transaction.
+func deleteAgentRelations(tx *gorm.DB, pk int64) error {
+	var pushTokensAvailable bool
+	if err := tx.Raw("SELECT to_regclass('agents_pushtoken') IS NOT NULL").Scan(&pushTokensAvailable).Error; err != nil {
+		return err
+	}
+	for _, statement := range agentDeleteStatements {
+		if !pushTokensAvailable && statement == `DELETE FROM agents_pushtoken WHERE user_id IN (SELECT id FROM accounts_user WHERE agent_id = @a)` {
+			continue
+		}
+		if err := tx.Exec(statement, map[string]any{"a": pk}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func agentUninstallCode(plat string) string {
 	switch plat {
 	case "linux":
@@ -660,10 +678,8 @@ func (s *Server) uninstallAgent(c fiber.Ctx) error {
 				return fiber.NewError(409, "Agent did not acknowledge uninstall. Retry only after verifying the agent state, or use force=true for an explicit offline deletion.")
 			}
 		}
-		for _, statement := range agentDeleteStatements {
-			if err := tx.Exec(statement, map[string]any{"a": pk}).Error; err != nil {
-				return err
-			}
+		if err := deleteAgentRelations(tx, pk); err != nil {
+			return err
 		}
 		if err := tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error; err != nil {
 			return err

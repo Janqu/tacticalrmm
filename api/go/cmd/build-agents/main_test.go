@@ -27,7 +27,7 @@ func readFile(t *testing.T, path string) string {
 func fakeTools(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_TIMESTAMP_URL",
+	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_CRL_FILE", "QDT_CODESIGN_TSA_CRL_FILE", "QDT_CODESIGN_TIMESTAMP_URL",
 		"QDT_CODESIGN_PKCS11_MODULE", "QDT_CODESIGN_PKCS11_CERT", "QDT_CODESIGN_PKCS11_KEY",
 		"QDT_CODESIGN_PKCS11_PROVIDER", "QDT_CODESIGN_PKCS11_ENGINE", "QDT_TEST_FAIL", "CC"} {
 		t.Setenv(key, "")
@@ -108,9 +108,31 @@ func TestSigningConfiguration(t *testing.T) {
 		t.Fatal("non-file CA accepted")
 	}
 	t.Setenv("QDT_CODESIGN_CA_FILE", filepath.Join(dir, "ca.pem"))
+	for _, key := range []string{"QDT_CODESIGN_CRL_FILE", "QDT_CODESIGN_TSA_CRL_FILE"} {
+		t.Setenv(key, dir)
+		if _, err := loadSigningConfig(); err == nil {
+			t.Fatalf("non-file %s accepted", key)
+		}
+		t.Setenv(key, "")
+	}
 	t.Setenv("PATH", t.TempDir())
 	if _, err := loadSigningConfig(); err == nil {
 		t.Fatal("missing signing tool accepted")
+	}
+}
+
+func TestVerifyWindowsSignatureUsesLocalRevocationLists(t *testing.T) {
+	dir := fakeTools(t)
+	config := &signingConfig{tool: filepath.Join(dir, "osslsigncode"),
+		ca: "ca.pem", crl: "signer.crl", tsaCRL: "timestamp.crl"}
+	if err := verifyWindowsSignature("signed.exe", config); err != nil {
+		t.Fatal(err)
+	}
+	calls := readFile(t, filepath.Join(dir, "calls"))
+	for _, arg := range []string{"-CAfile\nca.pem\n", "-CRLfile\nsigner.crl\n", "-TSA-CRLfile\ntimestamp.crl\n"} {
+		if !strings.Contains(calls, arg) {
+			t.Fatalf("missing verification argument %q", arg)
+		}
 	}
 }
 

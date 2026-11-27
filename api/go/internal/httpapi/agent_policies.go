@@ -11,10 +11,17 @@ type agentInheritedPolicy struct {
 	Enforced bool
 }
 
+type agentPolicyLayer struct {
+	Scope    string `json:"scope"`
+	PolicyID *int64 `json:"policy_id"`
+	Status   string `json:"status"`
+}
+
 type agentPolicyContext struct {
 	ID       int64
 	AgentID  string
 	Platform string
+	Layers   []agentPolicyLayer
 	Policies []agentInheritedPolicy
 }
 
@@ -57,21 +64,30 @@ func resolveAgentPolicies(db *gorm.DB, agentID string) (agentPolicyContext, erro
 	case "workstation":
 		defaultPolicy = settings[0].WorkstationPolicyID
 	}
+	out := agentPolicyContext{ID: a.ID, AgentID: a.AgentID, Platform: a.Platform, Policies: []agentInheritedPolicy{}}
 	ids := []int64{}
 	for _, candidate := range []struct {
+		scope   string
 		id      *int64
 		blocked bool
 	}{
-		{a.AgentPolicy, false},
-		{a.SitePolicy, a.AgentBlock},
-		{a.ClientPolicy, a.AgentBlock || a.SiteBlock},
-		{defaultPolicy, a.AgentBlock || a.SiteBlock || a.ClientBlock},
+		{"device", a.AgentPolicy, false},
+		{"site", a.SitePolicy, a.AgentBlock},
+		{"customer", a.ClientPolicy, a.AgentBlock || a.SiteBlock},
+		{"global", defaultPolicy, a.AgentBlock || a.SiteBlock || a.ClientBlock},
 	} {
+		status := "unassigned"
+		if candidate.id != nil {
+			status = "inactive_or_excluded"
+			if candidate.blocked {
+				status = "blocked"
+			}
+		}
+		out.Layers = append(out.Layers, agentPolicyLayer{candidate.scope, candidate.id, status})
 		if candidate.id != nil && !candidate.blocked {
 			ids = append(ids, *candidate.id)
 		}
 	}
-	out := agentPolicyContext{ID: a.ID, AgentID: a.AgentID, Platform: a.Platform, Policies: []agentInheritedPolicy{}}
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -88,8 +104,20 @@ func resolveAgentPolicies(db *gorm.DB, agentID string) (agentPolicyContext, erro
 	for _, policy := range policies {
 		available[policy.ID] = policy
 	}
-	for _, id := range ids {
+	seen := map[int64]bool{}
+	for i := range out.Layers {
+		layer := &out.Layers[i]
+		if layer.PolicyID == nil || layer.Status == "blocked" {
+			continue
+		}
+		id := *layer.PolicyID
+		if seen[id] {
+			layer.Status = "duplicate"
+			continue
+		}
 		if policy, ok := available[id]; ok {
+			layer.Status = "active"
+			seen[id] = true
 			out.Policies = append(out.Policies, policy)
 			delete(available, id)
 		}

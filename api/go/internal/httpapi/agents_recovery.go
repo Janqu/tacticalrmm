@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -159,6 +159,9 @@ type meshCookieFunc func(ctx context.Context, site, username, key, node string, 
 
 // agentWebVNC is WebVNC.get.
 func (s *Server) agentWebVNC(c fiber.Ctx, cookie meshCookieFunc) error {
+	if !remoteProxyPermissions(principal(c), "vnc") {
+		return errForbidden()
+	}
 	id, err := agentID(c)
 	if err != nil {
 		return err

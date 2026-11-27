@@ -1,5 +1,10 @@
 # Python and Mesh Retirement Plan
 
+Current Python runtime status: [production retirement, 2026-10-28](PYTHON_RETIREMENT_2026-10-28.md).
+An agent-callback rollback had re-enabled uWSGI after the earlier cutover. That
+remaining dependency is now removed with legacy-agent ticker compatibility,
+native backup/restore verification, archived Celery work and masked Python units.
+
 Status: Python production cutover completed on `rmm.q-dt.de` on 2026-10-14;
 MeshCentral retirement remains in progress. This file consolidates the
 Python-retirement notes with the MeshCentral-to-Go-agent migration.

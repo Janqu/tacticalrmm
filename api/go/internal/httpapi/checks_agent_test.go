@@ -2,9 +2,45 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 )
+
+func BenchmarkInheritedChecks(b *testing.B) {
+	checks := make([]inheritedCheck, 200)
+	for i := range checks {
+		ip := fmt.Sprintf("192.0.2.%d", i)
+		checks[i] = inheritedCheck{ID: int64(i + 1), Type: "ping", IP: &ip}
+	}
+	byPolicy := map[int64][]inheritedCheck{1: checks, 2: checks}
+	policies := []agentInheritedPolicy{{ID: 1, Enforced: true}, {ID: 2}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got, _, err := selectInheritedChecks(nil, byPolicy, policies, "windows")
+		if err != nil || len(got) != 200 {
+			b.Fatal("unexpected result", err)
+		}
+	}
+}
+
+func TestInheritedCheckIdentityValues(t *testing.T) {
+	empty, log := "", "Application"
+	zero := int64(0)
+	checks := []inheritedCheck{
+		{ID: 1, Type: "ping"}, {ID: 2, Type: "ping", IP: &empty},
+		{ID: 3, Type: "ping", IP: &empty},
+		{ID: 4, Type: "eventlog", LogName: &log},
+		{ID: 5, Type: "eventlog", LogName: &log, EventID: &zero},
+		{ID: 6, Type: "hardware", HardwareKind: "disk"},
+		{ID: 7, Type: "hardware", HardwareKind: "cpu"},
+	}
+	got, _, err := selectInheritedChecks(nil, map[int64][]inheritedCheck{1: checks}, []agentInheritedPolicy{{ID: 1}}, "windows")
+	if err != nil || !reflect.DeepEqual(got, []int64{1, 2, 4, 5, 6, 7}) {
+		t.Fatalf("identity collapsed: %v err=%v", got, err)
+	}
+}
 
 func TestInheritedCheckPrecedenceAndGrouping(t *testing.T) {
 	agent := int64(1)

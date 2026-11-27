@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -12,9 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -52,15 +54,37 @@ func (s *Server) agentFileBrowser(c fiber.Ctx) error {
 		return err
 	}
 	path, _ := lastQuery(c, "path")
-	path = strings.TrimSpace(path)
 	if len(path) > 1000 || strings.ContainsRune(path, 0) {
 		return validationError{"path": {"A valid path is required."}}
 	}
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "file_browse", "payload": map[string]string{"path": path}}, 15*time.Second)
+	payload := map[string]string{"path": path}
+	for _, key := range []string{"query", "offset", "limit"} {
+		if value, present := lastQuery(c, key); present {
+			payload[key] = value
+		}
+	}
+	query := payload["query"]
+	if len(query) > 256 || !utf8.ValidString(query) || strings.ContainsRune(query, 0) {
+		return validationError{"query": {"A valid search query is required."}}
+	}
+	offset, limit := 0, 0
+	for key, target := range map[string]*int{"offset": &offset, "limit": &limit} {
+		if raw := payload[key]; raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 || (key == "limit" && (n < 1 || n > 1000)) {
+				return validationError{key: {"Invalid pagination."}}
+			}
+			*target = n
+		}
+	}
+	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "file_browse", "payload": payload}, 15*time.Second)
 	status, body := fileBrowseResponse(reply, err, path)
+	if status == 200 {
+		pageLegacyFileBrowse(body.(fiber.Map), query, offset, limit)
+	}
 	return c.Status(status).JSON(body)
 }
 
@@ -170,13 +194,13 @@ func (s *Server) claimAgentFileDownload(c fiber.Ctx) error {
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	first, err := requestFileChunk(c.Context(), s.NATS, ticket.AgentID, ticket.Path, 0)
+	first, err := requestFileChunk(c.Context(), s.NATS, ticket.AgentID, ticket.Path, 0, "")
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	reader := &agentFileReader{ctx: ctx, cancel: cancel, nats: s.NATS, agentID: ticket.AgentID, path: ticket.Path,
-		size: first.Size, offset: int64(len(first.Data)), pending: first.Data}
+		size: first.Size, version: first.Version, offset: int64(len(first.Data)), pending: first.Data}
 	c.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(first.Name)}))
 	c.Set("Content-Type", "application/octet-stream")
 	c.Set("Cache-Control", "no-store")
@@ -189,14 +213,15 @@ func (s *Server) claimAgentFileDownload(c fiber.Ctx) error {
 }
 
 type fileChunk struct {
-	Name string
-	Size int64
-	Data []byte
+	Version string
+	Name    string
+	Size    int64
+	Data    []byte
 }
 
-func requestFileChunk(ctx context.Context, bus *agentbus.Client, agentID, path string, offset int64) (fileChunk, error) {
+func requestFileChunk(ctx context.Context, bus *agentbus.Client, agentID, path string, offset int64, version string) (fileChunk, error) {
 	reply, err := bus.Request(ctx, agentID, map[string]any{"func": "file_read_chunk", "payload": map[string]string{
-		"path": path, "offset": strconv.FormatInt(offset, 10), "limit": strconv.Itoa(fileTransferChunkBytes),
+		"path": path, "offset": strconv.FormatInt(offset, 10), "limit": strconv.Itoa(fileTransferChunkBytes), "version": version,
 	}}, 30*time.Second)
 	if errors.Is(err, agentbus.ErrTimeout) || errors.Is(err, agentbus.ErrUnavailable) {
 		return fileChunk{}, fiber.NewError(400, "Unable to contact the agent")
@@ -224,7 +249,17 @@ func parseFileChunk(reply any, offset int64) (fileChunk, error) {
 	if name == "" || name == "None" || !sizeOK || size < 0 || !offsetOK || replyOffset != offset || !eofOK || eof != (offset+int64(len(content)) == size) || !encodedOK || decodeErr != nil || len(content) > fileTransferChunkBytes || offset > size || int64(len(content)) > size-offset || offset < size && len(content) == 0 {
 		return fileChunk{}, fiber.NewError(502, "Invalid response from the agent.")
 	}
-	return fileChunk{Name: name, Size: size, Data: content}, nil
+	versionValue, hasVersion := data["version"]
+	digestValue, hasDigest := data["sha256"]
+	version, versionOK := versionValue.(string)
+	digest, digestOK := digestValue.(string)
+	if hasVersion || hasDigest {
+		sum := sha256.Sum256(content)
+		if !versionOK || !digestOK || len(version) > 100 || version == "" || digest != hex.EncodeToString(sum[:]) {
+			return fileChunk{}, fiber.NewError(502, "File download checksum or version is invalid.")
+		}
+	}
+	return fileChunk{Name: name, Version: version, Size: size, Data: content}, nil
 }
 
 func wireInt64(value any) (int64, bool) {
@@ -248,6 +283,7 @@ type agentFileReader struct {
 	cancel            context.CancelFunc
 	nats              *agentbus.Client
 	agentID, path     string
+	version           string
 	size, offset      int64
 	pending           []byte
 	terminalReadError error
@@ -255,10 +291,10 @@ type agentFileReader struct {
 
 func (r *agentFileReader) Read(p []byte) (int, error) {
 	if len(r.pending) == 0 && r.offset < r.size && r.terminalReadError == nil {
-		chunk, err := requestFileChunk(r.ctx, r.nats, r.agentID, r.path, r.offset)
+		chunk, err := requestFileChunk(r.ctx, r.nats, r.agentID, r.path, r.offset, r.version)
 		if err != nil {
 			r.terminalReadError = err
-		} else if chunk.Size != r.size {
+		} else if chunk.Size != r.size || chunk.Version != r.version {
 			r.terminalReadError = errors.New("remote file changed during download")
 		} else {
 			r.pending = chunk.Data
@@ -281,10 +317,11 @@ func (r *agentFileReader) Read(p []byte) (int, error) {
 func (r *agentFileReader) Close() error { r.cancel(); return nil }
 
 type fileUploadStart struct {
-	Directory string `json:"directory"`
-	Name      string `json:"name"`
-	SHA256    string `json:"sha256"`
-	Size      int64  `json:"size"`
+	TransferID string `json:"transfer_id"`
+	Directory  string `json:"directory"`
+	Name       string `json:"name"`
+	SHA256     string `json:"sha256"`
+	Size       int64  `json:"size"`
 }
 
 func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
@@ -303,7 +340,10 @@ func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	transferID := uuid.NewString()
+	transferID := input.TransferID
+	if transferID == "" {
+		transferID = uuid.NewString()
+	}
 	actor := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: actor, Agent: &hostname, AgentID: &id,
 		Action: "file_upload", ObjectType: "agent", Message: actor + " started a file upload to " + hostname + ".",
@@ -316,14 +356,19 @@ func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
 	if err := fileTransferReply(reply, requestErr, "File upload failed"); err != nil {
 		return err
 	}
-	data, ok := reply.(map[string]any)
-	if !ok || data["transfer_id"] != transferID {
-		return fiber.NewError(502, "Invalid response from the agent.")
+	body, err := fileUploadStartResponse(reply, transferID, input.Size, input.TransferID != "")
+	if err != nil {
+		return err
 	}
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"transfer_id": transferID, "chunk_size": fileTransferChunkBytes})
+	return c.Status(fiber.StatusCreated).JSON(body)
 }
 
 func validateFileUploadStart(input fileUploadStart) error {
+	if input.TransferID != "" {
+		if parsed, err := uuid.Parse(input.TransferID); err != nil || parsed.String() != input.TransferID {
+			return validationError{"transfer_id": {"A valid transfer id is required."}}
+		}
+	}
 	if !validAgentFilePath(input.Directory) {
 		return validationError{"directory": {"A valid directory is required."}}
 	}
@@ -378,9 +423,19 @@ func (s *Server) writeAgentFileUpload(c fiber.Ctx) error {
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
+	digest := strings.ToLower(strings.TrimSpace(c.Get("X-File-SHA256")))
+	if digest != "" {
+		sum := sha256.Sum256(body)
+		if digest != hex.EncodeToString(sum[:]) {
+			return validationError{"sha256": {"File chunk checksum mismatch."}}
+		}
+	}
 	reply, requestErr := s.NATS.Request(c.Context(), id, map[string]any{"func": "file_write_chunk", "payload": map[string]string{
-		"transfer_id": transferID, "offset": strconv.FormatInt(offset, 10), "data_base64": base64.StdEncoding.EncodeToString(body),
+		"transfer_id": transferID, "offset": strconv.FormatInt(offset, 10), "data_base64": base64.StdEncoding.EncodeToString(body), "sha256": digest,
 	}}, 30*time.Second)
+	if errors.Is(requestErr, agentbus.ErrTimeout) || errors.Is(requestErr, agentbus.ErrUnavailable) {
+		return fiber.NewError(504, "File chunk acknowledgement timed out.")
+	}
 	if err := fileTransferReply(reply, requestErr, "File upload failed"); err != nil {
 		return err
 	}
@@ -390,7 +445,10 @@ func (s *Server) writeAgentFileUpload(c fiber.Ctx) error {
 	if !ok || !ackOK || ack != next {
 		return fiber.NewError(502, "Invalid response from the agent.")
 	}
-	return c.JSON(fiber.Map{"offset": next})
+	if digest != "" && data["sha256"] != digest {
+		return fiber.NewError(502, "Agent did not confirm the file chunk checksum.")
+	}
+	return c.JSON(fiber.Map{"offset": next, "sha256": data["sha256"]})
 }
 
 func (s *Server) finishAgentFileUpload(c fiber.Ctx) error {
@@ -441,7 +499,8 @@ func (s *Server) completeAgentFileUpload(c fiber.Ctx, command string, payload ma
 	if command == "file_write_abort" {
 		return c.SendStatus(fiber.StatusNoContent)
 	}
-	return c.JSON(fiber.Map{"status": "ok"})
+	data, _ := reply.(map[string]any)
+	return c.JSON(fiber.Map{"status": "ok", "sha256": data["sha256"]})
 }
 
 func fileTransferReply(reply any, err error, label string) error {
@@ -574,6 +633,16 @@ func fileBrowseResponse(reply any, err error, path string) (int, any) {
 			out[key] = value
 		}
 	}
+	if _, present := data["total"]; present {
+		total, totalOK := wireInt64(data["total"])
+		offset, offsetOK := wireInt64(data["offset"])
+		next, nextOK := wireInt64(data["next_offset"])
+		more, moreOK := data["has_more"].(bool)
+		if !totalOK || !offsetOK || !nextOK || !moreOK || total < 0 || offset < 0 || next < offset || next > total || int64(len(entries)) > next-offset || more != (next < total) {
+			return 502, fiber.Map{"detail": "Invalid pagination from the agent."}
+		}
+		out["total"], out["offset"], out["next_offset"], out["has_more"] = total, offset, next, more
+	}
 	return 200, out
 }
 
@@ -605,4 +674,43 @@ func fileReadResponse(reply any, err error) (int, string, []byte, any) {
 		return 502, "", nil, fiber.Map{"detail": "Invalid response from the agent."}
 	}
 	return 200, name, content, nil
+}
+
+func pageLegacyFileBrowse(out fiber.Map, query string, offset, limit int) {
+	if _, native := out["total"]; !native {
+		// Older agents return a full listing; keep search and paging usable.
+		entries := out["entries"].([]any)
+		filtered := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			if strings.Contains(strings.ToLower(pyStr(entry.(map[string]any)["name"])), strings.ToLower(query)) {
+				filtered = append(filtered, entry)
+			}
+		}
+		total := len(filtered)
+		start, end := min(offset, total), total
+		if limit > 0 {
+			end = min(total, start+limit)
+		}
+		out["entries"], out["total"], out["offset"], out["next_offset"], out["has_more"] = filtered[start:end], total, start, end, end < total
+	}
+}
+
+func fileUploadStartResponse(reply any, transferID string, size int64, resuming bool) (fiber.Map, error) {
+	data, ok := reply.(map[string]any)
+	if !ok || data["transfer_id"] != transferID {
+		return nil, fiber.NewError(502, "Invalid response from the agent.")
+	}
+	out := fiber.Map{"transfer_id": transferID, "chunk_size": fileTransferChunkBytes, "supports_retry": data["supports_retry"] == true, "checksums": data["checksums"] == true, "supports_resume": data["supports_resume"] == true}
+	if data["supports_resume"] == true {
+		offset, valid := wireInt64(data["offset"])
+		prefix, prefixOK := data["prefix_sha256"].(string)
+		digest, err := hex.DecodeString(prefix)
+		if !valid || offset < 0 || offset > size || (!resuming && offset != 0) || !prefixOK || err != nil || len(digest) != sha256.Size || data["checksums"] != true {
+			return nil, fiber.NewError(502, "Invalid upload checkpoint from the agent.")
+		}
+		out["offset"], out["prefix_sha256"] = offset, strings.ToLower(prefix)
+	} else if resuming {
+		return nil, fiber.NewError(409, "This agent does not support upload resume.")
+	}
+	return out, nil
 }

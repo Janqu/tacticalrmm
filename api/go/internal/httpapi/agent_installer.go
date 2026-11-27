@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/limiter"
 )
 
 type installerScope struct {
+	SetupGrant     string `json:"g,omitempty"`
 	User           int64  `json:"u"`
 	Site           int64  `json:"s"`
 	MonitoringType string `json:"m"`
@@ -23,6 +25,8 @@ type installerScope struct {
 	RDP            bool   `json:"r,omitempty"`
 	Ping           bool   `json:"i,omitempty"`
 }
+
+const maxInstallerHours = 30 * 24
 
 func signInstaller(scope installerScope, secret string) (string, error) {
 	if len(secret) < 32 {
@@ -87,13 +91,42 @@ func (s *Server) authenticateEnrollment(c fiber.Ctx) error {
 			return err
 		}
 	}
+	if scope.SetupGrant != "" {
+		var count int64
+		if err := db.Table("qdt_agent_setup").Where("id_hash=? AND user_id=? AND consumed_at IS NULL AND used_devices<max_devices AND expires_at>NOW()", scope.SetupGrant, scope.User).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 1 {
+			return &accounts.AuthError{Detail: "Setup permission expired or device limit reached."}
+		}
+	}
 	c.Locals("principal", p)
 	c.Locals("installerScope", scope)
 	return c.Next()
 }
 
 func (s *Server) registerAgentInstaller(app *fiber.App) {
+	app.Post("/api/v3/setup/resolve/", limiter.New(limiter.Config{Max: 30, Expiration: time.Minute}), s.resolveAgentSetup, s.authenticateEnrollment, requireEnrollment, s.agentSetupInfo)
 	app.Post("/agents/installer/", s.authenticate, require("can_install_agents"), s.agentInstaller)
+	app.Get("/agents/installer/artifacts/", s.authenticate, require("can_install_agents"), s.agentInstallerArtifacts)
+}
+
+func (s *Server) agentInstallerArtifacts(c fiber.Ctx) error {
+	hashes, err := loadAgentUpdateManifest(c.Context(), s.AgentArtifactBaseURL, s.LatestAgentVersion)
+	if err != nil {
+		return fiber.NewError(503, "Published agent manifest could not be verified.")
+	}
+	artifacts := []fiber.Map{}
+	for _, platform := range []string{"windows", "linux", "darwin"} {
+		for _, arch := range []string{"amd64", "386", "arm64"} {
+			name, err := publishedAgentArtifact(hashes, s.LatestAgentVersion, platform, arch, true)
+			if err == nil {
+				artifacts = append(artifacts, fiber.Map{"platform": platform, "arch": arch, "file": name})
+			}
+		}
+	}
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(fiber.Map{"version": s.LatestAgentVersion, "artifacts": artifacts, "easy_setup": s.WindowsSetupFile != "" && len(s.WindowsSetupSHA256) == 64, "easy_setup_max_devices": maxSetupDevices, "max_installer_hours": maxInstallerHours})
 }
 
 func (s *Server) installerInfo(c fiber.Ctx) error {
@@ -137,22 +170,23 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 		return fiber.NewError(403, forbiddenMessage)
 	}
 	var in struct {
-		Method   string `json:"installMethod"`
-		Site     int64  `json:"site"`
-		Client   int64  `json:"client"`
-		Expires  int    `json:"expires"`
-		Type     string `json:"agenttype"`
-		Platform string `json:"plat"`
-		Arch     string `json:"goarch"`
-		Power    int    `json:"power"`
-		RDP      int    `json:"rdp"`
-		Ping     int    `json:"ping"`
+		Method     string `json:"installMethod"`
+		Site       int64  `json:"site"`
+		Client     int64  `json:"client"`
+		Expires    int    `json:"expires"`
+		Type       string `json:"agenttype"`
+		Platform   string `json:"plat"`
+		Arch       string `json:"goarch"`
+		Power      int    `json:"power"`
+		RDP        int    `json:"rdp"`
+		Ping       int    `json:"ping"`
+		MaxDevices *int   `json:"max_devices"`
 	}
 	if err := c.Bind().JSON(&in); err != nil {
 		return fiber.NewError(400, "Invalid installer options.")
 	}
-	if in.Site <= 0 || in.Client <= 0 || in.Expires < 1 || in.Expires > 24 || (in.Type != "server" && in.Type != "workstation") {
-		return fiber.NewError(400, "Select a site, type and validity of 1 to 24 hours.")
+	if in.Site <= 0 || in.Client <= 0 || in.Expires < 1 || in.Expires > maxInstallerHours || (in.Type != "server" && in.Type != "workstation") {
+		return fiber.NewError(400, "Select a site, type and validity of 1 to 720 hours (30 days).")
 	}
 	if in.Arch != "amd64" && in.Arch != "arm64" && in.Arch != "386" && in.Arch != "arm" {
 		return fiber.NewError(400, "Unsupported architecture.")
@@ -163,11 +197,18 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 	if !((in.Platform == "windows" && (in.Arch == "amd64" || in.Arch == "386")) || ((in.Platform == "linux" || in.Platform == "darwin") && (in.Arch == "amd64" || in.Arch == "arm64"))) {
 		return fiber.NewError(501, "No QDT agent artifact is available for this platform and architecture.")
 	}
-	if in.Method == "exe" {
-		return fiber.NewError(501, "Wrapped EXE installers are not available; use the standard agent or a script.")
+	if in.Method == "exe" && (in.Platform != "windows" || in.Arch != "amd64") {
+		return fiber.NewError(400, "Easy Setup requires Windows amd64.")
 	}
-	if in.Method != "manual" && !(in.Method == "mac" && in.Platform == "darwin") && !(in.Method == "powershell" && in.Platform == "windows") && !(in.Method == "bash" && in.Platform == "linux") && !(in.Method == "freebsd" && in.Platform == "freebsd") {
+	if in.Method != "manual" && in.Method != "exe" && !(in.Method == "mac" && in.Platform == "darwin") && !(in.Method == "powershell" && in.Platform == "windows") && !(in.Method == "bash" && in.Platform == "linux") && !(in.Method == "freebsd" && in.Platform == "freebsd") {
 		return fiber.NewError(400, "Unsupported installation method for this platform.")
+	}
+	if in.MaxDevices != nil && in.Method != "exe" {
+		return fiber.NewError(400, "A device limit is only supported for Easy Setup.")
+	}
+	maxDevices, err := setupDeviceLimit(in.MaxDevices)
+	if err != nil {
+		return err
 	}
 	api, err := installerURL(s.AgentAPIURL)
 	if err != nil {
@@ -192,22 +233,41 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	name := "qdt-rmm-agent-" + in.Platform + "-" + in.Arch
-	if in.Platform == "windows" {
-		name += ".exe"
+	hashes, err := loadAgentUpdateManifest(c.Context(), base, s.LatestAgentVersion)
+	if err != nil {
+		return fiber.NewError(503, "Published agent manifest could not be verified.")
+	}
+	name, err := publishedAgentArtifact(hashes, s.LatestAgentVersion, in.Platform, in.Arch, true)
+	if err != nil {
+		return fiber.NewError(503, "No verified installer is published for this platform and architecture.")
 	}
 	artifact := base + "/" + name
+	if err := checkAgentArtifact(c.Context(), artifact); err != nil {
+		return fiber.NewError(503, "Published installer download is unavailable. No installer was generated.")
+	}
+	if in.Method == "exe" {
+		return s.downloadAgentSetup(c, token, maxDevices)
+	}
 	args := installerArgs(api, token)
 	c.Set("Cache-Control", "no-store")
 	if in.Method == "manual" {
-		return c.JSON(fiber.Map{"cmd": name + installerUIArgs(api), "token": token, "url": artifact})
+		return c.JSON(fiber.Map{"cmd": name + installerUIArgs(api), "token": token, "url": artifact, "version": s.LatestAgentVersion, "sha256": hashes[name]})
 	}
 	script := "#!/bin/sh\nset -eu\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT HUP INT TERM\ncurl --fail --location --proto '=https,http' " + shellQuote(artifact) + " -o \"$work/agent\"\nchmod 700 \"$work/agent\"\nif [ \"$(id -u)\" -eq 0 ]; then\n \"$work/agent\"" + args + "\nelse\n sudo \"$work/agent\"" + args + "\nfi\n"
+	if in.Method == "bash" {
+		script = strings.Replace(script, "work=$(mktemp -d)", linuxRemoteDependencies+"\nwork=$(mktemp -d)", 1)
+	}
 	if in.Method == "mac" {
+		script = strings.Replace(script, "chmod 700", "actual=$(shasum -a 256 \"$work/agent\" | cut -d ' ' -f 1)\n[ \"$actual\" = '"+hashes[name]+"' ] || { echo 'Agent checksum mismatch' >&2; exit 1; }\nchmod 700", 1)
 		return c.JSON(fiber.Map{"cmd": script, "url": artifact})
 	}
 	if in.Method == "powershell" {
 		script = "$ErrorActionPreference = 'Stop'\n$agent = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.exe')\ntry {\n Invoke-WebRequest -UseBasicParsing -Uri '" + artifact + "' -OutFile $agent\n & $agent" + args + "\n if ($LASTEXITCODE -ne 0) { throw 'Agent installation failed' }\n} finally { Remove-Item -LiteralPath $agent -ErrorAction SilentlyContinue }\n"
+	}
+	if in.Method == "powershell" {
+		script = strings.Replace(script, " & $agent", " if ((Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ne '"+hashes[name]+"') { throw 'Agent checksum mismatch' }\n if ((Get-AuthenticodeSignature -LiteralPath $agent).Status -ne 'Valid') { throw 'Agent signature invalid' }\n & $agent", 1)
+	} else {
+		script = strings.Replace(script, "chmod 700", "actual=$(sha256sum \"$work/agent\" | cut -d ' ' -f 1)\n[ \"$actual\" = '"+hashes[name]+"' ] || { echo 'Agent checksum mismatch' >&2; exit 1; }\nchmod 700", 1)
 	}
 	c.Set("Content-Type", "text/plain; charset=utf-8")
 	return c.SendString(script)

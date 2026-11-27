@@ -29,6 +29,7 @@ type user struct {
 	ID, RoleID                             int64
 	Username, FirstName, LastName          string
 	IsSuperuser, RoleSuperuser, CanUseMesh bool
+	CanRemoteInput, CanRemoteClipboard     *bool
 }
 
 type agent struct {
@@ -69,7 +70,9 @@ func load(db *gorm.DB) (snapshot, error) {
 		}
 		if err := tx.Table("accounts_user AS u").Select(`u.id, u.username, u.first_name, u.last_name, u.is_superuser,
 			COALESCE(u.role_id, 0) AS role_id, COALESCE(r.is_superuser, false) AS role_superuser,
-			COALESCE(r.can_use_mesh, false) AS can_use_mesh`).
+			COALESCE(r.can_use_mesh, false) AS can_use_mesh,
+			(to_jsonb(r)->>'can_remote_input')::boolean AS can_remote_input,
+			(to_jsonb(r)->>'can_remote_clipboard')::boolean AS can_remote_clipboard`).
 			Joins("LEFT JOIN accounts_role AS r ON r.id = u.role_id").
 			Where("u.agent_id IS NULL AND NOT u.is_installer_user AND u.is_active AND NOT u.block_dashboard_login").Order("u.id").Scan(&s.Users).Error; err != nil {
 			return err
@@ -101,7 +104,7 @@ func permitted(u user, a agent, s snapshot) bool {
 	if u.IsSuperuser || u.RoleSuperuser {
 		return true
 	}
-	if !u.CanUseMesh {
+	if !u.CanUseMesh || u.CanRemoteInput != nil && !*u.CanRemoteInput || u.CanRemoteClipboard != nil && !*u.CanRemoteClipboard {
 		return false
 	}
 	scoped := false

@@ -16,9 +16,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/nats-io/nats.go"
 	"github.com/ugorji/go/codec"
@@ -91,10 +92,19 @@ func fakeBroker(t *testing.T) string {
 						}
 						mu.Lock()
 						targets := append([]sub(nil), subs[f[1]]...)
+						for subject, entries := range subs {
+							if strings.HasSuffix(subject, ".*") && strings.HasPrefix(f[1], strings.TrimSuffix(subject, "*")) && !strings.Contains(strings.TrimPrefix(f[1], strings.TrimSuffix(subject, "*")), ".") {
+								targets = append(targets, entries...)
+							}
+						}
 						mu.Unlock()
 						for _, s := range targets {
 							s.mu.Lock()
-							fmt.Fprintf(s.conn, "MSG %s %s %d\r\n%s\r\n", f[1], s.sid, size, body[:size])
+							if len(f) == 4 {
+								fmt.Fprintf(s.conn, "MSG %s %s %s %d\r\n%s\r\n", f[1], s.sid, f[2], size, body[:size])
+							} else {
+								fmt.Fprintf(s.conn, "MSG %s %s %d\r\n%s\r\n", f[1], s.sid, size, body[:size])
+							}
 							s.mu.Unlock()
 						}
 					}
@@ -130,6 +140,12 @@ func newFakeAgent(t *testing.T, url string) *fakeAgent {
 	if _, err := nc.Subscribe(wsTestAgent, func(m *nats.Msg) {
 		var v map[string]any
 		if codec.NewDecoderBytes(m.Data, msgpackHandle()).Decode(&v) == nil {
+			if m.Reply != "" && v["func"] == "remote_session_start" {
+				payload, _ := v["payload"].(map[string]any)
+				var raw []byte
+				_ = codec.NewEncoderBytes(&raw, msgpackHandle()).Encode(map[string]any{"status": "started", "session_id": payload["session_id"]})
+				_ = m.Respond(raw)
+			}
 			a.msgs <- v
 		}
 	}); err != nil {
@@ -365,6 +381,42 @@ func TestRemoteSessionRouteValuesOutliveFiberRequest(t *testing.T) {
 	}
 }
 
+func TestRemoteTicketOwnsAgentID(t *testing.T) {
+	for _, kind := range []string{remoteSessionKindDesktop, remoteSessionKindProxy} {
+		t.Run(kind, func(t *testing.T) {
+			s := &Server{tickets: newServerState()}
+			buffer := []byte("original-agent")
+			// Fiber route parameters borrow the request buffer, which is reused after the response.
+			borrowed := unsafe.String(unsafe.SliceData(buffer), len(buffer))
+			now := time.Now()
+			ticket, ok := s.storeRemoteSessionTicket(remoteSessionTicket{ID: "ticket", AgentID: borrowed, Kind: kind, ExpiresAt: now.Add(time.Minute)}, now)
+			if !ok {
+				t.Fatal("ticket rejected")
+			}
+			copy(buffer, "recycled-agent")
+			if ticket.AgentID != "original-agent" {
+				t.Fatalf("returned ticket changed: %q", ticket.AgentID)
+			}
+			if _, ok := s.claimRemoteSessionTicketKind(ticket.ID, "original-agent", kind, now); !ok {
+				t.Fatal("stored ticket changed after request buffer reuse")
+			}
+		})
+	}
+}
+
+func TestRemoteReadyCaptureLimit(t *testing.T) {
+	for _, value := range []any{uint64(30), int64(15), uint64(31), int64(-1), "30", nil} {
+		frame, ok := validRemoteAgentFrame(map[string]any{"action": "ready", "max_fps": value})
+		if !ok {
+			t.Fatal("ready rejected")
+		}
+		_, exists := frame["max_fps"]
+		if exists != (value == uint64(30) || value == int64(15)) {
+			t.Fatalf("capture limit %v: %#v", value, frame)
+		}
+	}
+}
+
 func TestRemoteSessionTicketLimit(t *testing.T) {
 	s := &Server{tickets: newServerState()}
 	now := time.Now()
@@ -526,7 +578,7 @@ func TestRemoteSessionRelay(t *testing.T) {
 }
 
 func TestRemoteClipboardAndShortcutValidation(t *testing.T) {
-	for _, name := range []string{"ctrl_shift_escape", "alt_tab", "alt_f4", "win_d", "win_r", "win_e", "win_l", "ctrl_alt_end", "ctrl_alt_delete", "ctrl_c", "ctrl_v", "ctrl_x", "ctrl_a", "ctrl_z", "ctrl_y", "ctrl_s"} {
+	for _, name := range []string{"ctrl_shift_escape", "alt_tab", "alt_f4", "win_d", "win_r", "win_e", "win_l", "ctrl_alt_end", "ctrl_alt_delete", "ctrl_c", "ctrl_v", "ctrl_x", "ctrl_a", "ctrl_z", "ctrl_y", "ctrl_s", "ctrl_f", "ctrl_p", "ctrl_tab", "ctrl_shift_tab", "alt_shift_tab"} {
 		if !remoteShortcutAllowed(name) {
 			t.Fatalf("allowed shortcut rejected: %s", name)
 		}
@@ -848,5 +900,18 @@ func TestTrmmCLIDisabledByEnvironment(t *testing.T) {
 	res, err := app.Test(httptestRequest("/ws/trmmcli/"))
 	if err != nil || res.StatusCode != 404 {
 		t.Fatal(res.StatusCode, err)
+	}
+}
+
+func TestRemoteTextCapability(t *testing.T) {
+	for _, value := range []any{true, false, "true", 1, nil} {
+		frame, ok := validRemoteAgentFrame(map[string]any{"action": "ready", "text_input": value})
+		if !ok {
+			t.Fatal("ready rejected")
+		}
+		_, exists := frame["text_input"]
+		if exists != (value == true) {
+			t.Fatalf("invalid text capability %v: %v", value, frame)
+		}
 	}
 }

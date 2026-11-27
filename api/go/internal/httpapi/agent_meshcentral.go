@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/audit"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -90,7 +90,7 @@ func (s *Server) agentMeshURLs(c fiber.Ctx) error {
 	if len(agent.RemoteCtrl) > 0 {
 		resp["remote_control"] = agent.RemoteCtrl
 	}
-	if nodeErr != nil {
+	if nodeErr != nil || !remoteProxyPermissions(principal(c), "vnc") {
 		return c.JSON(resp)
 	}
 	var core meshCoreSettings

@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -66,6 +66,9 @@ func (s *Server) chocoResultCallback(c fiber.Ctx) error {
 		if pyStr(row["agent_id"]) != pyStr(*user.AgentID) || row["action_type"] != "chocoinstall" {
 			return lookupError(gorm.ErrRecordNotFound, "PendingAction")
 		}
+		if row["status"] == "completed" {
+			return nil
+		}
 		input, err := jsonObject(c)
 		if err != nil {
 			return err
@@ -83,6 +86,9 @@ func (s *Server) chocoResultCallback(c fiber.Ctx) error {
 			return validationError{"details": {"A package name is required."}}
 		}
 		details["output"], details["installed"] = results, chocoInstallSucceeded(name, results)
+		if err := applyChocoEvidence(details, input); err != nil {
+			return err
+		}
 		encoded, err := json.Marshal(details)
 		if err != nil {
 			return err
@@ -110,4 +116,24 @@ func chocoInstallSucceeded(name, output string) bool {
 		}
 	}
 	return false
+}
+
+func applyChocoEvidence(details map[string]any, input map[string]json.RawMessage) error {
+	details["verified"] = false
+	raw, present := input["verified"]
+	if !present {
+		details["detection_status"] = "legacy_unverified"
+		return nil
+	}
+	var verified, installed bool
+	var version, rule string
+	if jsonType(raw) != "bool" || json.Unmarshal(raw, &verified) != nil || jsonType(input["installed"]) != "bool" || json.Unmarshal(input["installed"], &installed) != nil || json.Unmarshal(input["installed_version"], &version) != nil || json.Unmarshal(input["detection_rule"], &rule) != nil || rule != "chocolatey-local-package" || verified != installed || (verified && !softwarePackageVersion.MatchString(version)) || (!verified && version != "") {
+		return validationError{"verified": {"Invalid package detection evidence."}}
+	}
+	details["installed"], details["verified"], details["installed_version"], details["detection_rule"] = installed, verified, version, rule
+	details["detection_status"] = "failed"
+	if verified {
+		details["detection_status"] = "verified"
+	}
+	return nil
 }

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -113,13 +113,10 @@ func TestAgentStatusPostgres(t *testing.T) {
 	if err := json.Unmarshal(call("GET", path, "", agents[0].Token, 200), &config); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"checkin_hello", "checkin_agentinfo", "checkin_winsvc", "checkin_pubip", "checkin_disks", "checkin_sw", "checkin_wmi"} {
+	for _, key := range []string{"checkin_hello", "checkin_agentinfo", "checkin_winsvc", "checkin_pubip", "checkin_disks", "checkin_sw", "checkin_wmi", "checkin_syncmesh"} {
 		if interval, ok := config[key].(float64); !ok || interval <= 0 {
 			t.Fatalf("invalid interval %s: %v", key, config[key])
 		}
-	}
-	if _, ok := config["checkin_syncmesh"]; ok {
-		t.Fatal("native check-in config still schedules syncmesh")
 	}
 	call("GET", path, "", agents[1].Token, 404)
 	call("GET", path, "", "", 401)

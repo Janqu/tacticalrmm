@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -26,7 +26,10 @@ func (s *Server) registerAgentTerminalWS(app *fiber.App, origins []string) {
 // validators.uuid
 var terminalSessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-type terminalSession struct{ agentID, sessionID, plat, defaultShell string }
+type terminalSession struct {
+	agentID, sessionID, plat, defaultShell string
+	validate                               func(context.Context) error
+}
 
 func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 	id, err := agentID(c)
@@ -60,7 +63,7 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 	if agent.Plat != "windows" && agent.Plat != "linux" && agent.Plat != "darwin" {
 		shell = "cmd" // _resolve_default_shell
 	}
-	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell}
+	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: s.agentSessionValidator(c, id, "can_use_terminal")}
 	return wsUpgrade(c, origins, func(w *wsConn) { s.terminalSession(w, t) })
 }
 
@@ -92,6 +95,8 @@ func explicitTerminalShell(plat, shell string) (string, error) {
 }
 
 func (s *Server) terminalSession(w *wsConn, t terminalSession) {
+	stop := watchWSAuthorization(w, t.validate)
+	defer stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wireID := uuid.NewString()
@@ -161,6 +166,9 @@ func (s *Server) terminalSession(w *wsConn, t terminalSession) {
 	for {
 		content, ok, err := w.receive()
 		if err != nil || !ok {
+			return
+		}
+		if t.validate != nil && t.validate(ctx) != nil {
 			return
 		}
 		var action any

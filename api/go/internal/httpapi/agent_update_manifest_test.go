@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -15,6 +18,59 @@ func TestAgentUpdateManifest(t *testing.T) {
 	for _, bad := range []string{strings.Replace(valid, "qdt6", "qdt5", 1), strings.Replace(valid, hash, "bad", 1), strings.Replace(valid, "qdt-rmm-agent-linux-amd64", "../agent", 1), valid + "{}", strings.Repeat(" ", (1<<20)+1), strings.Replace(valid, "]}", `,{"file":"qdt-rmm-agent-linux-amd64","sha256":"`+hash+`"}]}`, 1)} {
 		if _, err := readAgentUpdateManifest(strings.NewReader(bad), "2.11.1-qdt6"); err == nil {
 			t.Fatal("invalid or ambiguous manifest accepted")
+		}
+	}
+}
+
+func TestPublishedAgentArtifact(t *testing.T) {
+	hashes := map[string]string{
+		"qdt-rmm-agent-2.11.1-qdt10-windows-amd64.exe":  strings.Repeat("ab", 32),
+		"tacticalagent-v2.11.1-qdt10-windows-amd64.exe": strings.Repeat("cd", 32),
+	}
+	for _, install := range []bool{true, false} {
+		name, err := publishedAgentArtifact(hashes, "2.11.1-qdt10", "windows", "amd64", install)
+		if err != nil || hashes[name] == "" || strings.HasPrefix(name, "qdt-") != install {
+			t.Fatalf("artifact purpose: %s %v", name, err)
+		}
+		if _, err := publishedAgentArtifact(hashes, "2.11.1-qdt10", "windows", "386", install); err == nil {
+			t.Fatal("missing 32-bit artifact accepted")
+		}
+	}
+	if _, err := publishedAgentArtifact(hashes, "../bad", "windows", "amd64", true); err == nil {
+		t.Fatal("unsafe version accepted")
+	}
+}
+
+func TestArtifactPreflight(t *testing.T) {
+	for _, code := range []int{200, 302, 404, 503} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodHead {
+				t.Error("expected HEAD")
+			}
+			w.Header().Set("Content-Length", "128")
+			w.WriteHeader(code)
+		}))
+		err := checkAgentArtifact(context.Background(), server.URL)
+		server.Close()
+		if (err == nil) != (code == 200) {
+			t.Fatalf("status %d: %v", code, err)
+		}
+	}
+}
+
+func TestManifestRejectsShellAndURLCharacters(t *testing.T) {
+	for _, name := range []string{"agent'bad.exe", "agent?x.exe", "agent#x.exe", "agent%20x.exe", "agent\n.exe"} {
+		data := `{"version":"2.11.1-qdt10","artifacts":[{"file":"` + name + `","sha256":"` + strings.Repeat("ab", 32) + `"}]}`
+		if _, err := readAgentUpdateManifest(strings.NewReader(data), "2.11.1-qdt10"); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+}
+
+func TestManifestRequiresPinnedReleaseURL(t *testing.T) {
+	for _, base := range []string{"http://example.invalid/2.11.1-qdt10", "https://example.invalid/latest", "https://example.invalid/2.11.1-qdt9"} {
+		if _, err := loadAgentUpdateManifest(context.Background(), base, "2.11.1-qdt10"); err == nil {
+			t.Fatalf("unpinned origin accepted: %s", base)
 		}
 	}
 }

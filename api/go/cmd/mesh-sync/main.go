@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/database"
-	"github.com/amidaware/tacticalrmm/api/go/internal/mesh"
+	"github.com/Janqu/qdt-rmm-go/internal/database"
+	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 )
 
 func run() error {

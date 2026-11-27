@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"math"
 	"testing"
 )

@@ -1,13 +1,15 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -172,5 +174,97 @@ func TestFileReadResponse(t *testing.T) {
 	}
 	if status, _, _, body := fileReadResponse(nil, agentbus.ErrTimeout); status != 400 || body != "Unable to contact the agent" {
 		t.Fatalf("timeout %d %#v", status, body)
+	}
+}
+
+func TestParseFileChunkIntegrity(t *testing.T) {
+	sum := sha256.Sum256([]byte("abc"))
+	reply := map[string]any{"name": "file", "size": int64(3), "offset": int64(0), "data_base64": "YWJj", "eof": true, "sha256": hex.EncodeToString(sum[:]), "version": "3:123"}
+	if chunk, err := parseFileChunk(reply, 0); err != nil || chunk.Version != "3:123" {
+		t.Fatalf("%v %v", chunk, err)
+	}
+	reply["data_base64"] = "ZGVm"
+	if _, err := parseFileChunk(reply, 0); err == nil {
+		t.Fatal("corrupt chunk accepted")
+	}
+	reply["data_base64"] = "YWJj"
+	delete(reply, "version")
+	if _, err := parseFileChunk(reply, 0); err == nil {
+		t.Fatal("missing snapshot version accepted")
+	}
+}
+
+func TestParseFileChunkRejectsMalformedIntegrityMetadata(t *testing.T) {
+	for _, fields := range []map[string]any{{"version": 123, "sha256": 123}, {"version": "", "sha256": ""}, {"version": "3:1"}, {"sha256": strings.Repeat("a", 64)}, {"sha256": nil, "version": nil}} {
+		reply := map[string]any{"name": "file", "size": int64(3), "offset": int64(0), "data_base64": "YWJj", "eof": true}
+		for key, value := range fields {
+			reply[key] = value
+		}
+		if _, err := parseFileChunk(reply, 0); err == nil {
+			t.Fatalf("accepted %#v", fields)
+		}
+	}
+}
+
+func TestFileBrowsePaginationResponse(t *testing.T) {
+	reply := map[string]any{"entries": []any{map[string]any{"name": "a"}}, "total": int64(3), "offset": int64(0), "next_offset": int64(1), "has_more": true}
+	status, body := fileBrowseResponse(reply, nil, "/tmp")
+	if status != 200 || body.(fiber.Map)["total"] != int64(3) {
+		t.Fatalf("page: %d %#v", status, body)
+	}
+	reply["next_offset"] = int64(4)
+	if status, _ := fileBrowseResponse(reply, nil, "/tmp"); status != 502 {
+		t.Fatal("invalid pagination accepted")
+	}
+}
+
+func TestLegacyFileBrowseSearchAndPagination(t *testing.T) {
+	out := fiber.Map{"entries": []any{map[string]any{"name": "A.txt"}, map[string]any{"name": "b.txt"}, map[string]any{"name": "other.bin"}}}
+	pageLegacyFileBrowse(out, "TXT", 1, 1)
+	if out["total"] != 2 || out["offset"] != 1 || out["has_more"] != false || out["entries"].([]any)[0].(map[string]any)["name"] != "b.txt" {
+		t.Fatalf("legacy page: %#v", out)
+	}
+	native := fiber.Map{"entries": []any{}, "total": int64(100), "offset": int64(20)}
+	pageLegacyFileBrowse(native, "TXT", 1, 1)
+	if native["offset"] != int64(20) {
+		t.Fatal("native pagination applied twice")
+	}
+}
+
+func TestUploadResumeMetadata(t *testing.T) {
+	id := "11111111-1111-4111-8111-111111111111"
+	input := fileUploadStart{TransferID: id, Directory: "/tmp", Name: "file", Size: 6}
+	if err := validateFileUploadStart(input); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"invalid", "../file", "11111111-1111-4111-8111-111111111111.extra"} {
+		input.TransferID = bad
+		if err := validateFileUploadStart(input); err == nil {
+			t.Fatalf("accepted id %q", bad)
+		}
+	}
+	prefix := strings.Repeat("ab", 32)
+	reply := map[string]any{"transfer_id": id, "supports_resume": true, "checksums": true, "offset": int64(3), "prefix_sha256": prefix}
+	out, err := fileUploadStartResponse(reply, id, 6, true)
+	if err != nil || out["offset"] != int64(3) || out["prefix_sha256"] != prefix || out["supports_resume"] != true {
+		t.Fatalf("resume reply: %#v %v", out, err)
+	}
+	for _, bad := range []any{int64(-1), int64(7), "3", float64(1.5)} {
+		reply["offset"] = bad
+		if _, err := fileUploadStartResponse(reply, id, 6, true); err == nil {
+			t.Fatalf("accepted offset %#v", bad)
+		}
+	}
+	reply["offset"] = int64(3)
+	reply["prefix_sha256"] = "bad"
+	if _, err := fileUploadStartResponse(reply, id, 6, true); err == nil {
+		t.Fatal("invalid prefix accepted")
+	}
+	legacy := map[string]any{"transfer_id": id}
+	if _, err := fileUploadStartResponse(legacy, id, 6, false); err != nil {
+		t.Fatalf("legacy broken: %v", err)
+	}
+	if _, err := fileUploadStartResponse(legacy, id, 6, true); err == nil {
+		t.Fatal("legacy resume accepted")
 	}
 }

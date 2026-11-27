@@ -28,6 +28,7 @@ func validRDPCredential(value string, maximum int, required bool) bool {
 }
 
 func (s *Server) registerRemoteProxy(app *fiber.App) {
+	app.Get("/agents/:agent_id/remote-control/preflight/", s.authenticate, require("can_use_mesh"), s.remotePreflight)
 	app.Get("/core/remote-proxy/status/", s.authenticate, require("can_use_mesh"), s.remoteProxyStatus)
 	if !s.RemoteProxyEnabled {
 		return
@@ -90,6 +91,9 @@ func (s *Server) startRemoteProxySession(c fiber.Ctx) error {
 		}
 	}
 	p := principal(c)
+	if !remoteProxyPermissions(p, protocol) {
+		return errForbidden()
+	}
 	if p.Token == nil {
 		return errForbidden()
 	}

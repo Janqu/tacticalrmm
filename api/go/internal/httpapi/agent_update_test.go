@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
-	"github.com/amidaware/tacticalrmm/api/go/internal/pep440"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/pep440"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -163,7 +163,9 @@ func TestManualAgentUpdatePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliveryErr = errors.New("ambiguous delivery")
-	request(selection, 503)
+	if got := request(selection, 200); got["queued"] != 1 || got["deferred"] != 1 {
+		t.Fatalf("unconfirmed delivery was not retained: %v", got)
+	}
 	if sent["url"] != "https://rmm.example/2.11.1-qdt6/qdt-rmm-agent-linux-amd64" {
 		t.Fatalf("wrong Linux payload: %v", sent)
 	}

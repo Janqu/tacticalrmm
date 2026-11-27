@@ -1,9 +1,14 @@
 package httpapi
 
 import (
+	"context"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"os"
+	"strings"
 	"testing"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 )
 
 func TestUninstallSupported(t *testing.T) {
@@ -77,4 +82,43 @@ func TestAgentRemovalQueuePostgres(t *testing.T) {
 
 	f.exec(`INSERT INTO qdt_snmp_snmpdevice (id, site_id, probe_agent_id, name) VALUES (1, 11, 23, 'switch')`)
 	f.call("DELETE", "/agents/"+writeLinux+"/", "scoped-key", "", 409)
+}
+
+func TestAgentRemovalWorkerStatementsPostgres(t *testing.T) {
+	dsn := os.Getenv("TRMM_AGENT_WRITES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires isolated PostgreSQL test database")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	pool.SetMaxIdleConns(1)
+	t.Cleanup(func() { pool.Close() })
+	for _, sql := range []string{
+		`CREATE TEMP TABLE go_agent_removal (id bigint,agent_pk bigint,agent_id text,hostname text,platform text,mesh_node_id text,requested_by text,stage text,updated_at timestamptz)`,
+		`INSERT INTO go_agent_removal VALUES (1,1,'test','test','windows','','test','pending','2000-01-01')`,
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{DB: db}
+	processed, err := s.ProcessAgentRemovals(context.Background())
+	if !processed || err == nil || !strings.Contains(err.Error(), "agent removal requires NATS") {
+		t.Fatalf("processed=%v error=%v", processed, err)
+	}
+	var updated bool
+	if err := db.Raw(`SELECT updated_at > '2000-01-02'::timestamptz FROM go_agent_removal WHERE id=1`).Scan(&updated).Error; err != nil || !updated {
+		t.Fatalf("timestamp update: %v %v", updated, err)
+	}
+	var locks int64
+	if err := db.Raw(`SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'`).Scan(&locks).Error; err != nil || locks != 0 {
+		t.Fatalf("leaked locks=%d error=%v", locks, err)
+	}
 }

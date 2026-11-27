@@ -3,6 +3,9 @@ package httpapi
 import (
 	"io"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +101,79 @@ func TestInstallerInfoReturnsTokenScope(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("installer info %s missing %s", got, want)
 		}
+	}
+}
+
+func TestLinuxInstallerDependencies(t *testing.T) {
+	for _, tc := range []struct {
+		name, uid, manager          string
+		installed, fail, incomplete bool
+	}{
+		{name: "debian root", uid: "0", manager: "apt-get"},
+		{name: "debian sudo", uid: "1000", manager: "apt-get"},
+		{name: "alpine", uid: "0", manager: "apk"},
+		{name: "already installed", uid: "0", manager: "apt-get", installed: true},
+		{name: "package failure", uid: "0", manager: "apt-get", fail: true},
+		{name: "incomplete installation", uid: "0", manager: "apt-get", incomplete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, body string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("id", "echo "+tc.uid)
+			write("env", "shift\nexec \"$@\"")
+			write("sudo", "echo sudo >> \"$CALLS\"\nexec \"$@\"")
+			body := "echo \"$0 $*\" >> \"$CALLS\"\n"
+			if tc.fail {
+				body += "exit 42\n"
+			}
+			if !tc.fail && !tc.incomplete {
+				body += `for program in Xvfb xauth xterm import xdotool xclip dbus-run-session xfce4-session xfwm4 xfce4-panel xfdesktop thunar; do
+    printf '#!/bin/sh\nexit 0\n' > "$PATH/$program"
+    /bin/chmod 700 "$PATH/$program"
+done
+`
+			}
+			write(tc.manager, body)
+			if tc.installed {
+				for _, name := range strings.Fields("Xvfb xauth xterm import xdotool xclip dbus-run-session xfce4-session xfwm4 xfce4-panel xfdesktop thunar") {
+					write(name, "exit 0")
+				}
+			}
+			cmd := exec.Command("/bin/sh", "-c", "set -eu\n"+linuxRemoteDependencies+"\necho installed")
+			cmd.Env = []string{"PATH=" + dir, "CALLS=" + filepath.Join(dir, "calls")}
+			out, err := cmd.CombinedOutput()
+			if tc.fail || tc.incomplete {
+				if tc.incomplete && !strings.Contains(string(out), "installation incomplete") {
+					t.Fatalf("missing diagnosis: %s", out)
+				}
+				if err == nil || strings.Contains(string(out), "installed") {
+					t.Fatalf("package failure ignored: %s %v", out, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("script: %s %v", out, err)
+			}
+			calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+			if tc.installed {
+				if len(calls) != 0 {
+					t.Fatalf("reinstalled dependencies: %s", calls)
+				}
+				return
+			}
+			for _, want := range []string{"xfce4-session", "xvfb", "xclip", "thunar"} {
+				if !strings.Contains(string(calls), want) {
+					t.Fatalf("missing %s: %s", want, calls)
+				}
+			}
+			if tc.uid != "0" && !strings.Contains(string(calls), "sudo") {
+				t.Fatal("missing elevation")
+			}
+		})
 	}
 }
