@@ -1,0 +1,15 @@
+# Optional overlay for a single Compose API/worker deployment.
+# Do not enable alongside a dedicated rmm-service-desk mail worker.
+services:
+  api:
+    environment:
+      SERVICE_DESK_PORTAL_URL: https://portal.q-dt.de
+      SERVICE_DESK_M365_MAILBOX: ${SERVICE_DESK_M365_MAILBOX:?Set the support mailbox}
+      SERVICE_DESK_M365_TENANT_ID: ${SERVICE_DESK_M365_TENANT_ID:?Set the tenant ID}
+      SERVICE_DESK_M365_CLIENT_ID: ${SERVICE_DESK_M365_CLIENT_ID:?Set the application ID}
+      SERVICE_DESK_M365_CLIENT_SECRET_FILE: /run/secrets/service_desk_m365
+    secrets:
+      - service_desk_m365
+secrets:
+  service_desk_m365:
+    file: ${SERVICE_DESK_M365_CLIENT_SECRET_FILE:?Set the local credential file path}
