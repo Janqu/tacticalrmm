@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 )
 
 func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
-	t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", "update_backup_profile,archive_backup_profile")
+	t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", "update_backup_profile,archive_backup_profile,run_command")
 	tx := healthReportTestDB(t)
 	visible, hidden := "agent-visible-abcdefghijklmnop", "agent-hidden-abcdefghijklmnop"
 	if err := tx.Exec("UPDATE agents_agent SET agent_id=? WHERE id=21", visible).Error; err != nil {
@@ -38,8 +38,8 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	}
 	roleID := int64(7)
 	user := accounts.User{ID: 9, Username: "mcp-scoped", IsActive: true, RoleID: &roleID, BlockDashboardLogin: true}
-	role := accounts.Role{ID: roleID, CanListClients: true}
-	key := accounts.APIKey{ID: 1, Key: "mcp-scoped-key", UserID: user.ID}
+	role := accounts.Role{ID: roleID, CanListClients: true, CanUseMCP: true, CanWriteMCP: true, CanMCPRunCommands: true, CanMCPRunScripts: true}
+	key := accounts.APIKey{ID: 1, Key: accounts.HashAPIKey("mcp-scoped-key"), UserID: user.ID}
 	for _, fixture := range []any{&user, &role, &key} {
 		if err := tx.Create(fixture).Error; err != nil {
 			t.Fatal(err)
@@ -47,7 +47,7 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	}
 	app := New(tx, nil, Config{AgentAPIURL: "https://api.example.test", Origins: []string{"https://rmm.example.test"}})
 	direct := httptest.NewRequest("GET", "https://api.example.test/clients/", nil)
-	direct.Header.Set("X-API-KEY", key.Key)
+	direct.Header.Set("X-API-KEY", "mcp-scoped-key")
 	directRes, directErr := app.Test(direct)
 	if directErr != nil {
 		t.Fatal(directErr)
@@ -61,7 +61,7 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 		req := httptest.NewRequest("POST", "https://api.example.test/mcp", bytes.NewReader(body))
-		req.Header.Set("X-API-KEY", key.Key)
+		req.Header.Set("X-API-KEY", "mcp-scoped-key")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		res, err := app.Test(req)
@@ -80,6 +80,22 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	}
 	call := func(name string, args map[string]any) string {
 		return rpc("tools/call", map[string]any{"name": name, "arguments": args}, 200)
+	}
+	if err := tx.Model(&role).Update("can_use_mcp", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	rpc("tools/list", map[string]any{}, 403)
+	if err := tx.Model(&role).Update("can_use_mcp", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Model(&role).Update("can_write_mcp", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := call("archive_backup_profile", map[string]any{"profile_id": 1}); !strings.Contains(result, "MCP access denied") {
+		t.Fatalf("MCP write denial: %s", result)
+	}
+	if err := tx.Model(&role).Update("can_write_mcp", true).Error; err != nil {
+		t.Fatal(err)
 	}
 	listed := call("list_clients", map[string]any{})
 	if !strings.Contains(listed, "Visible") || strings.Contains(listed, "Hidden") || strings.Contains(listed, "Empty") || strings.Contains(listed, `"isError":true`) {
@@ -134,6 +150,13 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	}
 	assertDenied("403")
 	if err := tx.Model(&role).Update("can_send_cmd", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Model(&role).Update("can_mcp_run_commands", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	assertDenied("MCP access denied")
+	if err := tx.Model(&role).Update("can_mcp_run_commands", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	// Visible agent reaches the unconfigured messaging boundary; hidden one cannot.

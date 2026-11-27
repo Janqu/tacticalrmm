@@ -64,6 +64,18 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	if strings.Contains(name, "backup") {
 		return executeMCPBackup(name, a, call)
 	}
+	if strings.Contains(name, "flow") {
+		return executeMCPFlow(name, a, call)
+	}
+	if strings.Contains(name, "article") {
+		return executeMCPArticle(name, a, call)
+	}
+	if strings.Contains(name, "ticket") {
+		return executeMCPTicket(name, a, call)
+	}
+	if strings.Contains(name, "inventory_floorplan") || strings.Contains(name, "inventory_room") {
+		return executeMCPFloorplan(name, a, call)
+	}
 	pathArg := func(key string) string { return url.PathEscape(fmt.Sprint(a[key])) }
 	get := func(path string) (any, error) { return call("GET", path, nil, nil) }
 	query := func(mapping map[string]string) url.Values {
@@ -81,7 +93,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	// These paths are constants plus schema-validated path components; callers
 	// never supply URLs or HTTP methods and credentials never leave this process.
 	simple := map[string]string{
-		"ping_agent": agent + "ping/", "list_software": "/software/" + pathArg("agent_id") + "/",
+		"list_agent_tasks": agent + "tasks/",
+		"take_screenshot":  agent + "screenshot/",
+		"ping_agent":       agent + "ping/", "list_software": "/software/" + pathArg("agent_id") + "/",
 		"list_windows_updates": "/winupdate/" + pathArg("agent_id") + "/", "list_pending_actions": agent + "pendingactions/",
 		"get_script": "/scripts/" + pathArg("script_id") + "/", "list_automation_policies": "/automation/policies/",
 		"get_automation_overview": "/automation/policies/overview/", "list_alert_templates": "/alerts/templates/",
@@ -90,6 +104,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 		"get_snmp_device": device, "get_snmp_site_probe": "/qdt_snmp/sites/" + pathArg("site_id") + "/probe/",
 	}
 	if path, ok := simple[name]; ok {
+		if name == "take_screenshot" {
+			return call("POST", path, nil, map[string]any{})
+		}
 		return get(path)
 	}
 	switch name {
@@ -108,7 +125,7 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	case "list_snmp_device_presets":
 		return call("GET", "/qdt_snmp/presets/", query(map[string]string{"device_type": "device_type"}), nil)
 	case "list_inventory_assets":
-		return call("GET", "/qdt_inventory/assets/", query(map[string]string{"site_id": "site", "search": "search", "category": "category", "state": "state", "page": "page"}), nil)
+		return call("GET", "/qdt_inventory/assets/", query(map[string]string{"site_id": "site", "profile_id": "profile", "plan_id": "plan", "room_id": "room", "search": "search", "category": "category", "state": "state", "source": "source", "page": "page"}), nil)
 	case "get_inventory_asset_history":
 		return call("GET", asset+"history/", query(map[string]string{"page": "page"}), nil)
 	case "list_inventory_sources":
@@ -210,8 +227,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 				if resource == "tasks" {
 					key = "task_type"
 				}
-				if body["policy"] == nil || body[key] == nil {
-					return nil, fmt.Errorf("policy and item type required")
+				hasPolicy, hasAgent := body["policy"] != nil, body["agent"] != nil
+				if body[key] == nil || (!hasPolicy && !(resource == "tasks" && hasAgent)) || (hasPolicy && hasAgent) {
+					return nil, fmt.Errorf("item type and exactly one target required: policy, or agent for tasks")
 				}
 			}
 			if actions, ok := body["actions"].([]any); ok {

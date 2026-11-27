@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,11 +14,13 @@ import (
 func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 	t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", "update_inventory_asset")
 	var paths []string
+	var queries []string
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-API-KEY") != "caller-key" {
 			t.Error("caller credential not forwarded")
 		}
 		paths = append(paths, r.URL.Path)
+		queries = append(queries, r.URL.RawQuery)
 		if r.RequestURI != r.URL.RequestURI() {
 			t.Error("server-side RequestURI missing from in-process dispatch")
 		}
@@ -29,7 +32,7 @@ func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 		}
 		io.WriteString(w, `{"count":1,"results":[{"id":1}]}`)
 	})
-	handler := newMCPHandler(api)
+	handler := newMCPHandler(api, allowMCPTest)
 	rpc := func(method string, params any) map[string]any {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -70,8 +73,8 @@ func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 	call := func(name string, args any) map[string]any {
 		return rpc("tools/call", map[string]any{"name": name, "arguments": args})
 	}
-	result = call("list_inventory_assets", map[string]any{"search": "printer"})
-	if result["isError"] == true || len(paths) != 1 || paths[0] != "/qdt_inventory/assets/" {
+	result = call("list_inventory_assets", map[string]any{"search": "printer", "source": "agent"})
+	if result["isError"] == true || len(paths) != 1 || paths[0] != "/qdt_inventory/assets/" || !strings.Contains(queries[0], "source=agent") {
 		t.Fatalf("read failed: %v %v", result, paths)
 	}
 	for _, tc := range []struct {
@@ -86,12 +89,12 @@ func TestMCPProtocolCatalogAndSecurity(t *testing.T) {
 		{"run_command", map[string]any{"agent_id": "a", "command": "mkfs.ext4 /dev/sda", "shell": "bash"}},
 		{"control_service", map[string]any{"agent_id": "a", "service_name": "../../core/settings", "action": "start"}},
 		{"start_backup", map[string]any{"profile_id": "../key"}},
-		{"restore_backup", map[string]any{"run_id": 1}},
-		{"restore_backup", map[string]any{"run_id": 1, "paths": []any{"a"}, "target_agent": "../foreign"}},
 		{"verify_backup", map[string]any{"run_id": "../key"}},
 		{"verify_backup", map[string]any{"run_id": 1, "source": "other"}},
 		{"verify_backup", map[string]any{"run_id": 1, "destination": "/overwrite"}},
 		{"verify_backup", map[string]any{"run_id": 1, "target_agent": "../foreign"}},
+		{"restore_backup", map[string]any{"run_id": 1}},
+		{"restore_backup", map[string]any{"run_id": 1, "paths": []any{"a"}, "target_agent": "../foreign"}},
 		{"preview_backup_file", map[string]any{"run_id": 1, "path": "bad\x00file"}},
 		{"update_backup_profile", map[string]any{"profile_id": 1, "name": "lost update"}},
 		{"update_backup_profile", map[string]any{"profile_id": 1, "expected_version": 1, "hooks": map[string]any{"pre": map[string]any{"script_id": 1, "timeout": 999}}}},
@@ -140,7 +143,7 @@ func TestMCPIngressRejectsAnonymousAndForeignOrigins(t *testing.T) {
 }
 
 func TestMCPPromptsLegacyParity(t *testing.T) {
-	handler := newMCPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("prompt must not call API") }))
+	handler := newMCPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("prompt must not call API") }), allowMCPTest)
 	rpc := func(method string, params any, wantError bool) map[string]any {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -187,3 +190,5 @@ func TestMCPPromptsLegacyParity(t *testing.T) {
 	rpc("prompts/get", map[string]any{"name": "triage_device", "arguments": map[string]string{}}, true)
 	rpc("prompts/get", map[string]any{"name": "fleet_health", "arguments": map[string]string{"unknown": "value"}}, true)
 }
+
+func allowMCPTest(context.Context, string, string, bool) error { return nil }

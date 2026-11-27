@@ -1,5 +1,16 @@
 [
   {
+    "name": "list_agent_tasks",
+    "description": "List scheduled and manual tasks and their current results for one agent. Read this before changing or running tasks. Task execution is separate from reading or saving.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": { "agent_id": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_-]+$" } },
+      "required": ["agent_id"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "list_clients",
     "description": "List clients and their sites, with agent counts and failing check counts.\n\nUse this to turn a company or location name into the client_id / site_id that\nlist_agents and list_alerts take.",
     "readOnly": true,
@@ -589,7 +600,7 @@
   },
   {
     "name": "save_automation_item",
-    "description": "Create or partially update a policy check or scheduled task.\n\nRead get_automation_item first when editing. Creation needs policy (ID).\nChecks need check_type and type-specific fields (e.g. disk/threshold).\nTasks need name, task_type and actions: [{type: \"script\", script: ID,\nscript_args: [], timeout: 90}] or [{type: \"cmd\", command: \"whoami\",\nshell: \"powershell\", timeout: 90}]. Scheduled types also need run_time_date\nand interval fields. Include task_type when changing scheduling fields;\notherwise the API ignores them. Use enabled=false to disable a task.\nThe backend validates fields; a policy change propagates to its agents.",
+    "description": "Create or partially update a policy check or an agent/policy task. Read get_automation_item before editing; use list_agent_tasks for an agent's current tasks. Creation requires exactly one target in data: policy (ID), or agent (agent_id) for tasks. Checks require policy and check_type. Tasks require name, task_type and actions: [{type: \"script\", script: ID, script_args: [], timeout: 90}] or [{type: \"cmd\", command: \"whoami\", shell: \"powershell\", timeout: 90}]. Scheduled types also require run_time_date and interval fields. Include task_type when changing scheduling fields. Use enabled=false to save a disabled task for review; enabling schedules can cause execution. A policy change propagates to its agents. Task execution via run_automation_task is a separate write operation. API role/site scope and server write-tool allowlist still apply.",
     "readOnly": false,
     "inputSchema": {
       "type": "object",
@@ -839,6 +850,19 @@
         "command",
         "shell"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "take_screenshot",
+    "description": "Capture the primary screen of one online Windows device in its logged-in user session and return a JPEG image. Screen contents may be sensitive. Requires script execution permission; a logged-in desktop is required. The capture is audited and is not stored by RMM.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,200}$" }
+      },
+      "required": ["agent_id"],
       "additionalProperties": false
     }
   },
@@ -1583,7 +1607,7 @@
   },
   {
     "name": "list_inventory_assets",
-    "description": "Search visible inventory; paginated result with 50 assets per page.",
+    "description": "Search visible inventory, optionally by profile, floor plan and room. Provide plan_id when filtering by room_id. Up to 50 assets per page.",
     "readOnly": true,
     "inputSchema": {
       "type": "object",
@@ -1591,6 +1615,18 @@
         "site_id": {
           "type": "integer",
           "minimum": 1
+        },
+        "profile_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "plan_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "room_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
         },
         "search": {
           "type": "string",
@@ -1602,6 +1638,14 @@
         "state": {
           "type": "string"
         },
+        "source": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "snmp",
+            "manual"
+          ]
+        },
         "page": {
           "type": "integer",
           "minimum": 1,
@@ -1609,6 +1653,7 @@
         }
       },
       "required": [],
+      "dependentRequired": {"room_id": ["plan_id"]},
       "additionalProperties": false
     }
   },
@@ -2791,14 +2836,6 @@
     }
   },
   {
-    "name": "restore_backup",
-    "description": "Restore selected exact manifest files or folders, including descendants, to the source or another permitted agent. paths=[] explicitly restores all files. Copy the repository key to a different target first with copy_backup_key. A custom destination parent must already exist; files go to a new restore subfolder. Poll list_backup_restores.",
-    "readOnly": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "run_id": {
-  {
     "name": "verify_backup",
     "description": "Queue an integrity verification of a successful backup without restoring files. Requires an online permitted agent with the repository key. May consume significant storage/network I/O. Choose primary or a completed replica; poll list_backup_restores for the verification result. This is not a database restore test.",
     "readOnly": false,
@@ -2813,6 +2850,14 @@
       "additionalProperties": false
     }
   },
+  {
+    "name": "restore_backup",
+    "description": "Restore selected exact manifest files or folders, including descendants, to the source or another permitted agent. paths=[] explicitly restores all files. Copy the repository key to a different target first with copy_backup_key. A custom destination parent must already exist; files go to a new restore subfolder. Poll list_backup_restores.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
           "type": "integer",
           "minimum": 1,
           "maximum": 2147483647
@@ -2987,5 +3032,774 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "list_flows",
+    "description": "List flows visible to the current user. Inspect a flow and its current draft_revision before changing it.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_flow",
+    "description": "Read a flow draft and published version, including graph, target agents, status and draft_revision. Device and site scope applies.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "flow_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "validate_flow",
+    "description": "Validate a complete graph before publishing. Graph has schema_version=1, nodes with id/type/config, and edges with source/port/target; start must be connected to supported steps.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "graph": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "config": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "edges": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "port",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "nodes",
+            "edges"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "graph"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_flow",
+    "description": "Create an inactive draft. Set layout={} if no positions exist. Validate the graph before publication; assigned agent IDs must be in your scope.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "graph": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "config": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "edges": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "port",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "nodes",
+            "edges"
+          ],
+          "additionalProperties": false
+        },
+        "layout": {
+          "type": "object"
+        },
+        "agent_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "maxItems": 5000
+        }
+      },
+      "required": [
+        "name",
+        "graph",
+        "layout",
+        "agent_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_flow",
+    "description": "Replace the editable draft. Read the current flow first and send its draft_revision. This does not alter the published version until publish_flow.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "draft_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "graph": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "config": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "edges": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "port",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "nodes",
+            "edges"
+          ],
+          "additionalProperties": false
+        },
+        "layout": {
+          "type": "object"
+        },
+        "agent_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "maxItems": 5000
+        }
+      },
+      "required": [
+        "flow_id",
+        "draft_revision",
+        "name",
+        "graph",
+        "layout",
+        "agent_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "publish_flow",
+    "description": "Publish the validated draft as a new inactive version. Read the flow first and provide its current draft_revision. A webhook token is returned only once for webhook starts.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "draft_revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "flow_id",
+        "draft_revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_flow_enabled",
+    "description": "Enable or disable automatic triggers on the published version. Read the flow first and provide its current draft_revision.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "draft_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flow_id",
+        "draft_revision",
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_flow_draft",
+    "description": "Permanently delete an unpublished draft only. Published flows retain their audit history; disable them instead. Read the flow first and provide its current draft_revision.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "draft_revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "flow_id",
+        "draft_revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "schedule_flow_run",
+    "description": "Request a one-time, phone-approved start of a published manual Windows service-check flow on one assigned device. Supply an exact RFC 3339 time with offset. The phone can approve only from that time until 15 minutes later. This tool stages the request without contacting the agent. For an internal ticket, the flow must branch from confirmed_problem eq true.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "agent_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{21,200}$" },
+        "run_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["flow_id", "agent_id", "run_at"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_flow",
+    "description": "Manually start a published flow on selected agents within its published target set. Device actions may execute. Use debug_step with exactly one agent for stepwise testing.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "maxItems": 5000
+        },
+        "input": {
+          "type": "object"
+        },
+        "debug_step": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flow_id",
+        "agent_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_flow_runs",
+    "description": "List the latest runs for a flow, with statuses and timestamps.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flow_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "flow_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_flow_run",
+    "description": "Read a run and its step results for diagnosis or stepwise testing.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pause_flow_run",
+    "description": "Pause a queued flow run or request a pause after its running step completes. Paused runs expire after 24 hours and hold the device slot.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "continue_flow_run",
+    "description": "Resume a paused flow run or execute the next step of a paused debug run.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "confirm_flow_run",
+    "description": "Confirm the result of a waiting manual task step. Read the run first; outcome is success or error.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "success",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "node_id",
+        "outcome"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "abort_flow_run",
+    "description": "Abort queued or waiting steps of a run; an already running device step may finish before abort.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_articles",
+    "description": "Search documentation articles in the current user's site scope. Use get_article before editing; portal visibility is separate from staff visibility.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"search":{"type":"string","maxLength":200},"site_id":{"type":"integer","minimum":1},"client_id":{"type":"integer","minimum":1},"category":{"type":"string","maxLength":80},"tag":{"type":"string","maxLength":64},"uncategorized":{"type":"boolean"},"sort":{"type":"string","enum":["updated","title","oldest"]},"page":{"type":"integer","minimum":1}},"additionalProperties":false}
+  },
+  {
+    "name": "get_article",
+    "description": "Read a documentation article, including its current version, content, customer visibility, selected customer IDs and software gate.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"article_id":{"type":"integer","minimum":1}},"required":["article_id"],"additionalProperties":false}
+  },
+  {
+    "name": "list_article_revisions",
+    "description": "List revisions of a visible documentation article.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"article_id":{"type":"integer","minimum":1},"page":{"type":"integer","minimum":1}},"required":["article_id"],"additionalProperties":false}
+  },
+  {
+    "name": "get_article_revision",
+    "description": "Read one historical revision of a visible documentation article.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"article_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1}},"required":["article_id","revision"],"additionalProperties":false}
+  },
+  {
+    "name": "create_article",
+    "description": "Create a documentation article at an authorized site. Customer visibility defaults to private; publishing requires portal_visible=true and selected portal_client_ids within your scope.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"site_id":{"type":"integer","minimum":1},"title":{"type":"string","minLength":1,"maxLength":200},"body":{"type":"string","minLength":1,"maxLength":2097152},"body_format":{"type":"string","enum":["markdown","tiptap"]},"category":{"type":"string","maxLength":80},"tags":{"type":"array","maxItems":50,"items":{"type":"string"}},"portal_visible":{"type":"boolean"},"portal_client_ids":{"type":"array","maxItems":100,"items":{"type":"integer","minimum":1}},"article_software_name":{"type":"string","maxLength":160}},"required":["site_id","title","body"],"additionalProperties":false}
+  },
+  {
+    "name": "update_article",
+    "description": "Edit an article using its current version from get_article. Only supplied changes are applied; existing content and customer visibility are retained. The API rejects stale versions and out-of-scope customer IDs.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"article_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"changes":{"type":"object","minProperties":1,"properties":{"title":{"type":"string","minLength":1,"maxLength":200},"body":{"type":"string","minLength":1,"maxLength":2097152},"body_format":{"type":"string","enum":["markdown","tiptap"]},"category":{"type":"string","maxLength":80},"tags":{"type":"array","maxItems":50,"items":{"type":"string"}},"portal_visible":{"type":"boolean"},"portal_client_ids":{"type":"array","maxItems":100,"items":{"type":"integer","minimum":1}},"article_software_name":{"type":"string","maxLength":160}},"additionalProperties":false}},"required":["article_id","expected_version","changes"],"additionalProperties":false}
+  },
+  {
+    "name": "list_tickets",
+    "description": "Search service-desk tickets within your scope, optionally linked to one exact agent. Returns up to 50 tickets per page and view counts.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "site_id": {"type":"integer","minimum":1},
+        "client_id": {"type":"integer","minimum":1},
+        "agent_id": {"type":"string","minLength":1,"maxLength":200,"description":"Exact agent_id from list_agents."},
+        "search": {"type":"string","maxLength":200},
+        "status": {"type":"string","enum":["open","progress","waiting","closed"]},
+        "priority": {"type":"string","enum":["low","normal","high","urgent"]},
+        "category": {"type":"string","maxLength":80},
+        "team": {"type":"string","maxLength":80},
+        "tag": {"type":"string","maxLength":40},
+        "view": {"type":"string","enum":["all","active","mine","unassigned","overdue","closed"]},
+        "sort": {"type":"string","enum":["updated","priority","due"]},
+        "page": {"type":"integer","minimum":1,"maximum":100000}
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_ticket",
+    "description": "Read ticket details, current version, comments, time entries and linked device. Use the oldest returned comment ID as comments_before to continue.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"ticket_id":{"type":"integer","minimum":1},"comments_before":{"type":"integer","minimum":1}},"required":["ticket_id"],"additionalProperties":false}
+  },
+  {
+    "name": "get_ticket_options",
+    "description": "List visible customers and sites for ticket creation and filtering.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+  },
+  {
+    "name": "list_ticket_assignees",
+    "description": "List staff eligible to handle tickets at the given site. Requires ticket management permission.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"site_id":{"type":"integer","minimum":1}},"required":["site_id"],"additionalProperties":false}
+  },
+  {
+    "name": "list_ticket_time_entries",
+    "description": "List time entries for a visible ticket. Use the oldest returned entry ID as before to continue.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"ticket_id":{"type":"integer","minimum":1},"before":{"type":"integer","minimum":1}},"required":["ticket_id"],"additionalProperties":false}
+  },
+  {
+    "name": "create_ticket",
+    "description": "Create a service-desk ticket after user approval. Defaults to open, normal priority and private. Set portal_visible only with explicit user approval for customer visibility.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "site_id": {"type":"integer","minimum":1},
+        "title": {"type":"string","minLength":1,"maxLength":200},
+        "body": {"type":"string","minLength":1,"maxLength":100000},
+        "status": {"type":"string","enum":["open","progress","waiting","closed"]},
+        "priority": {"type":"string","enum":["low","normal","high","urgent"]},
+        "category": {"type":"string","maxLength":80},
+        "agent_id": {"type":"integer","minimum":1,"description":"Numeric RMM device record ID (pk)."},
+        "requester_id": {"type":"integer","minimum":1},
+        "assignee_id": {"type":"integer","minimum":1},
+        "team": {"type":"string","maxLength":80},
+        "ticket_type": {"type":"string","enum":["question","incident","problem","task"]},
+        "tags": {"type":"array","maxItems":20,"items":{"type":"string","minLength":1,"maxLength":40}},
+        "due_at": {"type":"string","format":"date-time"},
+        "portal_visible": {"type":"boolean"}
+      },
+      "required": ["site_id","title","body"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_ticket",
+    "description": "Update only the supplied ticket fields after user approval. Take expected_version from get_ticket. Use null to clear an assignee, requester, device or due date. Portal visibility changes affect customer access.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ticket_id": {"type":"integer","minimum":1},
+        "expected_version": {"type":"integer","minimum":1},
+        "changes": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "title": {"type":"string","minLength":1,"maxLength":200},
+            "body": {"type":"string","minLength":1,"maxLength":100000},
+            "status": {"type":"string","enum":["open","progress","waiting","closed"]},
+            "priority": {"type":"string","enum":["low","normal","high","urgent"]},
+            "category": {"type":"string","maxLength":80},
+            "agent_id": {"type":["integer","null"],"minimum":1},
+            "requester_id": {"type":["integer","null"],"minimum":1},
+            "assignee_id": {"type":["integer","null"],"minimum":1},
+            "team": {"type":"string","maxLength":80},
+            "ticket_type": {"type":"string","enum":["question","incident","problem","task"]},
+            "tags": {"type":"array","maxItems":20,"items":{"type":"string","minLength":1,"maxLength":40}},
+            "due_at": {"type":["string","null"],"format":"date-time"},
+            "portal_visible": {"type":"boolean"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["ticket_id","expected_version","changes"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "add_ticket_comment",
+    "description": "Add an internal ticket note after user approval. Use public=true only for an explicitly approved customer-visible comment, which can also notify the requester. Use the current ticket version.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"ticket_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"body":{"type":"string","minLength":1,"maxLength":10000},"public":{"type":"boolean"}},"required":["ticket_id","expected_version","body"],"additionalProperties":false}
+  },
+  {
+    "name": "add_ticket_time_entry",
+    "description": "Book work time on a ticket after user approval. Use its current version and work_date as YYYY-MM-DD.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"ticket_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"work_date":{"type":"string","format":"date"},"minutes":{"type":"integer","minimum":1,"maximum":1440},"description":{"type":"string","minLength":1,"maxLength":10000}},"required":["ticket_id","expected_version","work_date","minutes","description"],"additionalProperties":false}
+  },
+  {
+    "name": "list_inventory_floorplans",
+    "description": "List floor plans and their building names for a visible site. Open a plan to see its rooms and placed devices.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"site_id":{"type":"integer","minimum":1}},"required":["site_id"],"additionalProperties":false}
+  },
+  {
+    "name": "get_inventory_floorplan",
+    "description": "Read a floor plan, building name, rooms, racks, placed inventory assets and current version.",
+    "readOnly": true,
+    "inputSchema": {"type":"object","properties":{"plan_id":{"type":"integer","minimum":1}},"required":["plan_id"],"additionalProperties":false}
+  },
+  {
+    "name": "create_inventory_floorplan",
+    "description": "Create an empty floor plan at an authorized site after user approval. Use building to group floor plans and name for the floor or plan name. Dimensions are in plan units.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"site_id":{"type":"integer","minimum":1},"name":{"type":"string","minLength":1,"maxLength":120},"building":{"type":"string","maxLength":120},"width":{"type":"number","minimum":100,"maximum":10000},"height":{"type":"number","minimum":100,"maximum":10000}},"required":["site_id","name","width","height"],"additionalProperties":false}
+  },
+  {
+    "name": "update_inventory_floorplan",
+    "description": "Rename an existing floor plan or change its building label after user approval. Use the version returned by get_inventory_floorplan. Retains rooms and placements.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"plan_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"changes":{"type":"object","minProperties":1,"properties":{"name":{"type":"string","minLength":1,"maxLength":120},"building":{"type":"string","maxLength":120}},"additionalProperties":false}},"required":["plan_id","expected_version","changes"],"additionalProperties":false}
+  },
+  {
+    "name": "create_inventory_room",
+    "description": "Add a rectangular room to a floor plan after user approval. Use the current plan version, a new room ID, and coordinates and dimensions within the plan.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"plan_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"room_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"name":{"type":"string","minLength":1,"maxLength":120},"number":{"type":"string","maxLength":64},"x":{"type":"number","minimum":0},"y":{"type":"number","minimum":0},"width":{"type":"number","exclusiveMinimum":0},"height":{"type":"number","exclusiveMinimum":0}},"required":["plan_id","expected_version","room_id","name","x","y","width","height"],"additionalProperties":false}
+  },
+  {
+    "name": "update_inventory_room",
+    "description": "Change a room's name or number after user approval, using the current plan version. Retains room geometry and placed devices.",
+    "readOnly": false,
+    "inputSchema": {"type":"object","properties":{"plan_id":{"type":"integer","minimum":1},"expected_version":{"type":"integer","minimum":1},"room_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"changes":{"type":"object","minProperties":1,"properties":{"name":{"type":"string","minLength":1,"maxLength":120},"number":{"type":"string","maxLength":64}},"additionalProperties":false}},"required":["plan_id","expected_version","room_id","changes"],"additionalProperties":false}
   }
 ]

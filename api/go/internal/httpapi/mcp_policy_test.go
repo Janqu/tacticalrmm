@@ -17,7 +17,7 @@ func TestMCPWritePolicy(t *testing.T) {
 	for _, allow := range []string{"", "*", "run_*", "RUN_COMMAND", "restore_backup_typo"} {
 		t.Run("denied="+allow, func(t *testing.T) {
 			t.Setenv("QDT_MCP_ALLOWED_WRITE_TOOLS", allow)
-			handler := newMCPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("blocked tool reached API") }))
+			handler := newMCPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("blocked tool reached API") }), allowMCPTest)
 			for _, def := range catalog {
 				if def.ReadOnly {
 					continue
@@ -38,7 +38,7 @@ func TestMCPWritePolicy(t *testing.T) {
 				t.Fatal("wrong dispatch")
 			}
 			w.WriteHeader(http.StatusForbidden)
-		}))
+		}), allowMCPTest)
 		result := mcpPolicyCall(t, handler, "verify_backup", map[string]any{"run_id": 9})
 		if calls != 1 || !strings.Contains(result, "returned 403") {
 			t.Fatalf("role denial lost: %s", result)

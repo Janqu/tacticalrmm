@@ -9,7 +9,7 @@ import (
 )
 
 func TestMCPNativeRouteContract(t *testing.T) {
-	app := New(nil, nil, Config{})
+	app := New(nil, nil, Config{AutomationFlowsEnabled: true})
 	var catalog []mcpToolDefinition
 	if err := json.Unmarshal(mcpCatalogJSON, &catalog); err != nil {
 		t.Fatal(err)
@@ -22,11 +22,13 @@ func TestMCPNativeRouteContract(t *testing.T) {
 			agent := "agent-visible-abcdefghijklmnop"
 			args := map[string]any{
 				"profile_id": float64(1), "run_id": float64(1), "restore_id": float64(1), "destination_id": float64(1), "target_agent": agent, "source_agent": agent, "paths": []any{"C:/test"}, "path": "C:/test", "agent": agent, "mode": "server",
-				"agent_id": agent, "script_id": float64(1), "policy_id": float64(1), "template_id": float64(1), "item_id": float64(1), "task_id": float64(1),
-				"alert_id": float64(1), "device_id": float64(1), "site_id": float64(11), "asset_id": float64(1), "pid": float64(123), "expected_version": float64(1),
-				"name": "test", "inventory_number": "test", "ip": "192.0.2.1", "cidr": "192.0.2.0/24", "community": "public", "port": float64(161),
+				"agent_id": agent, "script_id": float64(1), "policy_id": float64(1), "template_id": float64(1), "item_id": float64(1), "task_id": float64(1), "flow_id": float64(1), "draft_revision": float64(1), "enabled": true,
+				"alert_id": float64(1), "device_id": float64(1), "site_id": float64(11), "asset_id": float64(1), "article_id": float64(1), "revision": float64(1), "pid": float64(123), "expected_version": float64(1),
+				"ticket_id": float64(1), "plan_id": float64(1), "room_id": "room-1",
+				"name": "test", "title": "test", "body": "test", "inventory_number": "test", "ip": "192.0.2.1", "cidr": "192.0.2.0/24", "community": "public", "port": float64(161),
 				"kind": "check", "command": "whoami", "code": "whoami", "script_body": "whoami", "shell": "cmd", "action": "start", "service_name": "Spooler", "log_type": "System", "days": float64(1),
 				"data": map[string]any{"name": "test", "policy": float64(1), "check_type": "cpuload", "task_type": "scheduled"}, "changes": map[string]any{"notes": "test"},
+				"graph": map[string]any{"schema_version": 1, "nodes": []any{}, "edges": []any{}}, "layout": map[string]any{}, "agent_ids": []any{agent}, "node_id": "task", "outcome": "success",
 			}
 			calls := 0
 			call := func(method, path string, query url.Values, body any) (any, error) {
@@ -49,6 +51,16 @@ func TestMCPNativeRouteContract(t *testing.T) {
 				}
 				if path == "/agents/"+agent+"/" {
 					return map[string]any{"agent_id": agent}, nil
+				}
+				if (path == "/service_desk/articles/1/" || path == "/service_desk/tickets/1/") && method == "GET" {
+					return map[string]any{"record": map[string]any{"site_id": float64(11), "title": "test", "body": "test", "status": "open", "priority": "normal"}}, nil
+				}
+				if path == "/qdt_inventory/plans/1/" && method == "GET" {
+					rooms := []any{}
+					if definition.Name == "update_inventory_room" {
+						rooms = append(rooms, map[string]any{"id": "room-1"})
+					}
+					return map[string]any{"rooms": rooms}, nil
 				}
 				return []any{}, nil
 			}

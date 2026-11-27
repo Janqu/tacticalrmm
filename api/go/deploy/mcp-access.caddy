@@ -1,0 +1,31 @@
+mcp.q-dt.de {
+	@outside not remote_ip 37.24.64.65/32
+	@protocol path /mcp /mcp/ /mcp/oauth/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server
+	@identity path /v2/checkcreds/ /v2/login/ /logout/ /accounts/users/setup_totp/ /auth/oidc/*
+	@frontend path_regexp qdt_mcp_web ^/(?:login/?|expired/?|mcp/authorize/?|assets/.*|[^/]+\.(?:js|mjs|css|png|gif|svg|ico|webp|jpe?g|woff2?|ttf))$
+
+	route {
+		respond @outside 403
+		redir / /mcp/authorize 302
+		handle /mcp/setup.sh {
+			rewrite * /setup.sh
+			root * /var/www/rmm/mcp-ipv6
+			header Cache-Control no-store
+			header Content-Type "text/plain; charset=utf-8"
+			file_server
+		}
+		handle /env-config.js {
+			header Cache-Control no-store
+			header Content-Type application/javascript
+			respond `window._env_ = { PROD_URL: "https://mcp.q-dt.de" };` 200
+		}
+		reverse_proxy @protocol 127.0.0.1:18090 {
+			flush_interval -1
+		}
+		reverse_proxy @identity 127.0.0.1:18090
+		reverse_proxy @frontend 127.0.0.1:8080 {
+			header_up Host rmm.q-dt.de
+		}
+		respond 404
+	}
+}
