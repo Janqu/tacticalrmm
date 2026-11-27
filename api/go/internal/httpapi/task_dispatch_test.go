@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/ugorji/go/codec"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -59,7 +59,9 @@ func taskDispatchPeer(t *testing.T, disconnect bool) (string, <-chan map[string]
 					return
 				}
 				payload := map[string]any{}
-				if err := codec.NewDecoderBytes(body[:n], new(codec.MsgpackHandle)).Decode(&payload); err != nil {
+				handle := new(codec.MsgpackHandle)
+				handle.RawToString = true
+				if err := codec.NewDecoderBytes(body[:n], handle).Decode(&payload); err != nil {
 					return
 				}
 				payload["subject"] = parts[1]
@@ -136,6 +138,19 @@ func TestTaskDispatchPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(string(migration))
+	confirmation, err := os.ReadFile("../../migrations/054_remediation_confirmation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(confirmation))
+	limitsMigration, err := os.ReadFile("../../deploy/remediation-limits.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Already inside an isolated transaction; retain its ownership.
+	exec(strings.ReplaceAll(strings.ReplaceAll(string(limitsMigration), "BEGIN;", ""), "COMMIT;", ""))
+	exec(`UPDATE autotasks_automatedtask SET remediation_max_24h=100,remediation_cooldown_minutes=0`)
+
 	s := &Server{DB: tx, TaskDispatchEnabled: true}
 	enqueue := func(episode string) {
 		t.Helper()
@@ -171,7 +186,7 @@ func TestTaskDispatchPostgres(t *testing.T) {
 	state("one", "published")
 	select {
 	case payload := <-received:
-		if payload["func"] != "runtask" || checkResultInt(payload["taskpk"]) != 1 || payload["subject"] != "agent-test" {
+		if payload["func"] != "remediate" || checkResultInt(payload["taskpk"]) != 1 || payload["subject"] != "agent-test" || payload["payload"] == nil {
 			t.Fatalf("wire payload %v", payload)
 		}
 	case <-time.After(time.Second):
@@ -183,6 +198,21 @@ func TestTaskDispatchPostgres(t *testing.T) {
 		t.Fatal("duplicate dispatch")
 	default:
 	}
+	// Confirmed completion must not release the execution budget or cooldown.
+	exec(`UPDATE qdt_task_dispatch SET state='succeeded',started_at=now(),task_finished_at=now(),verified_at=now(),verification_status='passing' WHERE episode_key='one'`)
+	exec(`UPDATE autotasks_automatedtask SET remediation_max_24h=1 WHERE id=1`)
+	enqueue("budget")
+	dispatch()
+	state("budget", "cancelled")
+	exec(`UPDATE autotasks_automatedtask SET remediation_max_24h=100,remediation_cooldown_minutes=30 WHERE id=1`)
+	enqueue("cooldown")
+	dispatch()
+	state("cooldown", "cancelled")
+	exec(`UPDATE autotasks_automatedtask SET remediation_cooldown_minutes=0,remediation_start_hour=1,remediation_end_hour=1 WHERE id=1`)
+	enqueue("window")
+	dispatch()
+	state("window", "cancelled")
+	exec(`UPDATE autotasks_automatedtask SET remediation_start_hour=0,remediation_end_hour=24 WHERE id=1`)
 	enqueue("two")
 	s.TaskDispatchEnabled = false
 	if err := s.cancelCheckTasks(tx, 1, 1); err != nil {

@@ -3,10 +3,11 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -54,7 +55,22 @@ func (s *Server) writeAgentSoftware(c fiber.Ctx) error {
 	}
 	var pendingID int64
 	// Commit before publishing: the agent can immediately update this row.
-	err = s.DB.WithContext(c.Context()).Raw("INSERT INTO logs_pendingaction (agent_id,entry_time,action_type,status,details) VALUES (?, ?, 'chocoinstall', 'pending', ?::jsonb) RETURNING id", pk, time.Now().UTC(), string(details)).Scan(&pendingID).Error
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		if _, err := readRow(tx, "agents_agent", pk, true); err != nil {
+			return err
+		}
+		var active int64
+		if err := tx.Table("logs_pendingaction").Where("agent_id=? AND action_type='chocoinstall' AND status='pending' AND lower(details->>'name')=lower(?)", pk, name).Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return fiber.NewError(409, "Für dieses Paket besteht bereits ein offener Auftrag. Zuerst dessen Ergebnis prüfen.")
+		}
+		if err := tx.Raw("INSERT INTO logs_pendingaction (agent_id,entry_time,action_type,status,details) VALUES (?, ?, 'chocoinstall', 'pending', ?::jsonb) RETURNING id", pk, time.Now().UTC(), string(details)).Scan(&pendingID).Error; err != nil {
+			return err
+		}
+		return coreAudit(tx, c, "InstallSoftware", "add", "software", name, &pendingID, nil, map[string]any{"agent_id": id, "package": name, "status": "requested"}, nil)
+	})
 	if err != nil {
 		return err
 	}
@@ -82,10 +98,13 @@ func softwareInstallRejected(reply any, err error) bool {
 	return err == nil && ok && text != "ok" && text != "timeout" && text != "natsdown"
 }
 
+var softwarePackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+var softwarePackageVersion = regexp.MustCompile(`^[0-9][A-Za-z0-9.+-]{0,99}$`)
+
 func softwareInstallName(raw json.RawMessage) (string, error) {
 	var name string
-	if json.Unmarshal(raw, &name) != nil || strings.TrimSpace(name) == "" {
-		return "", validationError{"name": {"A non-empty package name is required."}}
+	if json.Unmarshal(raw, &name) != nil || !softwarePackageName.MatchString(name) || strings.HasSuffix(strings.ToLower(name), ".config") || strings.HasSuffix(strings.ToLower(name), ".nupkg") {
+		return "", validationError{"name": {"A single package ID (letters, digits, dot, underscore or dash; max. 100 characters) is required."}}
 	}
 	return name, nil
 }

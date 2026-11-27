@@ -3,18 +3,25 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/gofiber/fiber/v3"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 )
 
 func TestSoftwareInstallName(t *testing.T) {
-	for _, raw := range []string{"", `null`, `false`, `12`, `[]`, `{}`, `""`, `" \t "`} {
+	for _, raw := range []string{"", `null`, `false`, `12`, `[]`, `{}`, `""`, `" \t "`, `"--source=evil"`, `"packages.config"`, `"local.nupkg"`, `" A+ B "`, `"Ä-package"`, `"../package"`} {
 		if _, err := softwareInstallName(json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted invalid name %s", raw)
 		}
 	}
-	for _, name := range []string{"firefox", "package.with-dashes", " A+ B ", "Ä-package"} {
+	for _, name := range []string{"firefox", "package.with-dashes", "7zip.install", "my_tool"} {
 		raw, _ := json.Marshal(name)
 		got, err := softwareInstallName(raw)
 		if err != nil || got != name {
@@ -55,5 +62,46 @@ func TestSoftwareInstallDefiniteRejection(t *testing.T) {
 		if softwareInstallRejected("denied", err) {
 			t.Fatal("transport error permits deletion")
 		}
+	}
+}
+
+func TestSoftwareDurableClaimPostgres(t *testing.T) {
+	db := scheduledJobsDB(t)
+	addJobAgent(t, db, 1, "windows", "amd64", "2.11.0", time.Now())
+	if err := db.Exec("UPDATE agents_agent SET agent_id=? WHERE id=1", "software-test-agent-000001").Error; err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := db.Table("agents_agent").Where("id=1").Pluck("agent_id", &id).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{DB: db, NATS: &agentbus.Client{URL: "nats://127.0.0.1:1"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("principal", &accounts.Principal{User: accounts.User{Username: "software-operator", IsSuperuser: true}})
+		return c.Next()
+	})
+	app.Post("/software/:agent_id/", require("can_manage_software"), s.writeAgentSoftware)
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest("POST", "/software/"+id+"/", strings.NewReader(`{"name":"7zip"}`))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if (i == 0 && res.StatusCode < 400) || (i == 1 && res.StatusCode != 409) {
+			t.Fatalf("attempt %d status %d", i, res.StatusCode)
+		}
+	}
+	var jobs, audits int64
+	if err := db.Table("logs_pendingaction").Count(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("logs_auditlog").Count(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 || audits != 1 {
+		t.Fatalf("durable claims=%d audit=%d", jobs, audits)
 	}
 }

@@ -3,10 +3,11 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
-	"github.com/amidaware/tacticalrmm/api/go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -47,7 +48,7 @@ func (s *Server) enqueueCheckTasks(tx *gorm.DB, agentPK, checkPK int64, episodeK
 			}
 			return err
 		}
-		if err := tx.Exec(`INSERT INTO qdt_task_dispatch(agent_id,check_id,task_id,episode_key) VALUES(?,?,?,?) ON CONFLICT(agent_id,check_id,task_id,episode_key) DO NOTHING`, agentPK, checkPK, taskPK, episodeKey).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO qdt_task_dispatch(agent_id,check_id,task_id,episode_key,execution_protocol) VALUES(?,?,?,?,1) ON CONFLICT(agent_id,check_id,task_id,episode_key) DO NOTHING`, agentPK, checkPK, taskPK, episodeKey).Error; err != nil {
 			return err
 		}
 	}
@@ -65,7 +66,7 @@ func (s *Server) cancelCheckTasks(tx *gorm.DB, agentPK, checkPK int64) error {
 			return nil
 		}
 	}
-	return tx.Table("qdt_task_dispatch").Where("agent_id=? AND check_id=? AND state='pending'", agentPK, checkPK).Updates(map[string]any{"state": "cancelled", "finished_at": time.Now().UTC(), "last_error": "Check recovered before dispatch."}).Error
+	return tx.Table("qdt_task_dispatch").Where("agent_id=? AND check_id=? AND (state='pending' OR (execution_protocol=1 AND started_at IS NULL AND state IN ('claimed','published','uncertain')))", agentPK, checkPK).Updates(map[string]any{"state": "cancelled", "finished_at": time.Now().UTC(), "last_error": "Check recovered before execution."}).Error
 }
 
 type taskDispatchClaim struct {
@@ -73,6 +74,7 @@ type taskDispatchClaim struct {
 	AgentSubject                 string
 	Attempts                     int
 	ExpiresAt                    time.Time
+	ExecutionProtocol            int
 }
 
 func (s *Server) claimTaskDispatch(ctx context.Context) (*taskDispatchClaim, error) {
@@ -82,8 +84,11 @@ func (s *Server) claimTaskDispatch(ctx context.Context) (*taskDispatchClaim, err
 		if err := tx.Exec(`UPDATE qdt_task_dispatch SET state='uncertain',finished_at=now(),last_error='Worker stopped after durable claim; execution unknown, automatic retry prohibited.' WHERE state='claimed' AND claimed_at<now()-interval '1 minute'`).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec(`UPDATE qdt_task_dispatch SET state='uncertain',finished_at=now(),last_error='Execution or verification deadline exceeded; automatic replay prohibited.' WHERE state IN ('executing','verifying') AND execution_deadline<now()`).Error; err != nil {
+			return err
+		}
 		var rows []taskDispatchClaim
-		if err := tx.Raw(`SELECT id,agent_id,check_id,task_id,attempts,expires_at FROM qdt_task_dispatch WHERE state='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&rows).Error; err != nil {
+		if err := tx.Raw(`SELECT id,agent_id,check_id,task_id,attempts,expires_at,execution_protocol FROM qdt_task_dispatch WHERE state='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
@@ -95,6 +100,9 @@ func (s *Server) claimTaskDispatch(ctx context.Context) (*taskDispatchClaim, err
 		}
 		if time.Now().After(row.ExpiresAt) {
 			return cancel("failed", "Remediation expired after two minutes; no backlog execution.")
+		}
+		if row.ExecutionProtocol != 1 {
+			return cancel("cancelled", "Legacy intent has no execution confirmation protocol; not dispatched.")
 		}
 		agent, err := readRow(tx, "agents_agent", row.AgentID, false)
 		if err != nil {
@@ -145,6 +153,33 @@ func (s *Server) claimTaskDispatch(ctx context.Context) (*taskDispatchClaim, err
 		if _, err := s.taskRunnerActions(tx, row.AgentID, task["actions"]); err != nil {
 			return cancel("failed", "Task actions are invalid or script expansion failed.")
 		}
+
+		now := time.Now().UTC()
+		limits := remediationLimits(task)
+		if !remediationWindow(now, limits.Start, limits.End) {
+			return cancel("cancelled", "Outside remediation window (UTC); no delayed execution.")
+		}
+		// Serialize budgets across failure episodes and workers for the same task/device.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("remediation:%d:%d", row.AgentID, row.TaskID)).Error; err != nil {
+			return err
+		}
+		now = time.Now().UTC()
+		if !remediationWindow(now, limits.Start, limits.End) {
+			return cancel("cancelled", "Remediation window ended while waiting for budget lock.")
+		}
+		var history struct {
+			Count  int64
+			Latest *time.Time
+		}
+		if err := tx.Raw(`SELECT count(*) AS count,max(claimed_at) AS latest FROM qdt_task_dispatch WHERE agent_id=? AND task_id=? AND id<>? AND (started_at IS NOT NULL OR state IN ('claimed','published','uncertain')) AND claimed_at>?`, row.AgentID, row.TaskID, row.ID, now.Add(-24*time.Hour)).Scan(&history).Error; err != nil {
+			return err
+		}
+		if history.Count >= int64(limits.Max) {
+			return cancel("cancelled", "Remediation execution limit reached for the last 24 hours.")
+		}
+		if history.Latest != nil && now.Sub(*history.Latest) < time.Duration(limits.Cooldown)*time.Minute {
+			return cancel("cancelled", "Remediation cooldown is active.")
+		}
 		row.Attempts++
 		if err := tx.Table("qdt_task_dispatch").Where("id=?", row.ID).Updates(map[string]any{"state": "claimed", "claimed_at": time.Now().UTC(), "attempts": row.Attempts}).Error; err != nil {
 			return err
@@ -163,9 +198,8 @@ func (s *Server) dispatchOneTask(ctx context.Context) error {
 	if err != nil || claimed == nil {
 		return err
 	}
-	// Commit the claim before publishing. Agent runtask has no idempotency key or
-	// execution acknowledgement, so ambiguous publication must never be retried.
-	err = s.NATS.Publish(ctx, claimed.AgentSubject, map[string]any{"func": "runtask", "taskpk": claimed.TaskID}, 5*time.Second)
+	// The agent must claim this ID before executing; no fallback to untracked runtask.
+	err = s.NATS.Publish(ctx, claimed.AgentSubject, map[string]any{"func": "remediate", "taskpk": claimed.TaskID, "payload": map[string]string{"dispatch_id": fmt.Sprint(claimed.ID)}}, 5*time.Second)
 	changes := map[string]any{"state": "published", "last_error": "Broker accepted command; agent execution/result not confirmed.", "finished_at": time.Now().UTC()}
 	if err != nil {
 		changes["state"], changes["last_error"] = "uncertain", "Publication may have occurred; execution unknown, automatic retry prohibited."
@@ -205,4 +239,44 @@ func (s *Server) RunTaskDispatch(ctx context.Context) error {
 func taskDispatchNotFound(err error) bool {
 	var httpErr *fiber.Error
 	return errors.Is(err, gorm.ErrRecordNotFound) || (errors.As(err, &httpErr) && httpErr.Code == 404)
+}
+
+type remediationBudget struct{ Max, Cooldown, Start, End int }
+
+func remediationLimits(task map[string]any) remediationBudget {
+	value := func(key string, fallback int) int {
+		if task[key] == nil {
+			return fallback
+		}
+		return checkResultInt(task[key])
+	}
+	return remediationBudget{value("remediation_max_24h", 1), value("remediation_cooldown_minutes", 30), value("remediation_start_hour", 0), value("remediation_end_hour", 24)}
+}
+func remediationWindow(now time.Time, start, end int) bool {
+	if start < 0 || start > 23 || end < 1 || end > 24 || start == end {
+		return false
+	}
+	hour := now.UTC().Hour()
+	if start < end {
+		return hour >= start && hour < end
+	}
+	return hour >= start || hour < end
+}
+
+func (s *Server) readRemediationHistory(c fiber.Ctx) error {
+	id, err := identifier(c)
+	if err != nil {
+		return err
+	}
+	db := s.DB.WithContext(c.Context())
+	allowed := agentScope(db.Table("agents_agent a").Joins("JOIN clients_site s ON s.id=a.site_id"), c).Select("a.id")
+	var rows []map[string]any
+	err = db.Table("qdt_task_dispatch d").Select("d.id,d.agent_id,a.hostname,d.check_id,d.task_id,d.state,d.attempts,d.created_at,d.claimed_at,d.finished_at,d.last_error,d.started_at,d.task_finished_at,d.task_retcode,d.verified_at,d.verification_status").Joins("JOIN agents_agent a ON a.id=d.agent_id").Where("d.task_id=? AND d.agent_id IN (?)", id, allowed).Order("d.id DESC").Limit(50).Find(&rows).Error
+	if err != nil {
+		return err
+	}
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	return c.JSON(map[string]any{"worker_enabled": s.TaskDispatchEnabled, "history": rows})
 }

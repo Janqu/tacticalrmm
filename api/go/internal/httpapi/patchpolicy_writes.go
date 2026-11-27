@@ -13,6 +13,7 @@ import (
 )
 
 func (s *Server) registerPatchPolicyWrites(app *fiber.App) {
+	app.Get("/agents/:agent_id/policy-preview/", s.authenticate, requireRead("can_list_automation_policies", "can_manage_automation_policies"), s.agentPolicyPreview)
 	app.Post("/automation/patchpolicy/", s.authenticate, require("can_manage_automation_policies"), s.writePatchPolicy)
 	app.Add([]string{fiber.MethodPut, fiber.MethodDelete}, "/automation/patchpolicy/:pk<regex(^[0-9]+$)>/", s.authenticate, require("can_manage_automation_policies"), s.writePatchPolicy)
 }
