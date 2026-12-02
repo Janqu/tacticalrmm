@@ -18,7 +18,7 @@ This **overwrites the device's permanent RustDesk password**, so address-book
 passwords stop working. It needs an agent supporting the `password` action and a
 client which accepts password logins; otherwise the client asks as before. The
 password is briefly visible in process lists on both machines. Expiry is in memory:
-after an agent restart the password lasts until the next connect. Devices matched
+after an agent restart the password is replaced immediately. Devices matched
 only by hostname never get a password in ticket links, and consent-required devices
 stay blocked.
 
