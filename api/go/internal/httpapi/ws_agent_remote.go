@@ -151,7 +151,8 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 		username := p.User.Username
 		canInput, canClipboard := p.Can("can_remote_input"), p.Can("can_remote_clipboard")
 		s.remoteSession(w, remoteSession{
-			agentID: id, sessionID: ticket.ID,
+			agentID: id, sessionID: ticket.ID, requester: username,
+			consent: func(ctx context.Context) (remoteConsent, error) { return s.remoteConsentFor(ctx, id) },
 			authorize: func(permission string) bool {
 				return permission == "can_remote_input" && canInput || permission == "can_remote_clipboard" && canClipboard
 			},
@@ -224,6 +225,11 @@ func (s *Server) remoteSessionPrincipal(ctx context.Context, ticket remoteSessio
 	if err := s.hasPermOnAgentFor(ctx, p, ticket.AgentID); err != nil {
 		return nil, err
 	}
+	if ticket.Kind == remoteSessionKindProxy {
+		if err := s.requireNoRemoteConsent(ctx, ticket.AgentID); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -241,6 +247,8 @@ type remoteSession struct {
 	recordAction       func(context.Context, string, map[string]any) error
 	validate           func(context.Context) error
 	authorize          func(string) bool
+	consent            func(context.Context) (remoteConsent, error)
+	requester          string
 	revalidateEvery    time.Duration
 }
 
@@ -311,17 +319,28 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	}
 	defer stop()
 
+	// Vor bestätigter Einwilligung verlässt nichts vom Agent den Server.
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
 	var clipboardPull atomic.Bool
 	err = stream.Subscribe(session.agentID+".remote."+session.sessionID, func(value any) {
 		frame, ok := validRemoteAgentFrame(value)
 		if !ok {
 			return
 		}
+		select {
+		case <-released:
+		case <-ctx.Done():
+			return
+		}
 		if frame["action"] == "clipboard" && !clipboardPull.CompareAndSwap(true, false) {
 			return // Clipboard crosses the trust boundary only after an explicit pull.
 		}
 		if frame["action"] == "end" {
-			endReason.Store("agent_ended")
+			endReason.CompareAndSwap("connection_closed", "agent_ended")
+		}
+		if frame["code"] == "consent_session_changed" {
+			endReason.Store("consent_session_changed")
 		}
 		if w.send(frame) != nil || frame["action"] == "end" {
 			w.ws.Close()
@@ -332,6 +351,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		return
 	}
 
+	policy := remoteConsent{Mode: "off"}
 	var pingPending atomic.Bool
 	selectableSessions := map[int64]bool{}
 	for {
@@ -447,11 +467,17 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				}
 				payload["windows_session_id"] = strconv.FormatInt(selected, 10)
 			}
-			if session.record != nil {
-				if err := session.record(ctx); err != nil {
-					s.Logger.Error("remote session audit failed", "error_type", fmt.Sprintf("%T", err))
+			var permitted bool
+			if policy, permitted = s.checkRemoteConsent(ctx, w, session); !permitted {
+				return
+			}
+			if policy.Mode == "off" {
+				if !s.recordRemoteStart(ctx, session) {
 					return
 				}
+				release()
+			} else {
+				policy.apply(payload, session.requester)
 			}
 			fn = "remote_session_start"
 			payload["mode"] = "control"
@@ -560,14 +586,44 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			continue
 		}
 		if fn == "remote_session_start" {
-			requestCtx, done := context.WithTimeout(ctx, 45*time.Second)
-			reply, requestErr := s.NATS.Request(requestCtx, session.agentID, map[string]any{"func": fn, "payload": payload}, 45*time.Second)
+			wait := 45 * time.Second
+			if policy.Mode != "off" {
+				wait += time.Duration(policy.TimeoutSeconds) * time.Second
+				w.send(fiber.Map{"action": "status", "state": "consent_pending", "timeout_seconds": policy.TimeoutSeconds, "message": "Warte auf die Einwilligung am Gerät …"})
+			}
+			requestCtx, done := context.WithTimeout(ctx, wait)
+			reply, requestErr := s.NATS.Request(requestCtx, session.agentID, map[string]any{"func": fn, "payload": payload}, wait)
 			done()
+			if policy.Mode != "off" && requestErr != nil {
+				s.recordRemoteAction(ctx, session, "consent_unconfirmed", nil)
+			}
 			if requestErr != nil {
 				w.send(fiber.Map{"action": "error", "code": "start_unavailable", "message": "Agent startup was not acknowledged. Check agent connectivity and desktop-helper availability."})
 				return // uncertain startup must be stopped before another attempt
 			}
-			if failure := remoteStartFailure(reply, session.sessionID); failure != nil {
+			failure := remoteStartFailure(reply, session.sessionID)
+			if policy.Mode != "off" {
+				result, allowed := policy.result(reply)
+				if failure != nil && result == "unconfirmed" {
+					w.send(failure) // Scheiterte schon vor der Abfrage, z. B. Sitzung bereits aktiv.
+					continue
+				}
+				if !s.recordRemoteAction(ctx, session, "consent_"+result, map[string]any{"requester": session.requester, "timeout_seconds": policy.TimeoutSeconds}) {
+					return
+				}
+				if !allowed {
+					w.send(remoteConsentFailure(result))
+					return // stop() beendet eine trotzdem gestartete Sitzung
+				}
+				if failure == nil {
+					if !s.recordRemoteStart(ctx, session) {
+						return
+					}
+					w.send(fiber.Map{"action": "status", "state": "consent_" + result, "message": remoteConsentGranted(result)})
+					release()
+				}
+			}
+			if failure != nil {
 				w.send(failure)
 				continue
 			}
@@ -585,6 +641,17 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			return
 		}
 	}
+}
+
+func (s *Server) recordRemoteStart(ctx context.Context, session remoteSession) bool {
+	if session.record == nil {
+		return true
+	}
+	if err := session.record(ctx); err != nil {
+		s.Logger.Error("remote session audit failed", "error_type", fmt.Sprintf("%T", err))
+		return false
+	}
+	return true
 }
 
 func remoteActionPermission(action string) string {

@@ -75,7 +75,7 @@ func validateServiceWorkflow(r *serviceRecord) error {
 // Assignment uses the same customer/site scope as the assignee's own API access.
 func serviceAssignable(db *gorm.DB, id, siteID int64) (accounts.User, error) {
 	var user accounts.User
-	err := db.Select("id,username,role_id,is_superuser,is_active").Where("id=? AND is_active AND NOT is_installer_user AND agent_id IS NULL", id).Take(&user).Error
+	err := db.Select("id,username,email,role_id,is_superuser,is_active").Where("id=? AND is_active AND NOT is_installer_user AND agent_id IS NULL", id).Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return user, fiber.NewError(400, "Bearbeiter ist nicht verfügbar.")
 	}
@@ -115,20 +115,12 @@ func (s *Server) serviceAssignees(c fiber.Ctx) error {
 	if count != 1 {
 		return fiber.NewError(404, "Standort nicht gefunden.")
 	}
-	var users []accounts.User
-	if err := db.Select("id").Where("is_active AND NOT is_installer_user AND agent_id IS NULL").Order("username,id").Find(&users).Error; err != nil {
+	staff, err := serviceSiteStaff(db, site)
+	if err != nil {
 		return err
 	}
 	choices := []fiber.Map{}
-	for _, candidate := range users {
-		user, err := serviceAssignable(db, candidate.ID, site)
-		if err != nil {
-			var invalid *fiber.Error
-			if errors.As(err, &invalid) && invalid.Code == 400 {
-				continue
-			}
-			return err
-		}
+	for _, user := range staff {
 		choices = append(choices, fiber.Map{"id": user.ID, "username": user.Username})
 	}
 	return c.JSON(choices)
@@ -140,6 +132,7 @@ type serviceViewCounts struct {
 	Mine       int64 `json:"mine"`
 	Unassigned int64 `json:"unassigned"`
 	Overdue    int64 `json:"overdue"`
+	SLA        int64 `json:"sla_breached"`
 	Closed     int64 `json:"closed"`
 }
 
@@ -178,6 +171,9 @@ func serviceViewQuery(q *gorm.DB, c fiber.Ctx) (*gorm.DB, error) {
 		q = q.Where("status<>'closed' AND assignee_id IS NULL")
 	case "overdue":
 		q = q.Where("status<>'closed' AND due_at<?", time.Now().UTC())
+	case "sla_breached":
+		now := time.Now().UTC()
+		q = q.Where(serviceSLABreached, now, now)
 	case "closed":
 		q = q.Where("status='closed'")
 	default:

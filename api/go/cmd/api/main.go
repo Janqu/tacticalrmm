@@ -316,6 +316,14 @@ func run(logger *slog.Logger) error {
 		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled,
 			PushDeliveriesEnabled: scriptConfig.PushDeliveriesEnabled, PushSender: scriptConfig.PushSender}
 		go func() { _ = worker.RunRemediationOutboxMonitor(ctx) }()
+		var slaReady bool
+		if err := db.Raw("SELECT to_regclass('go_service_sla_policy') IS NOT NULL").Scan(&slaReady).Error; err != nil {
+			return err
+		}
+		if slaReady {
+			sla := &httpapi.Server{DB: db, Logger: logger, EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled}
+			go func() { _ = sla.RunServiceDeskSLA(ctx) }()
+		}
 	}
 	if workersEnabled && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {
 		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: scriptConfig.ServiceDesk}

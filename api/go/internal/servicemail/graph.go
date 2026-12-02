@@ -206,12 +206,23 @@ func (g *Graph) CheckInbox(ctx context.Context) (Inbox, error) {
 	}
 	return inbox, nil
 }
-func (g *Graph) Send(ctx context.Context, recipient, subject, body string) error {
+
+// Send mails one recipient; cc are extra visible recipients (ticket watchers).
+func (g *Graph) Send(ctx context.Context, recipient, subject, body string, cc ...string) error {
 	if g.IMAP != nil {
-		return g.sendSMTP(ctx, recipient, subject, body)
+		return g.sendSMTP(ctx, recipient, subject, body, cc)
 	}
-	address, err := mail.ParseAddress(recipient)
-	if err != nil || address.Address != recipient || strings.ContainsAny(subject, "\r\n\x00") {
+	copies := []any{}
+	for _, value := range append([]string{recipient}, cc...) {
+		address, err := mail.ParseAddress(value)
+		if err != nil || address.Address != value {
+			return errors.New("invalid service mail")
+		}
+		if value != recipient {
+			copies = append(copies, map[string]any{"emailAddress": map[string]string{"address": value}})
+		}
+	}
+	if strings.ContainsAny(subject, "\r\n\x00") {
 		return errors.New("invalid service mail")
 	}
 	contentType := "Text"
@@ -219,7 +230,7 @@ func (g *Graph) Send(ctx context.Context, recipient, subject, body string) error
 		body = strings.TrimPrefix(body, RichPrefix)
 		contentType = "HTML"
 	}
-	payload, err := json.Marshal(map[string]any{"message": map[string]any{"subject": subject, "body": map[string]string{"contentType": contentType, "content": body}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": recipient}}}, "internetMessageHeaders": []map[string]string{{"name": "X-Auto-Response-Suppress", "value": "All"}}}, "saveToSentItems": true})
+	payload, err := json.Marshal(map[string]any{"message": map[string]any{"subject": subject, "body": map[string]string{"contentType": contentType, "content": body}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": recipient}}}, "ccRecipients": copies, "internetMessageHeaders": []map[string]string{{"name": "X-Auto-Response-Suppress", "value": "All"}}}, "saveToSentItems": true})
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,9 @@ func flowTicket(tx *gorm.DB, w flowWork, n FlowNode) (int64, error) {
 		return 0, err
 	}
 	id := int64(checkResultInt(record["id"]))
+	if err := serviceAutoAssign(tx, id, "flow"); err != nil {
+		return 0, err
+	}
 	if event.AlertID != 0 && w.Trigger == "alarm" {
 		if err := tx.Exec("INSERT INTO go_service_rmm_ticket(alert_id,record_id) VALUES(?,?)", event.AlertID, id).Error; err != nil {
 			return 0, err

@@ -126,6 +126,7 @@ install-scheduled-win-updates|*-*-* *:05:00|
 agent-auto-update|*-*-* *:35:00|
 agent-rollout|*-*-* *:*:00|
 remove-orphaned-tasks|*-*-* 00/2:50:00|
+sync-rustdesk|*-*-* *:07/15:00|
 agent-availability||150
 unsnooze-alerts|*-*-* *:10:00|
 core-maintenance|*-*-* *:15:00|

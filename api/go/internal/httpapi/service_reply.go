@@ -287,21 +287,13 @@ func (s *Server) serviceAutomaticReply(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if out.Channel == "portal" {
-			out.State = "sent"
-		}
-		result := tx.Table(serviceReplyTable).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_id"}}, DoNothing: true}).Create(&out)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return fiber.ErrConflict
-		}
-		comment := serviceComment{RecordID: r.ID, Body: input.Body, Public: out.Channel == "portal", Minutes: input.Minutes, Author: out.Actor, CreatedAt: out.CreatedAt}
-		if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
+		if err := serviceInsertChannelReply(tx, &out); err != nil {
 			return err
 		}
 		if err := tx.Table("go_service_record").Where("id=?", r.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if err := serviceStatusEvent(tx, r.ID, out.Actor, current.Status, input.Status); err != nil {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: out.Actor, ObjectType: "service_desk", Action: "add", Message: "Customer reply routed to original channel", AfterValue: map[string]any{"id": r.ID, "reply_id": out.ID, "channel": out.Channel, "minutes": out.Minutes, "status": out.Status}})
@@ -321,6 +313,26 @@ func (s *Server) serviceAutomaticReply(c fiber.Ctx) error {
 
 const serviceReplyTable = "go_service_channel_reply"
 
+// serviceInsertChannelReply stores an email/portal reply inside tx: outbox row (the mail worker adds CC),
+// ticket comment and watcher event. Shared by manual replies and macros.
+func serviceInsertChannelReply(tx *gorm.DB, out *serviceChannelReply) error {
+	if out.Channel == "portal" {
+		out.State = "sent"
+	}
+	result := tx.Table(serviceReplyTable).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_id"}}, DoNothing: true}).Create(out)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fiber.ErrConflict
+	}
+	comment := serviceComment{RecordID: out.RecordID, Body: out.Body, Public: out.Channel == "portal", Minutes: out.Minutes, Author: out.Actor, CreatedAt: out.CreatedAt}
+	if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
+		return err
+	}
+	return serviceWatchEvent(tx, out.RecordID, out.Actor, "Antwort an den Kunden von "+out.Actor)
+}
+
 type serviceChannelReply struct {
 	Minutes                                                             int
 	Status                                                              string
@@ -337,6 +349,7 @@ func (s *Server) deliverServiceChannelMail(ctx context.Context) (bool, error) {
 	var out serviceChannelReply
 	var graph *servicemail.Graph
 	var record serviceRecord
+	var cc []string
 	claimed := false
 	ready := false
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -367,6 +380,10 @@ func (s *Server) deliverServiceChannelMail(ctx context.Context) (bool, error) {
 		if err := tx.Table("go_service_record").Where("id=? AND kind='tickets'", out.RecordID).Take(&record).Error; err != nil {
 			return err
 		}
+		var err error
+		if cc, err = serviceCC(tx, record.ID, out.Target); err != nil {
+			return err
+		}
 		ready = true
 		return tx.Table(serviceReplyTable).Where("id=?", out.ID).Updates(map[string]any{"state": "sending", "attempted_at": time.Now().UTC()}).Error
 	})
@@ -384,7 +401,7 @@ func (s *Server) deliverServiceChannelMail(ctx context.Context) (bool, error) {
 		}
 	}
 	state := "failed"
-	if same && graph.Send(ctx, out.Target, serviceMailSubject(record.ID, record.Title), out.Body) == nil {
+	if same && graph.Send(ctx, out.Target, serviceMailSubject(record.ID, record.Title), out.Body, cc...) == nil {
 		state = "sent"
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

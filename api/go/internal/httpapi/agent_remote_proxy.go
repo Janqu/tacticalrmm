@@ -97,6 +97,9 @@ func (s *Server) startRemoteProxySession(c fiber.Ctx) error {
 	if p.Token == nil {
 		return errForbidden()
 	}
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	ticket, ok := s.newRemoteProxyTicketWithCredentials(id, hostname, p.User.ID, p.User.Username, p.Token.Digest, protocol, port, credentials, time.Now())
 	if !ok {
 		return fiber.NewError(429, "Too many pending remote proxy sessions.")

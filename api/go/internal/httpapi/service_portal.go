@@ -144,6 +144,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	s.registerPortalScreenshots(app, base, writeRate)
 	app.Get(base+"/tickets/:pk<regex(^[0-9]+$)>/", s.portalAuthenticate, s.portalDetail)
 	app.Post(base+"/tickets/:pk<regex(^[0-9]+$)>/comments/", s.portalAuthenticate, writeRate, s.portalComment)
+	s.registerPortalCSAT(app, base, writeRate)
 	passwordPath := base + "/tickets/:pk<regex(^[0-9]+$)>/password-exchange/"
 	portalPassword := func(c fiber.Ctx) error { return s.servicePassword(c, true) }
 	app.Get(passwordPath, s.portalAuthenticate, portalPassword)
@@ -395,6 +396,13 @@ func (s *Server) portalLoad(db *gorm.DB, c fiber.Ctx, lock bool) (serviceRecord,
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = fiber.NewError(404, "Ticket nicht gefunden.")
 	}
+	// Writes to a merged ticket go to its target, if this contact may see it.
+	if err == nil && lock && record.MergedIntoID != nil {
+		err = portalVisible(db, portalContact(c)).Where("id=?", *record.MergedIntoID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&record).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = fiber.NewError(409, "Dieses Ticket wurde geschlossen. Bitte erstellen Sie bei Bedarf ein neues Ticket.")
+		}
+	}
 	return record, err
 }
 func (s *Server) portalDetail(c fiber.Ctx) error {
@@ -406,6 +414,26 @@ func (s *Server) portalDetail(c fiber.Ctx) error {
 	// Explicit projection prevents device IDs, internal ownership and author data leaking.
 	record := fiber.Map{"id": r.ID, "title": r.Title, "body": r.Body, "status": r.Status, "priority": r.Priority, "created_at": r.CreatedAt, "updated_at": r.UpdatedAt}
 	record["password_exchange_available"] = portalContact(c).AgentID == nil && r.RequesterID != nil && *r.RequesterID == portalContact(c).ID && r.AssigneeID != nil
+	if r.MergedIntoID != nil {
+		record["merged"] = true
+		var visible int64
+		if err := portalVisible(db, portalContact(c)).Where("id=?", *r.MergedIntoID).Count(&visible).Error; err != nil {
+			return err
+		}
+		if visible > 0 {
+			record["merged_into_id"] = *r.MergedIntoID
+		}
+	}
+	rating, err := serviceRatingFor(db, r.ID)
+	if err != nil {
+		return err
+	}
+	enabled, err := serviceCSATEnabled(db)
+	if err != nil {
+		return err
+	}
+	record["csat"] = rating
+	record["can_rate"] = enabled && rating == nil && r.Status == "closed" && r.MergedIntoID == nil
 	comments := []serviceComment{}
 	if err := db.Table("go_service_comment").Select("id,record_id,body,author,created_at,public,source").Where("record_id=? AND public", r.ID).Order("id DESC").Limit(200).Find(&comments).Error; err != nil {
 		return err
@@ -470,6 +498,9 @@ func (s *Server) savePortalTicket(c fiber.Ctx, title, body, priority, category s
 		if err := tx.Table("go_service_record").Create(&r).Error; err != nil {
 			return err
 		}
+		if err := serviceAutoAssign(tx, r.ID, "portal"); err != nil {
+			return err
+		}
 		return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "add", Message: "Customer portal ticket created", AfterValue: map[string]any{"id": r.ID}})
 	})
 	if err != nil {
@@ -504,6 +535,9 @@ func (s *Server) portalComment(c fiber.Ctx) error {
 			status = "open"
 		}
 		if err := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"updated_at": comment.CreatedAt, "version": r.Version + 1, "status": status}).Error; err != nil {
+			return err
+		}
+		if err := serviceWatchEvent(tx, r.ID, contact.Email, "Neue Kundennachricht im Portal von "+contact.Email); err != nil {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "add", Message: "Customer portal reply added", AfterValue: map[string]any{"id": r.ID, "comment_id": comment.ID}})

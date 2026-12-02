@@ -269,6 +269,8 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerServerScriptTest(app)
 	s.registerAgentVersions(app)
 	s.registerRustDesk(app)
+	s.registerRustDeskOIDC(app, config.Origins)
+	s.registerRemoteConsent(app)
 	s.registerAgentMeshCentral(app)
 	s.registerPushTokens(app)
 	s.registerScriptHistory(app)

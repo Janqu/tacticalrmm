@@ -125,12 +125,13 @@ func testServiceTemplatesPostgres(t *testing.T, tx *gorm.DB) {
 	public.Body = "Überarbeitete Vorlage"
 	public.ExpectedVersion = public.Version
 	payload, _ := json.Marshal(public)
-	call("PUT", path, string(payload), "limited", 200)
-	call("PUT", path, string(payload), "limited", 409)
+	call("PUT", path, string(payload), "limited", 403) // shared templates are admin-managed
+	call("PUT", path, string(payload), "admin", 200)
+	call("PUT", path, string(payload), "admin", 409)
 	public.ExpectedVersion = 2
 	public.SiteID = 32
 	payload, _ = json.Marshal(public)
-	call("PUT", path, string(payload), "limited", 400)
+	call("PUT", path, string(payload), "admin", 400)
 	for _, actor := range []string{"readonly", "installer", "agent"} {
 		call("POST", "/desk/templates/", string(payload), actor, 403)
 		call("PUT", path, string(payload), actor, 403)

@@ -35,6 +35,7 @@ type serviceRecord struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 	ExpectedVersion     int64           `json:"expected_version" gorm:"-"`
 	TemplatePublic      bool            `json:"template_public"`
+	OwnerID             *int64          `json:"owner_id"`
 	PortalVisible       bool            `json:"portal_visible"`
 	PortalClientIDs     json.RawMessage `json:"portal_client_ids" gorm:"type:jsonb;default:'[]'"`
 	ArticleSoftwareName string          `json:"article_software_name"`
@@ -46,6 +47,13 @@ type serviceRecord struct {
 	TicketType          string          `json:"ticket_type" gorm:"default:question"`
 	Tags                json.RawMessage `json:"tags" gorm:"type:jsonb;default:'[]'"`
 	DueAt               *time.Time      `json:"due_at"`
+	FirstResponseAt     *time.Time      `json:"first_response_at" gorm:"->;-:migration"`
+	ResponseDueAt       *time.Time      `json:"response_due_at" gorm:"->;-:migration"`
+	ResolutionDueAt     *time.Time      `json:"resolution_due_at" gorm:"->;-:migration"`
+	SLAPausedAt         *time.Time      `json:"sla_paused_at" gorm:"column:sla_paused_at;->;-:migration"`
+	SLAPausedSeconds    int             `json:"-" gorm:"column:sla_paused_seconds;->;-:migration"`
+	SLA                 *serviceSLA     `json:"sla" gorm:"-"`
+	MergedIntoID        *int64          `json:"merged_into_id" gorm:"->;-:migration"`
 }
 type serviceComment struct {
 	Minutes   int       `json:"minutes,omitempty"`
@@ -70,6 +78,12 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceProviders(app)
 	s.registerServicePortal(app)
 	s.registerServiceMail(app)
+	s.registerServiceLinks(app)
+	s.registerServiceWatch(app)
+	s.registerServiceMacros(app)
+	s.registerServiceBulk(app)
+	s.registerServiceRecurrences(app)
+	s.registerServiceReports(app)
 	base := "/service_desk/:kind/"
 	app.Get("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
 	app.Put("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
@@ -81,6 +95,11 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	app.Get("/service_desk/options/", s.authenticate, ticketReadPermission, s.inventoryOptions)
 	app.Get("/service_desk/devices/", s.authenticate, ticketReadPermission, s.serviceDevices)
 	app.Get("/service_desk/assignees/", s.authenticate, ticketWritePermission, s.serviceAssignees)
+	app.Get("/service_desk/sla/", s.authenticate, serviceDeskAdminPermission, s.serviceSLAPolicies)
+	app.Put("/service_desk/sla/", s.authenticate, serviceDeskAdminPermission, s.serviceSLAPolicies)
+	app.Get("/service_desk/assignment-rules/", s.authenticate, serviceDeskAdminPermission, s.serviceAssignmentRules)
+	app.Put("/service_desk/assignment-rules/", s.authenticate, serviceDeskAdminPermission, s.serviceAssignmentRules)
+	app.Post("/service_desk/assignment-rules/test/", s.authenticate, serviceDeskAdminPermission, s.serviceAssignmentTest)
 	app.Post("/service_desk/articles/preview/", s.authenticate, serviceReadPermission, s.serviceArticlePreview)
 	app.Get(base, s.authenticate, serviceRecordReadPermission, s.serviceList)
 	app.Post(base, s.authenticate, serviceRecordWritePermission, s.serviceSave)
@@ -104,19 +123,29 @@ func serviceKind(c fiber.Ctx) (string, error) {
 }
 func serviceVisible(db *gorm.DB, c fiber.Ctx, kind string) *gorm.DB {
 	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
-	return db.Table("go_service_record").Where("kind=? AND site_id IN (?)", kind, sites).
+	q := db.Table("go_service_record").Where("kind=? AND site_id IN (?)", kind, sites).
 		Where("agent_id IS NULL OR agent_id IN (SELECT id FROM agents_agent WHERE site_id IN (?))", sites)
+	if kind == "templates" {
+		// Personal templates exist only for their owner; everyone else gets 404.
+		q = q.Where("owner_id IS NULL OR owner_id=?", principal(c).User.ID)
+	}
+	return q
 }
 func serviceLoad(db *gorm.DB, c fiber.Ctx, lock bool) (serviceRecord, error) {
-	var r serviceRecord
 	k, e := serviceKind(c)
 	if e != nil {
-		return r, e
+		return serviceRecord{}, e
 	}
 	id, e := identifier(c)
 	if e != nil {
-		return r, e
+		return serviceRecord{}, e
 	}
+	return serviceLoadID(db, c, k, id, lock)
+}
+
+// serviceLoadID loads one record within the caller's client/site scope; lock adds FOR UPDATE.
+func serviceLoadID(db *gorm.DB, c fiber.Ctx, k string, id int64, lock bool) (serviceRecord, error) {
+	var r serviceRecord
 	q, e := serviceScopeRecords(serviceVisible(db, c, k), db, c)
 	if e != nil {
 		return r, e
@@ -128,6 +157,9 @@ func serviceLoad(db *gorm.DB, c fiber.Ctx, lock bool) (serviceRecord, error) {
 	e = q.Take(&r).Error
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		e = fiber.NewError(404, "Not found.")
+	}
+	if e == nil && lock && r.MergedIntoID != nil {
+		e = fiber.NewError(409, "Dieses Ticket wurde in Ticket #"+strconv.FormatInt(*r.MergedIntoID, 10)+" zusammengeführt.")
 	}
 	return r, e
 }
@@ -149,7 +181,7 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		if k == "articles" {
 			q = q.Where("strpos(lower(title || chr(10) || CASE WHEN body_format='tiptap' THEN body_text ELSE body END || chr(10) || category || chr(10) || tags::text),lower(?))>0", search)
 		} else {
-			q = q.Where("strpos(lower(title || chr(10) || body || chr(10) || category),lower(?))>0", search)
+			q = q.Where("(strpos(lower(title || chr(10) || body || chr(10) || category),lower(?))>0 OR id::text=?)", search, strings.TrimPrefix(search, "#"))
 		}
 	}
 	q, e = serviceScopeRecords(q, s.DB.WithContext(c.Context()), c)
@@ -189,6 +221,7 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		}
 	}
 	counts := serviceViewCounts{}
+	now := time.Now().UTC()
 	if k == "tickets" {
 		q, e = serviceIncomingChannelQuery(q, c)
 		if e != nil {
@@ -198,7 +231,10 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		if e != nil {
 			return e
 		}
-		if e = q.Session(&gorm.Session{}).Select("count(*) AS total,count(*) FILTER(WHERE status<>'closed') AS active,count(*) FILTER(WHERE status<>'closed' AND assignee_id=?) AS mine,count(*) FILTER(WHERE status<>'closed' AND assignee_id IS NULL) AS unassigned,count(*) FILTER(WHERE status<>'closed' AND due_at<?) AS overdue,count(*) FILTER(WHERE status='closed') AS closed", principal(c).User.ID, time.Now().UTC()).Scan(&counts).Error; e != nil {
+		if c.Query("watching") == "true" {
+			q = q.Where("id IN (SELECT record_id FROM go_service_watcher WHERE user_id=?)", principal(c).User.ID)
+		}
+		if e = q.Session(&gorm.Session{}).Select("count(*) AS total,count(*) FILTER(WHERE status<>'closed') AS active,count(*) FILTER(WHERE status<>'closed' AND assignee_id=?) AS mine,count(*) FILTER(WHERE status<>'closed' AND assignee_id IS NULL) AS unassigned,count(*) FILTER(WHERE status<>'closed' AND due_at<?) AS overdue,count(*) FILTER(WHERE "+serviceSLABreached+") AS sla,count(*) FILTER(WHERE status='closed') AS closed", principal(c).User.ID, now, now, now).Scan(&counts).Error; e != nil {
 			return e
 		}
 		q, e = serviceViewQuery(q, c)
@@ -228,7 +264,10 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		}
 	}
 	rows := []serviceRecord{}
-	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,portal_client_ids,article_software_name,template_public,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
+	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,portal_client_ids,article_software_name,template_public,owner_id,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
+	if k == "tickets" {
+		columns += "," + serviceSLAColumns
+	}
 	if k == "articles" {
 		columns += ",body_format,left(CASE WHEN body_format='tiptap' THEN body_text ELSE body END,280) AS excerpt"
 	}
@@ -243,8 +282,11 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		if e = serviceIncomingChannels(s.DB.WithContext(c.Context()), rows); e != nil {
 			return e
 		}
+		for i := range rows {
+			rows[i].SLA = serviceSLAFor(rows[i], now)
+		}
 	}
-	return c.JSON(fiber.Map{"results": rows, "has_more": more, "counts": counts, "categories": categories, "current_user_id": principal(c).User.ID, "can_manage": principal(c).Can("can_manage_sites") || (k == "tickets" && principal(c).Can("can_manage_tickets"))})
+	return c.JSON(fiber.Map{"results": rows, "has_more": more, "counts": counts, "categories": categories, "current_user_id": principal(c).User.ID, "can_manage": principal(c).Can("can_manage_sites") || (k == "tickets" && principal(c).Can("can_manage_tickets")), "can_bulk": k == "tickets" && principal(c).Can("can_run_bulk")})
 }
 func (s *Server) serviceDetail(c fiber.Ctx) error {
 	db := s.DB.WithContext(c.Context())
@@ -289,7 +331,18 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 		}
 		minutes += booked
 	}
-	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device})
+	r.SLA = serviceSLAFor(r, time.Now().UTC())
+	watchers := []serviceWatcher{}
+	var rating *serviceRating
+	if r.Kind == "tickets" {
+		if watchers, err = serviceWatchers(db, r.ID); err != nil {
+			return err
+		}
+		if rating, err = serviceRatingFor(db, r.ID); err != nil {
+			return err
+		}
+	}
+	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "csat": rating})
 }
 func validateServiceRecord(r *serviceRecord) error {
 	r.Title = strings.TrimSpace(r.Title)
@@ -380,6 +433,7 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 	}
 	e = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		var previousAgentID *int64
+		previousStatus := r.Status
 		r.ID = 0
 		r.Version = 1
 		r.Author = principal(c).User.Username
@@ -399,6 +453,8 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 				return fiber.NewError(400, "Der Standort eines bestehenden Eintrags kann nicht geändert werden.")
 			}
 			previousAgentID = old.AgentID
+			r.OwnerID = old.OwnerID
+			previousStatus = old.Status
 			if e := saveArticleRevision(tx, old, ""); e != nil {
 				return e
 			}
@@ -408,6 +464,19 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 			r.CreatedAt = old.CreatedAt
 			r.PortalClientID = old.PortalClientID
 			action = "modify"
+		}
+		if kind == "templates" {
+			if c.Method() == fiber.MethodPost && r.OwnerID != nil {
+				r.OwnerID = &principal(c).User.ID
+			}
+			// Shared templates are admin-managed; personal ones are reachable only by their owner (serviceVisible).
+			if r.OwnerID == nil {
+				if e := serviceDeskAdminPermissionCheck(c); e != nil {
+					return e
+				}
+			}
+		} else {
+			r.OwnerID = nil
 		}
 		var site struct{ ID, ClientID int64 }
 		if e := clientSiteScope(tx.Table("clients_site x"), c, false, false).Where("x.id=?", r.SiteID).Select("x.id,x.client_id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&site).Error; e != nil {
@@ -469,6 +538,14 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 			if e := tx.Table("go_service_record").Create(&r).Error; e != nil {
 				return e
 			}
+			if kind == "tickets" && r.AssigneeID == nil {
+				if e := serviceAutoAssign(tx, r.ID, "staff"); e != nil {
+					return e
+				}
+				if e := tx.Table("go_service_record").Select("assignee_id,team,"+serviceAssigneeName).Where("id=?", r.ID).Take(&r).Error; e != nil {
+					return e
+				}
+			}
 		} else {
 			if e := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"title": r.Title, "body": r.Body, "body_format": r.BodyFormat, "body_text": r.BodyText, "agent_id": r.AgentID, "status": r.Status, "priority": r.Priority, "category": r.Category, "version": r.Version, "updated_at": r.UpdatedAt, "portal_visible": r.PortalVisible, "portal_client_ids": string(r.PortalClientIDs), "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "portal_client_id": r.PortalClientID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "tags": string(r.Tags), "due_at": r.DueAt}).Error; e != nil {
 				return e
@@ -476,6 +553,17 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 		}
 		if e := saveArticleRevision(tx, r, principal(c).User.Username); e != nil {
 			return e
+		}
+		if kind == "tickets" {
+			if e := serviceStatusEvent(tx, r.ID, principal(c).User.Username, previousStatus, r.Status); e != nil {
+				return e
+			}
+			var sla serviceRecord
+			if e := tx.Table("go_service_record").Select("kind,status,created_at,"+serviceSLAColumns).Where("id=?", r.ID).Take(&sla).Error; e != nil {
+				return e
+			}
+			r.FirstResponseAt, r.ResponseDueAt, r.ResolutionDueAt, r.SLAPausedAt = sla.FirstResponseAt, sla.ResponseDueAt, sla.ResolutionDueAt, sla.SLAPausedAt
+			r.SLA = serviceSLAFor(sla, time.Now().UTC())
 		}
 		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: action, Message: "Service desk record saved", AfterValue: map[string]any{"id": r.ID, "kind": kind, "version": r.Version, "portal_visible": r.PortalVisible, "portal_client_ids": r.PortalClientIDs, "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "due_at": r.DueAt}})
 	})
@@ -535,6 +623,14 @@ func (s *Server) serviceAddComment(c fiber.Ctx) error {
 			if e = tx.Exec("INSERT INTO go_service_outbound(record_id,recipient_id,body) VALUES(?,?,?)", r.ID, *r.RequesterID, comment.Body).Error; e != nil {
 				return e
 			}
+		}
+		if comment.Public {
+			if e = serviceWatchEvent(tx, r.ID, comment.Author, "Öffentliche Antwort von "+comment.Author); e != nil {
+				return e
+			}
+		}
+		if e = serviceStatusEvent(tx, r.ID, comment.Author, r.Status, input.Status); e != nil {
+			return e
 		}
 		return audit.Write(tx, audit.Entry{Username: comment.Author, ObjectType: "service_desk", Action: "add", Message: "Ticket comment added", AfterValue: map[string]any{"id": r.ID, "comment_id": comment.ID, "public": comment.Public, "minutes": comment.Minutes, "status": input.Status}})
 	})

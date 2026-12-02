@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -33,7 +34,7 @@ func TestServiceRoutesRequireAuthentication(t *testing.T) {
 	s := &Server{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	s.registerServiceDesk(app)
-	for _, route := range [][2]string{{"GET", "/service_desk/registration-domains/"}, {"POST", "/service_desk/registration-domains/"}, {"PUT", "/service_desk/registration-domains/1/"}, {"GET", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/test/apply/"}, {"POST", "/service_desk/microsoft/setup/test/cancel/"}, {"GET", "/service_desk/tickets/1/screenshots/"}, {"GET", "/service_desk/tickets/1/screenshots/1/"}, {"GET", "/service_desk/tickets/1/reply-channel/"}, {"POST", "/service_desk/tickets/1/reply/"}, {"POST", "/service_desk/channels/telegram/tickets/1/files/"}, {"GET", "/service_desk/channels/telegram/messages/1/media/0/"}, {"GET", "/service_desk/channels/meta/templates/"}, {"GET", "/service_desk/channels/telegram/settings/"}, {"GET", "/service_desk/channels/twilio/settings/"}, {"POST", "/service_desk/channels/telegram/register/"}, {"GET", "/service_desk/channels/twilio/tickets/1/"}, {"POST", "/service_desk/channels/telegram/tickets/1/reply/"}, {"GET", "/service_desk/settings/"}, {"PUT", "/service_desk/settings/"}, {"GET", "/service_desk/context/?site=1"}, {"GET", "/service_desk/assignees/?site=1"}, {"GET", "/service_desk/options/"}, {"GET", "/service_desk/devices/?site=1"}, {"GET", "/service_desk/templates/"}, {"POST", "/service_desk/templates/"}, {"GET", "/service_desk/tickets/"}, {"POST", "/service_desk/articles/"}, {"GET", "/service_desk/articles/1/revisions/"}, {"GET", "/service_desk/articles/1/revisions/1/"}, {"GET", "/service_desk/tickets/1/"}, {"PUT", "/service_desk/tickets/1/"}, {"POST", "/service_desk/tickets/1/comments/"}} {
+	for _, route := range [][2]string{{"GET", "/service_desk/registration-domains/"}, {"POST", "/service_desk/registration-domains/"}, {"PUT", "/service_desk/registration-domains/1/"}, {"GET", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/test/apply/"}, {"POST", "/service_desk/microsoft/setup/test/cancel/"}, {"GET", "/service_desk/tickets/1/screenshots/"}, {"GET", "/service_desk/tickets/1/screenshots/1/"}, {"GET", "/service_desk/tickets/1/reply-channel/"}, {"POST", "/service_desk/tickets/1/reply/"}, {"POST", "/service_desk/channels/telegram/tickets/1/files/"}, {"GET", "/service_desk/channels/telegram/messages/1/media/0/"}, {"GET", "/service_desk/channels/meta/templates/"}, {"GET", "/service_desk/channels/telegram/settings/"}, {"GET", "/service_desk/channels/twilio/settings/"}, {"POST", "/service_desk/channels/telegram/register/"}, {"GET", "/service_desk/channels/twilio/tickets/1/"}, {"POST", "/service_desk/channels/telegram/tickets/1/reply/"}, {"GET", "/service_desk/settings/"}, {"PUT", "/service_desk/settings/"}, {"GET", "/service_desk/context/?site=1"}, {"GET", "/service_desk/assignees/?site=1"}, {"GET", "/service_desk/options/"}, {"GET", "/service_desk/devices/?site=1"}, {"GET", "/service_desk/templates/"}, {"POST", "/service_desk/templates/"}, {"GET", "/service_desk/tickets/"}, {"POST", "/service_desk/articles/"}, {"GET", "/service_desk/articles/1/revisions/"}, {"GET", "/service_desk/articles/1/revisions/1/"}, {"GET", "/service_desk/tickets/1/"}, {"PUT", "/service_desk/tickets/1/"}, {"POST", "/service_desk/tickets/1/comments/"}, {"GET", "/service_desk/sla/"}, {"PUT", "/service_desk/sla/"}, {"GET", "/service_desk/tickets/1/links/"}, {"POST", "/service_desk/tickets/1/links/"}, {"DELETE", "/service_desk/tickets/1/links/1/"}, {"POST", "/service_desk/tickets/1/merge/"}, {"GET", "/service_desk/assignment-rules/"}, {"PUT", "/service_desk/assignment-rules/"}, {"POST", "/service_desk/assignment-rules/test/"}, {"POST", "/service_desk/tickets/1/watchers/"}, {"DELETE", "/service_desk/tickets/1/watchers/1/"}, {"GET", "/service_desk/csat/"}, {"PUT", "/service_desk/csat/"}, {"GET", "/service_desk/macros/"}, {"POST", "/service_desk/macros/"}, {"PUT", "/service_desk/macros/1/"}, {"DELETE", "/service_desk/macros/1/"}, {"POST", "/service_desk/tickets/1/macro/"}, {"POST", "/service_desk/tickets/1/render/"}, {"GET", "/service_desk/recurrences/"}, {"POST", "/service_desk/recurrences/1/run/"}} {
 		res, e := app.Test(httptest.NewRequest(route[0], route[1], nil))
 		if e != nil {
 			t.Fatal(e)
@@ -174,6 +175,38 @@ func TestServiceDeskPostgres(t *testing.T) {
 	}
 	exec(string(ticketRoleMigration))
 	exec(string(ticketRoleMigration))
+	slaMigration, e := os.ReadFile("../../migrations/083_service_desk_sla.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(string(slaMigration))
+	exec(string(slaMigration))
+	linksMigration, e := os.ReadFile("../../migrations/084_service_desk_links.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(string(linksMigration))
+	exec(string(linksMigration))
+	assignMigration, e := os.ReadFile("../../migrations/085_service_desk_assignment.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(string(assignMigration))
+	exec(string(assignMigration))
+	watchMigration, e := os.ReadFile("../../migrations/086_service_desk_watchers_csat.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(string(watchMigration))
+	exec(string(watchMigration))
+	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql"} {
+		m, e := os.ReadFile("../../migrations/" + file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		exec(string(m))
+		exec(string(m))
+	}
 	var ticketRole accounts.Role
 	if e := tx.Where("name=?", "Ticketverwaltung").Take(&ticketRole).Error; e != nil {
 		t.Fatal(e)
@@ -228,6 +261,11 @@ func TestServiceDeskPostgres(t *testing.T) {
 	app.Put(base+":pk/time-entries/:entry/", serviceRecordWritePermission, s.serviceTimeUpdate)
 	app.Delete(base+":pk/time-entries/:entry/", serviceRecordWritePermission, s.serviceTimeDelete)
 	app.Get(base+":pk/revisions/", serviceReadPermission, s.serviceArticleRevisions)
+	app.Get("/desk/tickets/:pk/links/", ticketReadPermission, s.serviceLinks)
+	app.Post("/desk/tickets/:pk/links/", ticketWritePermission, s.serviceLinkCreate)
+	app.Post("/desk/tickets/:pk/merge/", ticketWritePermission, s.serviceMerge)
+	app.Put("/desk/assignment-rules/", serviceDeskAdminPermission, s.serviceAssignmentRules)
+	app.Post("/desk/assignment-rules/test/", serviceDeskAdminPermission, s.serviceAssignmentTest)
 	app.Get(base+":pk/revisions/:revision/", serviceReadPermission, s.serviceArticleRevision)
 	call := func(method, path, body, actor string, want int) []byte {
 		t.Helper()
@@ -249,10 +287,14 @@ func TestServiceDeskPostgres(t *testing.T) {
 	call("POST", "/desk/tickets/", strings.Replace(body, `"site_id":1`, `"site_id":1,"agent_id":999999`, 1), "admin", 400)
 	call("GET", "/desk/tickets/?page=0", "", "limited", 400)
 	call("GET", "/desk/unknown/", "", "limited", 404)
+	exec(`INSERT INTO go_service_sla_policy(client_id,priority,response_minutes,resolution_minutes) VALUES(NULL,'high',60,240),(1,'high',30,120)`)
 	var saved serviceRecord
 	json.Unmarshal(call("POST", "/desk/tickets/", body, "limited", 201), &saved)
 	if saved.ID == 0 || saved.Version != 1 {
 		t.Fatal(saved)
+	}
+	if saved.ResponseDueAt == nil || saved.ResponseDueAt.Sub(saved.CreatedAt) != 30*time.Minute || saved.SLA == nil || saved.SLA.State != "ok" || saved.SLA.Target != "response" {
+		t.Fatalf("client SLA override not applied: %+v %+v", saved.ResponseDueAt, saved.SLA)
 	}
 	path := fmt.Sprintf("/desk/tickets/%d/", saved.ID)
 	exec("SAVEPOINT ticket_device_scope")
@@ -315,6 +357,32 @@ func TestServiceDeskPostgres(t *testing.T) {
 	if e := json.Unmarshal(detail, &internal); e != nil || len(internal.Comments) != 2 || !internal.Comments[0].Public || internal.Comments[1].Public {
 		t.Fatalf("comment visibility not preserved: %s", detail)
 	}
+	var sla struct {
+		First, Paused *time.Time
+		Sent          string
+	}
+	exec("UPDATE go_service_record SET status='waiting' WHERE id=?", saved.ID)
+	if e := tx.Raw("SELECT first_response_at AS first,sla_paused_at AS paused FROM go_service_record WHERE id=?", saved.ID).Scan(&sla).Error; e != nil || sla.First == nil || sla.Paused == nil {
+		t.Fatalf("first response or pause not recorded: %+v %v", sla, e)
+	}
+	exec("UPDATE go_service_record SET status='open' WHERE id=?", saved.ID)
+	exec("UPDATE go_service_record SET resolution_due_at=now()-interval '1 minute' WHERE id=?", saved.ID)
+	breached := call("GET", "/desk/tickets/?view=sla_breached", "", "limited", 200)
+	if !strings.Contains(string(breached), `"sla_breached":1`) || !strings.Contains(string(breached), `"state":"breached"`) {
+		t.Fatalf("SLA view: %s", breached)
+	}
+	for range 2 {
+		if e := s.EscalateServiceSLA(context.Background(), time.Now().UTC()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var escalations int64
+	if e := tx.Table("go_service_comment").Where("record_id=? AND source='sla' AND NOT public", saved.ID).Count(&escalations).Error; e != nil || escalations != 1 {
+		t.Fatalf("escalation comments: %d %v", escalations, e)
+	}
+	if e := tx.Raw("SELECT array_to_string(sla_escalations,' ') AS sent FROM go_service_record WHERE id=?", saved.ID).Scan(&sla).Error; e != nil || sla.Sent != "resolution_breached" {
+		t.Fatalf("escalation stage not recorded: %+v %v", sla, e)
+	}
 	for _, actor := range []string{"readonly", "installer", "agent"} {
 		call("POST", "/desk/tickets/", body, actor, 403)
 		call("PUT", path, string(payload), actor, 403)
@@ -333,7 +401,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	if e := tx.Table("logs_auditlog").Where("object_type=?", "service_desk").Count(&count).Error; e != nil {
 		t.Fatal(e)
 	}
-	if count != 6 {
+	if count != 7 { // includes the SLA escalation
 		t.Fatalf("audit entries: %d", count)
 	}
 	// Facets must never reveal categories from a site outside the caller's role,
@@ -393,6 +461,13 @@ func TestServiceDeskPostgres(t *testing.T) {
 	testServiceWorkPostgres(t, tx, call)
 	testServiceTimeEntriesPostgres(t, call)
 	testServiceRMMTicketsPostgres(t, tx)
+	testServiceLinksPostgres(t, tx, s, call, secret.ID)
+	testServiceAssignmentPostgres(t, tx, call)
+	testServiceWatchPostgres(t, tx)
+	testServiceRustDeskPostgres(t, tx)
+	testServiceMacrosPostgres(t, tx)
+	testServiceBulkPostgres(t, tx)
+	testServiceReportsPostgres(t, tx)
 	var managed serviceRecord
 	json.Unmarshal(call("POST", "/desk/tickets/", body, "ticket-manager", 201), &managed)
 	managedPath := fmt.Sprintf("/desk/tickets/%d/", managed.ID)

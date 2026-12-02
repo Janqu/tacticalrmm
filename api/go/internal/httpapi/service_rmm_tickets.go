@@ -122,6 +122,9 @@ func syncServiceRMMTicket(tx *gorm.DB, alertID int64, agent, template map[string
 		return err
 	}
 	recordID := checkResultInt(record["id"])
+	if err := serviceAutoAssign(tx, int64(recordID), "rmm"); err != nil {
+		return err
+	}
 	if err := tx.Exec("INSERT INTO go_service_rmm_ticket(alert_id,record_id) VALUES(?,?)", alertID, recordID).Error; err != nil {
 		return err
 	}

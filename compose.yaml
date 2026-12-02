@@ -83,7 +83,6 @@ services:
       - ./api/go/migrations/068_service_desk_work_time.sql:/docker-entrypoint-initdb.d/068_service_desk_work_time.sql:ro
       - ./api/go/migrations/069_service_portal_registration.sql:/docker-entrypoint-initdb.d/069_service_portal_registration.sql:ro
       - ./api/go/migrations/070_service_device_sessions.sql:/docker-entrypoint-initdb.d/070_service_device_sessions.sql:ro
-      - ./api/go/migrations/070_service_device_sessions.sql:/docker-entrypoint-initdb.d/070_service_device_sessions.sql:ro
       - ./api/go/migrations/071_service_rmm_tickets.sql:/docker-entrypoint-initdb.d/071_service_rmm_tickets.sql:ro
       - ./api/go/migrations/072_automation_flows.sql:/docker-entrypoint-initdb.d/072_automation_flows.sql:ro
       - ./api/go/migrations/073_automation_flow_debug.sql:/docker-entrypoint-initdb.d/073_automation_flow_debug.sql:ro
@@ -93,7 +92,20 @@ services:
       - ./api/go/migrations/077_ticket_manager_role.sql:/docker-entrypoint-initdb.d/077_ticket_manager_role.sql:ro
       - ./api/go/migrations/078_automation_flow_queue.sql:/docker-entrypoint-initdb.d/078_automation_flow_queue.sql:ro
       - ./api/go/migrations/079_automation_flow_pause_request.sql:/docker-entrypoint-initdb.d/079_automation_flow_pause_request.sql:ro
+      - ./api/go/migrations/080_siem.sql:/docker-entrypoint-initdb.d/080_siem.sql:ro
+      - ./api/go/migrations/081_siem_site_mutes.sql:/docker-entrypoint-initdb.d/081_siem_site_mutes.sql:ro
       - ./api/go/migrations/082_mcp_flow_approval.sql:/docker-entrypoint-initdb.d/082_mcp_flow_approval.sql:ro
+      - ./api/go/migrations/083_service_desk_sla.sql:/docker-entrypoint-initdb.d/083_service_desk_sla.sql:ro
+      - ./api/go/migrations/084_service_desk_links.sql:/docker-entrypoint-initdb.d/084_service_desk_links.sql:ro
+      - ./api/go/migrations/085_service_desk_assignment.sql:/docker-entrypoint-initdb.d/085_service_desk_assignment.sql:ro
+      - ./api/go/migrations/086_service_desk_watchers_csat.sql:/docker-entrypoint-initdb.d/086_service_desk_watchers_csat.sql:ro
+      - ./api/go/migrations/087_service_desk_rustdesk.sql:/docker-entrypoint-initdb.d/087_service_desk_rustdesk.sql:ro
+      - ./api/go/migrations/088_service_desk_macros.sql:/docker-entrypoint-initdb.d/088_service_desk_macros.sql:ro
+      - ./api/go/migrations/089_service_desk_recurring.sql:/docker-entrypoint-initdb.d/089_service_desk_recurring.sql:ro
+      - ./api/go/migrations/090_rustdesk_sync.sql:/docker-entrypoint-initdb.d/090_rustdesk_sync.sql:ro
+      - ./api/go/migrations/091_rustdesk_oidc.sql:/docker-entrypoint-initdb.d/091_rustdesk_oidc.sql:ro
+      - ./api/go/migrations/092_service_desk_closed_at.sql:/docker-entrypoint-initdb.d/092_service_desk_closed_at.sql:ro
+      - ./api/go/migrations/093_remote_consent.sql:/docker-entrypoint-initdb.d/093_remote_consent.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

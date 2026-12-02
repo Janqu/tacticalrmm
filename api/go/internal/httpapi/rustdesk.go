@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,9 +27,20 @@ type rustDeskSettings struct {
 	MacAMD64SHA256 string `json:"mac_amd64_sha256"`
 	MacARM64URL    string `json:"mac_arm64_url"`
 	MacARM64SHA256 string `json:"mac_arm64_sha256"`
+	// Geräteabgleich und Rollout über den RustDesk-API-Server (rustdesk_sync.go).
+	// Der Token ist geheim: nie an Agents senden, in GET-Antworten maskieren.
+	APIToken        string  `json:"api_token,omitempty"`
+	ClientConfigID  string  `json:"client_config_id,omitempty"`
+	RequiredClients []int64 `json:"required_clients,omitempty"`
+	RequiredSites   []int64 `json:"required_sites,omitempty"`
+	// Setzt beim Verbinden ein befristetes Kennwort am Gerät; ersetzt dessen dauerhaftes Kennwort.
+	SessionPassword bool `json:"session_password,omitempty"`
 }
 
 func (v rustDeskSettings) validate() error {
+	if len(v.APIToken) > 256 || strings.ContainsAny(v.APIToken, "\r\n\x00 ") || (v.ClientConfigID != "" && !rustDeskUUIDPattern.MatchString(v.ClientConfigID)) || len(v.RequiredClients) > 10000 || len(v.RequiredSites) > 10000 {
+		return errors.New("Ungültige Einstellungen für den RustDesk-Abgleich")
+	}
 	for _, s := range []string{v.Host, v.Relay, v.API, v.Key, v.URL} {
 		if len(s) > 2048 || strings.ContainsAny(s, "\r\n\x00") {
 			return errors.New("Ungültige RustDesk-Konfiguration")
@@ -71,6 +84,7 @@ func (s *Server) registerRustDesk(app *fiber.App) {
 	app.Put("/core/rustdesk/", s.authenticate, require("can_edit_core_settings"), s.rustDeskSettings)
 	app.Get("/agents/:agent_id/rustdesk/", s.authenticate, require("can_use_mesh"), s.rustDeskAgent)
 	app.Post("/agents/:agent_id/rustdesk/", s.authenticate, require("can_use_mesh"), s.rustDeskAgent)
+	s.registerRustDeskSync(app)
 }
 
 func (s *Server) rustDeskSettings(c fiber.Ctx) error {
@@ -79,6 +93,14 @@ func (s *Server) rustDeskSettings(c fiber.Ctx) error {
 		var config rustDeskSettings
 		if len(c.Body()) > 16384 || json.Unmarshal(c.Body(), &config) != nil {
 			return fiber.NewError(400, "Ungültige Konfiguration")
+		}
+		// The shown token is masked; an unchanged masked value keeps the stored one.
+		if strings.Contains(config.APIToken, "•") {
+			stored, err := s.loadRustDeskSettings(c)
+			if err != nil {
+				return err
+			}
+			config.APIToken = stored.APIToken
 		}
 		if err := config.validate(); err != nil {
 			return fiber.NewError(400, err.Error())
@@ -99,19 +121,25 @@ func (s *Server) rustDeskSettings(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		config.APIToken, _ = maskToken(config.APIToken).(string)
 		return c.JSON(config)
 	}
 	config, err := s.loadRustDeskSettings(c)
 	if err != nil {
 		return err
 	}
+	config.APIToken, _ = maskToken(config.APIToken).(string)
 	return c.JSON(config)
 }
 
 func (s *Server) loadRustDeskSettings(c fiber.Ctx) (rustDeskSettings, error) {
+	return s.loadRustDeskConfig(c.Context())
+}
+
+func (s *Server) loadRustDeskConfig(ctx context.Context) (rustDeskSettings, error) {
 	var row struct{ Config json.RawMessage }
 	var config rustDeskSettings
-	result := s.DB.WithContext(c.Context()).Table("qdt_rustdesk_settings").Where("id=1").Find(&row)
+	result := s.DB.WithContext(ctx).Table("qdt_rustdesk_settings").Where("id=1").Find(&row)
 	if result.Error != nil {
 		return config, result.Error
 	}
@@ -121,6 +149,46 @@ func (s *Server) loadRustDeskSettings(c fiber.Ctx) (rustDeskSettings, error) {
 		}
 	}
 	return config, nil
+}
+
+// agentJSON is the configuration without server-side secrets and rollout settings.
+func (v rustDeskSettings) agentJSON() (string, error) {
+	v.APIToken, v.ClientConfigID, v.RequiredClients, v.RequiredSites, v.SessionPassword = "", "", nil, nil, false
+	raw, err := json.Marshal(v)
+	return string(raw), err
+}
+
+func rustDeskConnectURL(config rustDeskSettings, id, password string) string {
+	query := url.Values{"key": {config.Key}}
+	if password != "" {
+		query.Set("password", password)
+	}
+	return "rustdesk://" + id + "/r@" + config.Host + "?" + query.Encode()
+}
+
+// rustDeskSessionPassword sets a fresh random password on the device; the agent
+// replaces it after ten minutes. Returns "" when the setting is off. Callers have
+// already checked remote-control permission, agent scope and consent.
+func (s *Server) rustDeskSessionPassword(ctx context.Context, config rustDeskSettings, agentID, hostname, username string) (string, error) {
+	if !config.SessionPassword {
+		return "", nil
+	}
+	raw, err := config.agentJSON()
+	if err != nil || s.NATS == nil {
+		return "", errors.New("Sitzungskennwort nicht gesetzt: Agent-Kommunikation nicht verfügbar")
+	}
+	if err := audit.Write(s.DB.WithContext(ctx), audit.Entry{Username: username, Agent: &hostname, AgentID: &agentID, Action: "rustdesk_password", ObjectType: "agent", Message: "RustDesk session password requested"}); err != nil {
+		return "", errors.New("Sitzungskennwort nicht gesetzt: Protokollierung fehlgeschlagen")
+	}
+	password := rand.Text()
+	reply, err := s.NATS.Request(ctx, agentID, map[string]any{"func": "rustdesk", "payload": map[string]string{"action": "password", "config": raw, "password": password}}, 15*time.Second)
+	if err != nil {
+		return "", errors.New("Sitzungskennwort nicht gesetzt: keine Bestätigung vom Agent")
+	}
+	if status, err := parseRustDeskHealth(reply); err != nil || status.Busy || status.Error != "" {
+		return "", errors.New("Sitzungskennwort nicht gesetzt: Agent-Version prüfen oder Kennwortänderung im RustDesk-Client erlauben")
+	}
+	return password, nil
 }
 
 type rustDeskHealth struct {
@@ -169,8 +237,8 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 	if err = s.DB.WithContext(c.Context()).Table("agents_agent").Where("agent_id=?", id).Select("plat").Scan(&plat).Error; err != nil {
 		return err
 	}
-	if plat != "windows" && plat != "darwin" {
-		return fiber.NewError(400, "RustDesk-Verwaltung ist für Windows und macOS verfügbar")
+	if plat != "windows" && plat != "darwin" && plat != "linux" {
+		return fiber.NewError(400, "RustDesk-Verwaltung ist für Windows, macOS und Linux verfügbar")
 	}
 	action := "status"
 	if c.Method() == "POST" {
@@ -183,11 +251,18 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		action = body.Action
 	}
 	p := principal(c)
+	consent, err := s.remoteConsentFor(c.Context(), id)
+	if err != nil {
+		return err
+	}
 	switch action {
 	case "status":
 	case "connect":
 		if !remoteProxyPermissions(p, "vnc") {
 			return errForbidden()
+		}
+		if consent.Mode != "off" {
+			return fiber.NewError(409, remoteConsentBlocked)
 		}
 	case "install", "configure", "restart":
 		if !p.Can("can_send_cmd") || !p.Can("can_edit_agent") {
@@ -203,7 +278,7 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 	if config.validate() != nil {
 		return fiber.NewError(409, "RustDesk zuerst in den globalen Einstellungen einrichten")
 	}
-	raw, err := json.Marshal(config)
+	raw, err := config.agentJSON()
 	if err != nil {
 		return err
 	}
@@ -219,7 +294,7 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent-Kommunikation nicht verfügbar")
 	}
-	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "rustdesk", "payload": map[string]string{"action": rpcAction, "config": string(raw)}}, 20*time.Second)
+	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "rustdesk", "payload": map[string]string{"action": rpcAction, "config": raw}}, 20*time.Second)
 	if err != nil {
 		return fiber.NewError(503, "Keine Bestätigung vom Agent. Erreichbarkeit und Agent-Version prüfen; eine gestartete Aktion kann noch laufen. Status vor erneutem Start aktualisieren.")
 	}
@@ -239,11 +314,21 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		}
 	}
 	result := fiber.Map{"status": status, "checked_at": time.Now().UTC().Format(time.RFC3339), "can_manage": p.Can("can_send_cmd") && p.Can("can_edit_agent"), "can_connect": remoteProxyPermissions(p, "vnc")}
+	if consent.Mode != "off" {
+		// Die ID allein genügt im RustDesk-Client zum Verbinden ohne Einwilligung.
+		status.ID = ""
+		result["status"], result["can_connect"], result["consent_required"] = status, false, true
+	}
 	if action == "connect" {
 		if status.Busy || !status.Running || !status.Configured || status.ID == "" || status.Error != "" {
 			return fiber.NewError(409, "RustDesk ist noch nicht verbindungsbereit")
 		}
-		result["url"] = "rustdesk://" + status.ID + "/r@" + config.Host + "?" + url.Values{"key": {config.Key}}.Encode()
+		password, err := s.rustDeskSessionPassword(c.Context(), config, id, hostname, p.User.Username)
+		if err != nil {
+			// Ohne Kennwort fragt der Client nach; verbinden geht trotzdem.
+			result["password_error"] = err.Error()
+		}
+		result["url"] = rustDeskConnectURL(config, status.ID, password)
 	}
 	return c.JSON(result)
 }

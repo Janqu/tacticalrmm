@@ -1,8 +1,29 @@
-# RustDesk integration (Windows x64 and macOS)
+# RustDesk integration (Windows x64, macOS and Linux)
 
 RMM manages installation and local health through the authenticated agent's NATS
 subject. The RustDesk Pro API, hbbs and hbbr remain separate services. No server
 admin token or shared unattended-access password is sent to endpoints.
+
+## Starting a session
+
+"Mit RustDesk verbinden" (device menu, the RD badge, a ticket, the mobile app) opens
+the local RustDesk client. From the device menu and the mobile app a device that is
+not ready is first installed, configured or restarted after one confirmation.
+If the agent is offline the link from the last server sync is used.
+
+With "Beim Verbinden automatisch anmelden" (global settings, default **off**) the
+agent sets a random password per connection through `rustdesk --password` and
+replaces it with an undisclosed one after ten minutes. Running sessions continue.
+This **overwrites the device's permanent RustDesk password**, so address-book
+passwords stop working. It needs an agent supporting the `password` action and a
+client which accepts password logins; otherwise the client asks as before. The
+password is briefly visible in process lists on both machines. Expiry is in memory:
+after an agent restart the password lasts until the next connect. Devices matched
+only by hostname never get a password in ticket links, and consent-required devices
+stay blocked.
+
+Linux: installation uses the published DEB through the RMM rollout; status,
+configure, restart and session passwords use the agent (root, `rustdesk.service`).
 
 ## Rollout
 
@@ -57,7 +78,7 @@ just by saving settings. Existing remote access remains available.
 - Cross-site and restricted roles: status/management/connect are denied by API.
 - Duplicate IDs: refuse the second device mapping and connection launch.
 
-Linux deployment, automatic client updates, Pro-server ACL synchronization,
+Automatic client updates, Pro-server ACL synchronization,
 remote-server online status and importing session audits are subsequent work.
 
 ## macOS (Apple Silicon and Intel)

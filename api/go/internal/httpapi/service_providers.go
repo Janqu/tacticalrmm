@@ -73,6 +73,9 @@ func storeServiceMessage(tx *gorm.DB, row whatsappMessage) error {
 	if err := tx.Table("go_service_record").Where("id=?", record.ID).Updates(map[string]any{"status": status, "version": record.Version + 1, "updated_at": comment.CreatedAt}).Error; err != nil {
 		return err
 	}
+	if err := serviceWatchEvent(tx, record.ID, comment.Author, "Neue Kundennachricht von "+comment.Author); err != nil {
+		return err
+	}
 	if err := tx.Table(whatsappTable).Where("id=?", row.ID).Updates(map[string]any{"record_id": record.ID, "state": "imported"}).Error; err != nil {
 		return err
 	}

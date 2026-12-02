@@ -66,6 +66,9 @@ func (s *Server) takeAgentScreenshot(c fiber.Ctx) error {
 	if !strings.EqualFold(agent.Plat, "windows") {
 		return fiber.NewError(400, "Screenshots require a Windows agent.")
 	}
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent messaging is unavailable.")
 	}

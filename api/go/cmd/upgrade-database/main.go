@@ -66,7 +66,20 @@ var migrations = []string{
 	"077_ticket_manager_role.sql",
 	"078_automation_flow_queue.sql",
 	"079_automation_flow_pause_request.sql",
+	"080_siem.sql",
+	"081_siem_site_mutes.sql",
 	"082_mcp_flow_approval.sql",
+	"083_service_desk_sla.sql",
+	"084_service_desk_links.sql",
+	"085_service_desk_assignment.sql",
+	"086_service_desk_watchers_csat.sql",
+	"087_service_desk_rustdesk.sql",
+	"088_service_desk_macros.sql",
+	"089_service_desk_recurring.sql",
+	"090_rustdesk_sync.sql",
+	"091_rustdesk_oidc.sql",
+	"092_service_desk_closed_at.sql",
+	"093_remote_consent.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

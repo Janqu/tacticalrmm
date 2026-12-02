@@ -57,7 +57,7 @@ func validateAccountTicketViews(input *accountTicketViews) error {
 		}
 		ids[v.ID], names[name] = true, true
 		f := v.Filters
-		if !ticketViewEnum(f.Status, "", "open", "progress", "waiting", "closed") || !ticketViewEnum(f.Priority, "", "low", "normal", "high", "urgent") || !ticketViewEnum(f.Channel, "", "email", "whatsapp", "meta", "twilio", "telegram", "portal", "internal") || !ticketViewEnum(f.Sort, "updated", "priority", "due") || !ticketViewEnum(f.View, "active", "all", "mine", "unassigned", "overdue", "closed") {
+		if !ticketViewEnum(f.Status, "", "open", "progress", "waiting", "closed") || !ticketViewEnum(f.Priority, "", "low", "normal", "high", "urgent") || !ticketViewEnum(f.Channel, "", "email", "whatsapp", "meta", "twilio", "telegram", "portal", "internal") || !ticketViewEnum(f.Sort, "updated", "priority", "due") || !ticketViewEnum(f.View, "active", "all", "mine", "unassigned", "overdue", "sla_breached", "closed") {
 			return invalid()
 		}
 		if f.Site != "" {

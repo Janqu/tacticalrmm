@@ -40,6 +40,7 @@ type Message struct {
 	// recipients, then global recipients. The caller resolves the template first.
 	From                                                string
 	Recipients                                          []string
+	Cc                                                  []string
 	Attachment                                          []byte
 	AttachmentName, AttachmentType, AttachmentExtension string
 }
@@ -175,7 +176,7 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	if len(recipients) == 0 {
 		return nil, "", nil, errors.New("There needs to be at least one email recipient configured")
 	}
-	for _, value := range append([]string{from, settings.FromName, message.Subject, message.AttachmentName, message.AttachmentExtension}, recipients...) {
+	for _, value := range append(append([]string{from, settings.FromName, message.Subject, message.AttachmentName, message.AttachmentExtension}, recipients...), message.Cc...) {
 		if strings.ContainsAny(value, "\r\n\x00") {
 			return nil, "", nil, errors.New("invalid mail header")
 		}
@@ -195,8 +196,20 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 		}
 		to[i], envelope[i] = address.String(), address.Address
 	}
+	cc := make([]string, len(message.Cc))
+	for i, value := range message.Cc {
+		address, err := mail.ParseAddress(value)
+		if err != nil {
+			return nil, "", nil, errors.New("invalid recipient address")
+		}
+		cc[i] = address.String()
+		envelope = append(envelope, address.Address)
+	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n", sender.String(), strings.Join(to, ", "), mime.QEncoding.Encode("utf-8", message.Subject), time.Now().Format(time.RFC1123Z))
+	if len(cc) > 0 {
+		fmt.Fprintf(&out, "Cc: %s\r\n", strings.Join(cc, ", "))
+	}
 	writeText := func(w io.Writer) error {
 		qp := quotedprintable.NewWriter(w)
 		body := strings.ReplaceAll(strings.ReplaceAll(message.Body, "\r\n", "\n"), "\r", "\n")

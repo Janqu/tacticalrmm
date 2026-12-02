@@ -419,7 +419,7 @@ func TestAgentForcedOfflineDeletePostgres(t *testing.T) {
 		t.Fatal("forced removal did not stay local")
 	}
 	entries := f.audits()
-	if len(entries) != 1 || !strings.Contains(string(entries[0].DebugInfo), `"forced_offline_delete":true`) {
+	if len(entries) != 1 || !strings.Contains(string(entries[0].DebugInfo), `"forced_offline_delete": true`) {
 		t.Fatalf("forced removal audit missing marker: %+v", entries)
 	}
 	f.call("DELETE", "/agents/"+writeVisible+"/?force=yes", "scoped-key", "", 400)

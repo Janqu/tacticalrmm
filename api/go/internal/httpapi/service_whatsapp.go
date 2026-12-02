@@ -217,6 +217,13 @@ func (s *Server) serviceWhatsAppImport(c fiber.Ctx) error {
 		if err := tx.Table("go_service_record").Create(&record).Error; err != nil {
 			return err
 		}
+		channel := provider
+		if channel != "telegram" {
+			channel = "whatsapp"
+		}
+		if err := serviceAutoAssign(tx, record.ID, channel); err != nil {
+			return err
+		}
 		if err := tx.Table(whatsappTable).Where("id=?", id).Updates(map[string]any{"state": "imported", "record_id": record.ID}).Error; err != nil {
 			return err
 		}
@@ -436,6 +443,12 @@ func (s *Server) serviceWhatsAppReply(c fiber.Ctx) error {
 			if update.RowsAffected != 1 {
 				return fiber.NewError(409, "Anhang bereits verwendet oder abgelaufen. Datei erneut auswählen.")
 			}
+		}
+		if err := serviceWatchEvent(tx, r.ID, out.Actor, "Antwort an den Kunden über "+channelName(provider)+" von "+out.Actor); err != nil {
+			return err
+		}
+		if err := serviceStatusEvent(tx, r.ID, out.Actor, r.Status, input.Status); err != nil {
+			return err
 		}
 		if input.serviceWorkInput.requested() {
 			comment := serviceComment{RecordID: r.ID, Body: "Antwortversand über " + channelName(provider) + " angefordert.", Author: out.Actor, Minutes: input.Minutes, CreatedAt: out.SentAt}

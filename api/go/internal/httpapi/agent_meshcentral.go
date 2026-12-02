@@ -93,6 +93,15 @@ func (s *Server) agentMeshURLs(c fiber.Ctx) error {
 	if nodeErr != nil || !remoteProxyPermissions(principal(c), "vnc") {
 		return c.JSON(resp)
 	}
+	// Der Login-Token öffnet MeshCentral samt Desktop; ob dort eine Einwilligung gilt, kann das RMM nicht nachweisen.
+	consent, err := s.remoteConsentFor(c.Context(), agent.AgentID)
+	if err != nil {
+		return err
+	}
+	if consent.Mode != "off" {
+		resp["consent_required"], resp["mesh_blocked_reason"] = true, remoteConsentBlocked
+		return c.JSON(resp)
+	}
 	var core meshCoreSettings
 	if err := s.DB.WithContext(c.Context()).Table("core_coresettings").Order("id").Take(&core).Error; err != nil {
 		return err

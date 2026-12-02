@@ -48,7 +48,7 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	}
 	defer nc.Close()
 	replies := make(chan any, 1)
-	requests := make(chan []byte, 1)
+	requests := make(chan []byte, 4)
 	for _, id := range []string{writeVisible, writeHidden} {
 		if _, err = nc.Subscribe(id, func(message *nats.Msg) {
 			requests <- append([]byte(nil), message.Data...)
@@ -67,12 +67,14 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	config := rustDeskSettings{Host: "rd.example:21116", Relay: "rd.example:21117", API: "https://rd.example", Key: "public-key", URL: "https://rd.example/client.exe", SHA256: strings.Repeat("a", 64)}
+	config := rustDeskSettings{Host: "rd.example:21116", Relay: "rd.example:21117", API: "https://rd.example", Key: "public-key", URL: "https://rd.example/client.exe", SHA256: strings.Repeat("a", 64), APIToken: "secret-api-token-1234"}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.call("PUT", "/core/rustdesk/", "admin-key", string(raw), 200)
+	if body := f.call("PUT", "/core/rustdesk/", "admin-key", string(raw), 200); strings.Contains(body, "secret-api-token") {
+		t.Fatal("API token returned unmasked")
+	}
 	health := rustDeskHealth{Installed: true, Running: true, Configured: true, ID: "123456789", Version: "1.4.9"}
 	replies <- health
 	result := f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 200)
@@ -88,6 +90,9 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	if err := codec.NewDecoderBytes(<-requests, h).Decode(&request); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(request.Payload["config"], "secret-api-token") {
+		t.Fatal("API token sent to agent")
+	}
 	if request.Func != "rustdesk" || request.Payload["action"] != "status" {
 		t.Fatalf("unexpected RPC: %#v", request)
 	}
@@ -96,6 +101,39 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	}
 	if f.count("logs_auditlog", "action='rustdesk_connect'") != 1 {
 		t.Fatal("missing connection attempt audit")
+	}
+
+	// Sitzungskennwort: aus = keins im Link (oben); ein = Agent setzt es, Link enthält es; Ablehnung = Link ohne.
+	if strings.Contains(result, "password") {
+		t.Fatal(result)
+	}
+	config.SessionPassword = true
+	if raw, err = json.Marshal(config); err != nil {
+		t.Fatal(err)
+	}
+	f.call("PUT", "/core/rustdesk/", "admin-key", string(raw), 200)
+	go func() { replies <- health; replies <- health }()
+	result = f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 200)
+	<-requests
+	var passwordRequest struct {
+		Payload map[string]string `json:"payload"`
+	}
+	if err := codec.NewDecoderBytes(<-requests, h).Decode(&passwordRequest); err != nil {
+		t.Fatal(err)
+	}
+	password := passwordRequest.Payload["password"]
+	if passwordRequest.Payload["action"] != "password" || len(password) < 16 || strings.Contains(passwordRequest.Payload["config"], "secret-api-token") || !strings.Contains(result, "password="+password) {
+		t.Fatal(result)
+	}
+	if f.count("logs_auditlog", "action='rustdesk_password'") != 1 || f.count("logs_auditlog", "message LIKE ?", "%"+password+"%") != 0 {
+		t.Fatal("session password audit")
+	}
+	go func() { replies <- health; replies <- rustDeskHealth{Error: "Unsupported RustDesk action"} }()
+	result = f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 200)
+	<-requests
+	<-requests
+	if strings.Contains(result, "password=") || !strings.Contains(result, "password_error") || !strings.Contains(result, "rustdesk://123456789/r@") {
+		t.Fatal(result)
 	}
 
 	replies <- rustDeskHealth{Busy: true}
@@ -119,6 +157,19 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	replies <- rustDeskHealth{Installed: true}
 	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
 	<-requests
+
+	// Bei Einwilligungspflicht verrät auch der Status keine ID; die Zuordnung bleibt gespeichert.
+	f.exec(`INSERT INTO qdt_remote_consent(scope,scope_id,mode,updated_by) VALUES('client',1,'ask','test')`)
+	replies <- health
+	if body := f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "admin-key", "", 200); strings.Contains(body, "123456789") || !strings.Contains(body, `"can_connect":false`) || !strings.Contains(body, `"consent_required":true`) {
+		t.Fatal(body)
+	}
+	<-requests
+	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
+	if len(requests) != 0 || f.count("qdt_rustdesk_device", "rustdesk_id='123456789'") != 1 {
+		t.Fatal("blocked connect reached the agent or the ID was lost")
+	}
+	f.exec(`DELETE FROM qdt_remote_consent`)
 
 	replies <- health
 	f.call("POST", "/agents/"+writeHidden+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
@@ -149,7 +200,7 @@ func TestRustDeskPermissionsAndMigration(t *testing.T) {
 	f.call("GET", "/agents/"+writeHidden+"/rustdesk/", "scoped-key", "", 403)
 	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", `{"action":"install"}`, 403)
 	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", `{"action":"connect"}`, 403)
-	f.call("GET", "/agents/"+writeLinux+"/rustdesk/", "admin-key", "", 400)
+	f.call("GET", "/agents/"+writeLinux+"/rustdesk/", "admin-key", "", 409)
 	f.exec(`UPDATE agents_agent SET plat='darwin' WHERE agent_id=?`, writeVisible)
 	config := rustDeskSettings{Host: "rd.example", Relay: "rd.example:21117", API: "https://rd.example", Key: "public-key", URL: "https://rd.example/client.exe", SHA256: strings.Repeat("a", 64)}
 	raw, err := json.Marshal(config)

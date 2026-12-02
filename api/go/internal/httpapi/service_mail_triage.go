@@ -67,6 +67,9 @@ func (s *Server) serviceMailImport(c fiber.Ctx) error {
 		if err := tx.Table("go_service_record").Create(&record).Error; err != nil {
 			return err
 		}
+		if err := serviceAutoAssign(tx, record.ID, "email"); err != nil {
+			return err
+		}
 		if err := tx.Table("go_service_inbound").Where("id=?", mail.ID).Updates(map[string]any{"record_id": record.ID, "state": "imported", "import_error": ""}).Error; err != nil {
 			return err
 		}

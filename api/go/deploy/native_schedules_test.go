@@ -29,8 +29,8 @@ func TestNativeScheduleOwnership(t *testing.T) {
 			t.Fatalf("missing native execution or legacy ownership guard: %s", name)
 		}
 	}
-	if len(units) != 20 {
-		t.Fatalf("expected two services and eighteen timers, got %d", len(units))
+	if len(units) != 21 {
+		t.Fatalf("expected two services and nineteen timers, got %d", len(units))
 	}
 	for name := range units {
 		for _, excluded := range []string{"mesh", "matrix", "policy", "backup"} {
@@ -121,9 +121,9 @@ func TestNativeScheduleInstallRollback(t *testing.T) {
 			want := 0
 			switch mode {
 			case "success":
-				want = 20
+				want = 21
 			case "success-no-legacy":
-				want = 18
+				want = 19
 			case "existing", "dangling":
 				want = 1
 			}

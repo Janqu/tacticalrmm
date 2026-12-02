@@ -412,11 +412,11 @@ func readMIMEPart(header textproto.MIMEHeader, body io.Reader, depth int) (plain
 	return string(data), "", false, nil
 }
 
-func (g *Graph) sendSMTP(ctx context.Context, recipient, subject, body string) error {
+func (g *Graph) sendSMTP(ctx context.Context, recipient, subject, body string, cc []string) error {
 	c := g.IMAP
 	rich := strings.HasPrefix(body, RichPrefix)
 	if rich {
 		body = strings.TrimPrefix(body, RichPrefix)
 	}
-	return mailer.Send(ctx, mailer.Settings{Host: c.SMTPHost, Port: c.SMTPPort, Username: c.SMTPUsername, Password: c.SMTPPassword, From: g.Config.Mailbox, RequiresAuth: true}, mailer.Message{Subject: subject, Body: body, HTML: rich, Recipients: []string{recipient}})
+	return mailer.Send(ctx, mailer.Settings{Host: c.SMTPHost, Port: c.SMTPPort, Username: c.SMTPUsername, Password: c.SMTPPassword, From: g.Config.Mailbox, RequiresAuth: true}, mailer.Message{Subject: subject, Body: body, HTML: rich, Recipients: []string{recipient}, Cc: cc})
 }

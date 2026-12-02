@@ -374,7 +374,8 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 			var record serviceRecord
 			q := portalVisible(tx, contact)
 			if id := serviceReplyID(in.Subject); id > 0 {
-				q = q.Where("id=?", id)
+				// A merged ticket's marker threads into the ticket it was merged into.
+				q = q.Where("id=(SELECT COALESCE(merged_into_id,id) FROM go_service_record WHERE id=?)", id)
 			} else if in.ConversationID != "" {
 				q = q.Where("id IN (SELECT record_id FROM go_service_inbound WHERE mailbox=? AND conversation_id=? AND state='imported')", in.Mailbox, in.ConversationID)
 			} else {
@@ -400,6 +401,9 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 				if err := tx.Table("go_service_record").Create(&record).Error; err != nil {
 					return err
 				}
+				if err := serviceAutoAssign(tx, record.ID, "email"); err != nil {
+					return err
+				}
 				if err := tx.Exec("INSERT INTO go_service_outbound(record_id,recipient_id,body) VALUES(?,?,?)", record.ID, contact.ID, "Ihre Anfrage wurde als Ticket #"+strconv.FormatInt(record.ID, 10)+" erfasst. Antworten Sie auf diese E-Mail, um weitere Informationen zu ergänzen.").Error; err != nil {
 					return err
 				}
@@ -413,6 +417,9 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 					status = "open"
 				}
 				if err := tx.Table("go_service_record").Where("id=?", record.ID).Updates(map[string]any{"version": record.Version + 1, "updated_at": now, "status": status}).Error; err != nil {
+					return err
+				}
+				if err := serviceWatchEvent(tx, record.ID, contact.Email, "Neue Kundennachricht per E-Mail von "+contact.Email); err != nil {
 					return err
 				}
 			}
@@ -434,10 +441,13 @@ func (s *Server) deliverServiceMail(ctx context.Context) (bool, error) {
 	var out struct {
 		ID, RecordID, RecipientID int64
 		Body, State               string
+		Survey                    bool
 		CreatedAt                 time.Time
 	}
 	var contact serviceContact
 	var record serviceRecord
+	var cc []string
+	body := ""
 	ready := false
 	deliveryGraph := s.ServiceDesk.Graph
 	claimed := false
@@ -486,6 +496,16 @@ func (s *Server) deliverServiceMail(ctx context.Context) (bool, error) {
 				return cancel()
 			}
 		}
+		var err error
+		if !out.Survey {
+			body = out.Body
+			cc, err = serviceCC(tx, record.ID, contact.Email)
+		} else if body, err = serviceSurveyBody(tx, record, s.ServiceDesk.PortalURL, time.Now().UTC()); err == nil && body == "" {
+			return cancel()
+		}
+		if err != nil {
+			return err
+		}
 		if err := tx.Table("go_service_outbound").Where("id=?", out.ID).Updates(map[string]any{"state": "sending", "attempted_at": time.Now().UTC()}).Error; err != nil {
 			return err
 		}
@@ -495,8 +515,7 @@ func (s *Server) deliverServiceMail(ctx context.Context) (bool, error) {
 	if err != nil || !ready {
 		return claimed, err
 	}
-	body := out.Body
-	if s.ServiceDesk.PortalURL != "" {
+	if s.ServiceDesk.PortalURL != "" && !out.Survey {
 		portalLink := s.ServiceDesk.PortalURL + "/?ticket=" + strconv.FormatInt(record.ID, 10)
 		if strings.HasPrefix(body, servicemail.RichPrefix) {
 			link := html.EscapeString(portalLink)
@@ -505,7 +524,7 @@ func (s *Server) deliverServiceMail(ctx context.Context) (bool, error) {
 			body += "\n\nKundenportal: " + portalLink
 		}
 	}
-	deliveryErr := deliveryGraph.Send(ctx, contact.Email, serviceMailSubject(record.ID, record.Title), body)
+	deliveryErr := deliveryGraph.Send(ctx, contact.Email, serviceMailSubject(record.ID, record.Title), body, cc...)
 	state := "sent"
 	if deliveryErr != nil {
 		state = "failed"

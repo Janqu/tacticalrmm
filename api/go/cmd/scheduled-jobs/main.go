@@ -31,7 +31,7 @@ func envTruthy(name string) bool {
 }
 
 func run() error {
-	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | agent-rollout | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache")
+	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | agent-rollout | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache | sync-rustdesk")
 	latest := flag.String("latest-agent-version", os.Getenv("LATEST_AGENT_VER"), "configured latest agent version")
 	dryRun := flag.Bool("dry-run", false, "report eligible work without changing state or publishing")
 	at := flag.String("now", "", "explicit RFC3339 job clock; defaults to current UTC time")
@@ -57,7 +57,7 @@ func run() error {
 	defer stop()
 
 	switch *job {
-	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "agent-rollout", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache":
+	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "agent-rollout", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache", "sync-rustdesk":
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		db, err := database.Open(ctx, dsn)
@@ -120,6 +120,8 @@ func run() error {
 				processed, err = worker.ProcessPolicySync(ctx)
 				report = map[string]any{"processed": processed}
 			}
+		} else if *job == "sync-rustdesk" {
+			report, err = worker.SyncRustDesk(ctx, now, *dryRun)
 		} else if *job == "core-maintenance" {
 			report, err = worker.CoreMaintenance(ctx, now, *dryRun)
 		} else if *job == "agent-availability" || *job == "resolve-alerts" {
@@ -231,7 +233,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(report)
 
 	default:
-		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles|install-scheduled-win-updates|agent-auto-update|resolve-alerts|cache-db-fields|refresh-client-site-checks|core-maintenance|remove-orphaned-tasks|sync-policy-cache is required")
+		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles|install-scheduled-win-updates|agent-auto-update|resolve-alerts|cache-db-fields|refresh-client-site-checks|core-maintenance|remove-orphaned-tasks|sync-policy-cache|sync-rustdesk is required")
 	}
 }
 
