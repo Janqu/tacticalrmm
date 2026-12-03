@@ -387,3 +387,12 @@ func TestBackupControlPlanPostgresDatabases(t *testing.T) {
 	set(`{"instances":[{"source":"/etc","label":"x","ok":true}],"configured":[]}`)
 	f.apply(plan, "agent-1", "error")
 }
+
+func TestBackupDatabaseOwnName(t *testing.T) {
+	for name, ok := range map[string]bool{"Kunden Daten.2024": true, "neu": true, "Kunden Daten.2025": false, "a;b": false} {
+		i := backupDatabaseInstruction{Source: "database://mssql/a", Target: "database://mssql/a", Database: "Kunden Daten.2024", TargetName: name}
+		if (i.validate() == nil) != ok {
+			t.Error(name)
+		}
+	}
+}

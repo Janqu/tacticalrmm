@@ -220,7 +220,8 @@ func (i *backupDatabaseInstruction) validate() error {
 	}
 	if !i.Overwrite {
 		i.Confirm = ""
-		if !backupDatabaseNew.MatchString(i.TargetName) {
+		// Its own name is free after a loss; any other one is chosen by hand.
+		if i.TargetName != i.Database && !backupDatabaseNew.MatchString(i.TargetName) {
 			return bad("Der neue Name darf nur Buchstaben, Ziffern, _ und - enthalten und höchstens 60 Zeichen lang sein.")
 		}
 	}
