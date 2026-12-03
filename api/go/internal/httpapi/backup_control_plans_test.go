@@ -511,6 +511,7 @@ func TestBackupControlPlanPostgresMachine(t *testing.T) {
 	for _, agent := range []string{"agent-1", "agent-2"} {
 		f.call("PUT", plan+"members/"+agent+"/", "", 204)
 	}
+	f.exec(`UPDATE agents_agent SET plat='darwin' WHERE id=1`)
 	if m := f.apply(plan, "agent-1", "unsupported"); !strings.Contains(m.LastError, "noch nicht verfügbar") {
 		t.Fatal(m)
 	}
