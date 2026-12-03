@@ -62,6 +62,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			LeaseToken        string `json:"lease_token"`
 			RecoveryJobs      bool   `json:"recovery_jobs"`
 			LocalCopyRecovery bool   `json:"local_copy_recovery"`
+			Excludes          bool   `json:"excludes,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err

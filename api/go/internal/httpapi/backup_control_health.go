@@ -53,6 +53,42 @@ func (s *Server) registerBackupControlHealth(app *fiber.App, base string) {
 	app.Get(base+"profiles/:profile_id/recovery-status/", s.authenticate, backupControlReadPermission, s.backupControlRecoveryStatus)
 	app.Get(base+"profiles/:profile_id/verify-policy/", s.authenticate, backupControlReadPermission, s.backupControlVerifyPolicy)
 	app.Put(base+"profiles/:profile_id/verify-policy/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("verify-policy"), s.backupControlVerifyPolicy)
+	app.Get(base+"profiles/:profile_id/retention/", s.authenticate, backupControlReadPermission, s.backupControlRetention)
+	app.Put(base+"profiles/:profile_id/retention/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("retention"), s.backupControlRetention)
+}
+
+type backupControlRetention struct {
+	ProfileID string `json:"profile_id,omitempty"`
+	Mode      string `json:"mode"`
+	Days      int    `json:"days"`
+	Versions  int    `json:"versions"`
+}
+
+func (s *Server) backupControlRetention(c fiber.Ctx) error {
+	var body any
+	if c.Method() == fiber.MethodPut {
+		input := new(backupControlRetention)
+		if err := backupControlDecode(c, input); err != nil {
+			return err
+		}
+		if input.ProfileID != "" {
+			return fiber.ErrBadRequest
+		}
+		body = input
+	}
+	client, id, err := s.backupControlSiteProfile(c)
+	if err != nil {
+		return err
+	}
+	defer client.client.CloseIdleConnections()
+	var out backupControlRetention
+	if err = client.call(c.Context(), c.Method(), "/v1/profiles/"+id+"/retention", "", body, &out); err != nil {
+		return err
+	}
+	if out.ProfileID != id {
+		return fiber.ErrBadGateway
+	}
+	return c.JSON(out)
 }
 
 // backupControlFleet answers for all visible sites at once. One unreachable

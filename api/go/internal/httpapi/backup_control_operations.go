@@ -20,6 +20,7 @@ type backupControlProfile struct {
 	AgentID           string    `json:"agent_id"`
 	RepoID            string    `json:"repo_id"`
 	DestinationPath   string    `json:"destination_path,omitempty"`
+	Excludes          []string  `json:"excludes,omitempty"`
 	Paths             []string  `json:"paths"`
 	CreatedAt         time.Time `json:"created_at"`
 }
@@ -54,11 +55,25 @@ type backupControlRun struct {
 	UpdatedAt           *time.Time                   `json:"updated_at,omitempty"`
 	ProfileSnapshot     backupControlProfile         `json:"profile_snapshot"`
 }
+type backupControlCalendar struct {
+	Kind     string `json:"kind"`
+	Time     string `json:"time"`
+	Timezone string `json:"timezone"`
+	Weekdays []int  `json:"weekdays,omitempty"`
+	MonthDay *int   `json:"month_day,omitempty"`
+}
+type backupControlScheduleInput struct {
+	IntervalSeconds int64                  `json:"interval_seconds"`
+	Enabled         bool                   `json:"enabled"`
+	NextRunAt       time.Time              `json:"next_run_at"`
+	Calendar        *backupControlCalendar `json:"calendar,omitempty"`
+}
 type backupControlSchedule struct {
-	ProfileID       string    `json:"profile_id,omitempty"`
-	IntervalSeconds int64     `json:"interval_seconds"`
-	Enabled         bool      `json:"enabled"`
-	NextRunAt       time.Time `json:"next_run_at"`
+	ProfileID       string                 `json:"profile_id,omitempty"`
+	IntervalSeconds int64                  `json:"interval_seconds"`
+	Enabled         bool                   `json:"enabled"`
+	NextRunAt       time.Time              `json:"next_run_at"`
+	Calendar        *backupControlCalendar `json:"calendar,omitempty"`
 }
 
 var backupControlUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -136,21 +151,13 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		path += "nodes"
 	}
 	if strings.HasSuffix(path, "/schedule") {
-		var input *struct {
-			IntervalSeconds int64     `json:"interval_seconds"`
-			Enabled         bool      `json:"enabled"`
-			NextRunAt       time.Time `json:"next_run_at"`
-		}
+		var input *backupControlScheduleInput
 		if method == "PUT" {
-			input = new(struct {
-				IntervalSeconds int64     `json:"interval_seconds"`
-				Enabled         bool      `json:"enabled"`
-				NextRunAt       time.Time `json:"next_run_at"`
-			})
+			input = new(backupControlScheduleInput)
 			if err = backupControlDecode(c, input); err != nil {
 				return err
 			}
-			if input.IntervalSeconds < 300 || input.IntervalSeconds > 2592000 || input.NextRunAt.IsZero() {
+			if input.Calendar == nil && (input.IntervalSeconds < 300 || input.IntervalSeconds > 2592000 || input.NextRunAt.IsZero()) {
 				return fiber.ErrBadRequest
 			}
 		}
@@ -161,6 +168,9 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		var result backupControlSchedule
 		if err = client.call(c.Context(), method, path, "", body, &result); err != nil {
 			return err
+		}
+		if input != nil && input.Calendar != nil && result.Calendar == nil {
+			return fiber.NewError(502, "Dieser Controller unterstützt noch keine Kalender-Zeitpläne.")
 		}
 		return c.JSON(result)
 	}
@@ -175,6 +185,8 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 			AgentID           string   `json:"agent_id"`
 			DestinationPath   string   `json:"destination_path"`
 			Paths             []string `json:"paths"`
+			// nil keeps the stored list, an empty list clears it.
+			Excludes *[]string `json:"excludes,omitempty"`
 		}
 		if err = backupControlDecode(c, &input); err != nil {
 			return err
