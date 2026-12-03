@@ -42,6 +42,7 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	}
 	base := "/qdt_backup/control/sites/:site_id/"
 	s.registerBackupControlRescue(app, base)
+	s.registerBackupControlHealth(app, base)
 	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_manage_sites"), s.backupControlRecovery)
 	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_manage_sites"), s.backupControlRecoveryKey)
 	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.backupControlImageConfig)
