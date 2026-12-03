@@ -68,8 +68,12 @@ func backupControlLocalPlan(c fiber.Ctx, client *backupControlClient, profile ba
 			return fiber.ErrBadRequest
 		}
 	}
+	var body any // a typed nil pointer would be sent as "null"
+	if input != nil {
+		body = input
+	}
 	var result backupControlLocalPlanState
-	if err := client.call(c.Context(), c.Method(), "/v1/profiles/"+id+"/local-plan", "", input, &result); err != nil {
+	if err := client.call(c.Context(), c.Method(), "/v1/profiles/"+id+"/local-plan", "", body, &result); err != nil {
 		return err
 	}
 	if result.ProfileID != id || (result.Settings != nil && (result.Settings.Revision < 1 || result.Settings.Revision > 2147483647)) {

@@ -28,9 +28,9 @@ type backupControlRescueToken struct {
 
 func (s *Server) registerBackupControlRescue(app *fiber.App, base string) {
 	// Reading every backup of a site needs the same right as restoring one.
-	app.Get(base+"recovery-tokens/", s.authenticate, require("can_manage_sites"), s.backupControlRescueList)
-	app.Post(base+"recovery-tokens/", s.authenticate, require("can_manage_sites"), s.backupControlRescueIssue)
-	app.Delete(base+"recovery-tokens/:token_id/", s.authenticate, require("can_manage_sites"), s.backupControlRescueRevoke)
+	app.Get(base+"recovery-tokens/", s.authenticate, require("can_restore_backups"), s.backupControlRescueList)
+	app.Post(base+"recovery-tokens/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-token-issue"), s.backupControlRescueIssue)
+	app.Delete(base+"recovery-tokens/:token_id/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-token-revoke"), s.backupControlRescueRevoke)
 }
 
 func (s *Server) backupControlRescueClient(c fiber.Ctx) (int64, backupControlConnection, *backupControlClient, error) {
@@ -117,6 +117,7 @@ func (s *Server) backupControlRescueIssue(c fiber.Ctx) error {
 		return fiber.ErrBadGateway
 	}
 	out.URL = row.BaseURL
+	c.Locals("backup_control_token", out.ID)
 	if s.Logger != nil {
 		s.Logger.Info("backup recovery token issued", "site_id", site, "token_id", out.ID, "user", principal(c).User.Username, "expires_at", out.ExpiresAt)
 	}

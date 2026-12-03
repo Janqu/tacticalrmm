@@ -154,8 +154,12 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 				return fiber.ErrBadRequest
 			}
 		}
+		var body any // a typed nil pointer would be sent as "null"
+		if input != nil {
+			body = input
+		}
 		var result backupControlSchedule
-		if err = client.call(c.Context(), method, path, "", input, &result); err != nil {
+		if err = client.call(c.Context(), method, path, "", body, &result); err != nil {
 			return err
 		}
 		return c.JSON(result)

@@ -23,6 +23,7 @@ import (
 type backupControlConnection struct {
 	CanEditConnection bool   `json:"can_edit_connection" gorm:"-"`
 	CanManage         bool   `json:"can_manage" gorm:"-"`
+	CanRestore        bool   `json:"can_restore" gorm:"-"`
 	SiteID            int64  `json:"site_id"`
 	Name              string `json:"name"`
 	BaseURL           string `json:"base_url"`
@@ -43,23 +44,23 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	base := "/qdt_backup/control/sites/:site_id/"
 	s.registerBackupControlRescue(app, base)
 	s.registerBackupControlHealth(app, base)
-	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_manage_sites"), s.backupControlRecovery)
-	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_manage_sites"), s.backupControlRecoveryKey)
-	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.backupControlImageConfig)
-	app.Post(base+"agents/:agent_id/configure/", s.authenticate, require("can_manage_sites"), s.backupControlConfigureAgent)
-	app.Post(base+"profiles/:profile_id/key/", s.authenticate, require("can_manage_sites"), s.backupControlProfileKey)
+	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery"), s.backupControlRecovery)
+	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-key"), s.backupControlRecoveryKey)
+	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("image-config"), s.backupControlImageConfig)
+	app.Post(base+"agents/:agent_id/configure/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("configure-agent"), s.backupControlConfigureAgent)
+	app.Post(base+"profiles/:profile_id/key/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("profile-key"), s.backupControlProfileKey)
 	app.Get("/qdt_backup/control/connections/", s.authenticate, backupControlReadPermission, s.backupControlConnections)
 	app.Get(base+"connection/", s.authenticate, backupControlReadPermission, s.backupControlConnectionGet)
-	app.Put(base+"connection/", s.authenticate, require("can_edit_core_settings"), s.backupControlConnectionPut)
+	app.Put(base+"connection/", s.authenticate, require("can_edit_core_settings"), s.auditBackupControl("connection"), s.backupControlConnectionPut)
 	app.Post(base+"connection/test/", s.authenticate, require("can_edit_core_settings"), s.backupControlTest)
 	for _, suffix := range []string{"profiles/", "runs/", "nodes/", "profiles/:profile_id/schedule/", "profiles/:profile_id/local-plan/"} {
 		app.Get(base+suffix, s.authenticate, backupControlReadPermission, s.backupControlOperation)
 	}
 	for _, suffix := range []string{"profiles/", "profiles/:profile_id/runs/", "runs/:run_id/cancel/"} {
-		app.Post(base+suffix, s.authenticate, require("can_manage_sites"), s.backupControlOperation)
+		app.Post(base+suffix, s.authenticate, require("can_manage_sites"), s.auditBackupControl(suffix), s.backupControlOperation)
 	}
 	for _, suffix := range []string{"profiles/:profile_id/", "profiles/:profile_id/schedule/", "profiles/:profile_id/local-plan/"} {
-		app.Put(base+suffix, s.authenticate, require("can_manage_sites"), s.backupControlOperation)
+		app.Put(base+suffix, s.authenticate, require("can_manage_sites"), s.auditBackupControl(suffix), s.backupControlOperation)
 	}
 }
 
@@ -90,6 +91,7 @@ func (s *Server) backupControlConnections(c fiber.Ctx) error {
 	for i := range rows {
 		rows[i].CanEditConnection = principal(c).Can("can_edit_core_settings")
 		rows[i].CanManage = principal(c).Can("can_manage_sites")
+		rows[i].CanRestore = principal(c).Can("can_restore_backups")
 		rows[i].TokenSet = rows[i].TokenCipher != ""
 		rows[i].CASet = rows[i].CAPEM != ""
 	}
@@ -107,6 +109,7 @@ func (s *Server) backupControlLoad(c fiber.Ctx, id int64) (backupControlConnecti
 	}
 	row.CanEditConnection = principal(c).Can("can_edit_core_settings")
 	row.CanManage = principal(c).Can("can_manage_sites")
+	row.CanRestore = principal(c).Can("can_restore_backups")
 	row.TokenSet = row.TokenCipher != ""
 	row.CASet = row.CAPEM != ""
 	return row, nil
@@ -119,7 +122,7 @@ func (s *Server) backupControlConnectionGet(c fiber.Ctx) error {
 	}
 	row, err := s.backupControlLoad(c, id)
 	if errors.Is(err, fiber.ErrNotFound) {
-		row = backupControlConnection{SiteID: id, CanEditConnection: principal(c).Can("can_edit_core_settings"), CanManage: principal(c).Can("can_manage_sites")}
+		row = backupControlConnection{SiteID: id, CanEditConnection: principal(c).Can("can_edit_core_settings"), CanManage: principal(c).Can("can_manage_sites"), CanRestore: principal(c).Can("can_restore_backups")}
 		err = nil
 	}
 	if err != nil {
@@ -274,6 +277,7 @@ func (s *Server) backupControlConnectionPut(c fiber.Ctx) error {
 	}
 	row.CanEditConnection = principal(c).Can("can_edit_core_settings")
 	row.CanManage = principal(c).Can("can_manage_sites")
+	row.CanRestore = principal(c).Can("can_restore_backups")
 	row.TokenSet = true
 	row.CASet = row.CAPEM != ""
 	return c.JSON(row)

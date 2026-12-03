@@ -18,11 +18,12 @@ type backupControlAlert struct {
 }
 
 type backupControlFleetSite struct {
-	SiteID   int64                  `json:"site_id"`
-	State    string                 `json:"state"` // ok, disabled or error
-	Profiles []backupControlProfile `json:"profiles"`
-	Runs     []backupControlRun     `json:"runs"`
-	Alerts   []backupControlAlert   `json:"alerts"`
+	SiteID    int64                  `json:"site_id"`
+	CanManage bool                   `json:"can_manage"`
+	State     string                 `json:"state"` // ok, disabled or error
+	Profiles  []backupControlProfile `json:"profiles"`
+	Runs      []backupControlRun     `json:"runs"`
+	Alerts    []backupControlAlert   `json:"alerts"`
 }
 
 type backupControlEvidence struct {
@@ -51,7 +52,7 @@ func (s *Server) registerBackupControlHealth(app *fiber.App, base string) {
 	app.Get("/qdt_backup/control/fleet/", s.authenticate, backupControlReadPermission, s.backupControlFleet)
 	app.Get(base+"profiles/:profile_id/recovery-status/", s.authenticate, backupControlReadPermission, s.backupControlRecoveryStatus)
 	app.Get(base+"profiles/:profile_id/verify-policy/", s.authenticate, backupControlReadPermission, s.backupControlVerifyPolicy)
-	app.Put(base+"profiles/:profile_id/verify-policy/", s.authenticate, require("can_manage_sites"), s.backupControlVerifyPolicy)
+	app.Put(base+"profiles/:profile_id/verify-policy/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("verify-policy"), s.backupControlVerifyPolicy)
 }
 
 // backupControlFleet answers for all visible sites at once. One unreachable
@@ -83,7 +84,7 @@ func (s *Server) backupControlFleet(c fiber.Ctx) error {
 	slots := make(chan struct{}, 16)
 	var work sync.WaitGroup
 	for i, row := range rows {
-		out[i] = backupControlFleetSite{SiteID: row.SiteID, State: "disabled", Profiles: []backupControlProfile{}, Runs: []backupControlRun{}, Alerts: []backupControlAlert{}}
+		out[i] = backupControlFleetSite{SiteID: row.SiteID, CanManage: principal(c).Can("can_manage_sites"), State: "disabled", Profiles: []backupControlProfile{}, Runs: []backupControlRun{}, Alerts: []backupControlAlert{}}
 		if !row.Enabled {
 			continue
 		}
