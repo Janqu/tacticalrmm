@@ -79,7 +79,7 @@ func TestBackupControlSystemImageCapability(t *testing.T) {
 		source string
 		all    bool
 		want   string
-	}{{"image://windows/system", true, "windows_system_image"}, {"image://windows/vol-C", false, ""}, {"image://linux/system", true, "linux_system_image"}, {"image://lvm/a", true, ""}} {
+	}{{"image://windows/system", true, "windows_system_image"}, {"image://windows/vol-C", false, ""}, {"image://windows/systemstate", false, "windows_system_state"}, {"image://windows/systemstate", true, "windows_system_state"}, {"image://linux/system", true, "linux_system_image"}, {"image://lvm/a", true, ""}} {
 		if got := backupControlSystemCapability(tc.source, tc.all); got != tc.want {
 			t.Fatal(tc.source, got)
 		}

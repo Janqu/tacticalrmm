@@ -1,0 +1,123 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+	"github.com/ugorji/go/codec"
+)
+
+func TestBackupControlADPostgres(t *testing.T) {
+	x := newBrowseTest(t)
+	x.caps["active_directory"] = true
+	// newBrowseTest answers the capabilities; this one everything else.
+	nc, err := nats.Connect(x.s.NATS.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	if _, err = nc.Subscribe("agent-new", func(m *nats.Msg) {
+		var v map[string]any
+		if codec.NewDecoderBytes(m.Data, msgpackHandle()).Decode(&v) != nil {
+			return
+		}
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		reply := x.caps
+		if v["func"] == "backup_ad" {
+			x.sent = append(x.sent, v)
+			reply = x.reply
+		}
+		var raw []byte
+		_ = codec.NewEncoderBytes(&raw, msgpackHandle()).Encode(reply)
+		_ = m.Respond(raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nc.Flush()
+	const base = "/sites/:site_id/"
+	x.app.Get(base+"agents/:agent_id/ad/", backupControlReadPermission, x.s.backupControlADStatus)
+	x.app.Post(base+"runs/:run_id/ad/open/", require("can_restore_backups"), x.s.auditBackupControl("ad-open"), x.s.backupControlADOpen)
+	for name := range backupControlADFields {
+		x.app.Post(base+"agents/:agent_id/ad/"+name+"/", require("can_restore_backups"), x.s.auditBackupControl("ad-"+name), x.s.backupControlAD(name))
+	}
+	const agent = "/sites/11/agents/agent-new/ad/"
+	x.set(func() { x.reply = map[string]any{"status": map[string]any{"is_dc": true, "domain": "example.test"}} })
+	if got := x.call("GET", agent, "", 200); !strings.Contains(got, `"domain":"example.test"`) {
+		t.Fatal(got)
+	}
+	if p := x.sent[0]["payload"].(map[string]any); p["operation"] != "status" {
+		t.Fatal(p)
+	}
+	x.call("POST", agent+"gpo-export/", `{"session":"s","guid":"g"}`, 200)
+	if p := x.sent[1]["payload"].(map[string]any); p["operation"] != "gpo_export" || p["guid"] != "g" {
+		t.Fatal(p)
+	}
+	x.call("POST", agent+"apply/", `{"session":"s","guid":"SECRET","confirm":"example.test","action":"attributes","names":"SECRET"}`, 200)
+
+	const open = "/sites/11/runs/7/ad/open/"
+	body := func(id, location string) string {
+		return fmt.Sprintf(`{"agent_id":%q,"source_location":%q}`, id, location)
+	}
+	x.call("POST", open, body("agent-new", "online"), 200)
+	last := x.sent[len(x.sent)-1]
+	if p := last["payload"].(map[string]any); p["operation"] != "open" || p["data_token"] != x.token || p["destination_path"] != nil || last["repo_id"] != keyTestRepo || fmt.Sprint(last["id"]) != "7" {
+		t.Fatal(last)
+	}
+	before := len(x.sent)
+	// Nothing of this reaches the device.
+	for path, bodies := range map[string][]string{
+		agent + "apply/":  {`{"session":"s","guid":"g","action":"attributes"}`, `{"session":"s","confirm":" ","action":"attributes"}`, `{"session":"s","confirm":"x","action":"delete"}`, `{"operation":"apply","confirm":"x","action":"reanimate"}`, `null`, `[]`, `{"session":1}`},
+		agent + "guide/":  {`{"kind":"rebuild"}`},
+		agent + "search/": {`{"query":"` + strings.Repeat("a", 17<<10) + `"}`, `{"confirm":"x"}`},
+		agent + "close/":  {`{"session":"s"}`},
+		open:              {body("agent-new", "tape"), body("agent-new", "local"), `{"agent_id":"agent-new","source_location":"online","x":1}`},
+	} {
+		for _, b := range bodies {
+			x.call("POST", path, b, 400)
+		}
+	}
+	x.call("GET", "/sites/11/agents/agent-foreign/ad/", "", 404)
+	x.call("GET", "/sites/12/agents/agent-foreign/ad/", "", 404)
+	x.call("POST", "/sites/11/agents/agent-foreign/ad/list/", `{}`, 404)
+	x.call("POST", "/sites/11/runs/8/ad/open/", body("agent-new", "online"), 404)
+	x.call("POST", open, body("agent-foreign", "online"), 404)
+	x.set(func() { x.token = browseToken(keyTestRepo, "7", "read", "write") })
+	x.call("POST", open, body("agent-new", "online"), 502)
+	x.set(func() { x.token, x.caps["secure_transport"] = browseToken(keyTestRepo, "7", "read"), false })
+	x.call("GET", agent, "", 409)
+	x.set(func() { x.caps["secure_transport"] = true; delete(x.caps, "active_directory") })
+	if got := x.call("POST", agent+"list/", `{}`, 409); !strings.Contains(got, "zu alt") {
+		t.Fatal(got)
+	}
+	x.set(func() { x.caps["active_directory"] = true })
+	if len(x.sent) != before {
+		t.Fatal("device asked")
+	}
+	x.set(func() { x.reply = map[string]any{"error": "Ungültige Objektkennung."} })
+	if got := x.call("POST", agent+"compare/", `{"session":"s","guid":"g"}`, 409); !strings.Contains(got, "Ungültige Objektkennung.") {
+		t.Fatal(got)
+	}
+	for _, reply := range []map[string]any{{"error": strings.Repeat("a", 301)}, {"error": "a\nb"}, {"error": 5}, {"entries": strings.Repeat("a", backupControlADReply)}} {
+		x.set(func() { x.reply = reply })
+		x.call("POST", agent+"list/", `{}`, 502)
+	}
+	x.p.Role.CanRestoreBackups = false
+	for name := range backupControlADFields {
+		x.call("POST", agent+name+"/", `{}`, 403)
+	}
+	x.call("POST", open, body("agent-new", "online"), 403)
+	x.p.Role.CanListSites = false
+	x.call("GET", agent, "", 403)
+	var audit []map[string]any
+	if err := x.db.Table("logs_auditlog").Find(&audit).Error; err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(audit)
+	if strings.Contains(string(raw), "SECRET") || strings.Contains(string(raw), "e30.") || !strings.Contains(string(raw), "control ad-apply") || !strings.Contains(string(raw), "control ad-open") {
+		t.Fatal(string(raw))
+	}
+}

@@ -15,6 +15,8 @@ func backupControlSystemCapability(source string, allVolumes bool) string {
 	switch {
 	case source == backupLinuxSystem:
 		return "linux_system_image"
+	case source == backupSystemState:
+		return "windows_system_state"
 	case strings.HasPrefix(source, "image://windows/") && allVolumes:
 		return "windows_system_image"
 	}
@@ -65,6 +67,9 @@ func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 			return fiber.NewError(503, "Agent nicht erreichbar.")
 		}
 		if caps, ok := status.(map[string]any); !ok || caps[name] != true {
+			if name == "windows_system_state" {
+				return fiber.NewError(409, "Systemzustand ist noch nicht freigegeben, weil Erfassung und Rückspielung auf keinem Windows-Server erprobt sind. Bitte „Komplette Maschine“ verwenden.")
+			}
 			return fiber.NewError(409, "Komplette Maschine: Der Agent benötigt ein Update oder unterstützt dieses System nicht.")
 		}
 	}

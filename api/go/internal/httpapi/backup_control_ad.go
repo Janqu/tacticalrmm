@@ -1,0 +1,206 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// Directory data passes through on its way to the page. It is neither stored nor
+// logged nor audited; the agent checks and limits every request itself.
+
+const (
+	backupSystemState     = "image://windows/systemstate"
+	backupControlADReply  = 768 << 10         // below the message limit
+	backupControlADAnswer = 110 * time.Second // longer than the agent works
+)
+
+// Fields each operation may carry to the agent.
+var backupControlADFields = map[string][]string{
+	"guide":      {"kind", "scope", "dn", "confirm"},
+	"close":      {},
+	"list":       {"session", "base"},
+	"search":     {"session", "query"},
+	"compare":    {"session", "guid"},
+	"gpos":       {"session"},
+	"gpo-export": {"session", "guid"},
+	"apply":      {"session", "guid", "confirm", "action", "names", "groups", "members"},
+}
+
+func (s *Server) registerBackupControlAD(app *fiber.App, base string) {
+	app.Get(base+"agents/:agent_id/ad/", s.authenticate, backupControlReadPermission, s.backupControlADStatus)
+	app.Post(base+"runs/:run_id/ad/open/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-open"), s.backupControlADOpen)
+	for name := range backupControlADFields {
+		app.Post(base+"agents/:agent_id/ad/"+name+"/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-"+name), s.backupControlAD(name))
+	}
+}
+
+func (s *Server) backupControlADAgent(c fiber.Ctx) (string, error) {
+	site, err := s.backupControlSite(c)
+	if err != nil {
+		return "", err
+	}
+	agent := c.Params("agent_id")
+	if !backupControlAgentID.MatchString(agent) {
+		return "", fiber.ErrNotFound
+	}
+	var n int64
+	if s.DB.WithContext(c.Context()).Table("agents_agent").Where("site_id=? AND agent_id=?", site, agent).Count(&n).Error != nil {
+		return "", fiber.ErrServiceUnavailable
+	}
+	if n != 1 {
+		return "", fiber.ErrNotFound
+	}
+	return agent, nil
+}
+
+// backupControlADCapable refuses agents that do not know the request.
+func (s *Server) backupControlADCapable(c fiber.Ctx, agent string) error {
+	if s.NATS == nil {
+		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+	}
+	status, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+	if err != nil {
+		return backupControlProblem(503, "agent_offline", "Das Gerät ist nicht erreichbar.")
+	}
+	caps, _ := status.(map[string]any)
+	if caps["active_directory"] != true {
+		return backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät ist zu alt oder läuft nicht unter Windows.")
+	}
+	if caps["secure_transport"] != true {
+		return backupControlProblem(409, "insecure", "Das Gerät ist nicht über eine geprüfte TLS-Verbindung angebunden.")
+	}
+	return nil
+}
+
+func (s *Server) backupControlADAsk(c fiber.Ctx, agent, repo string, run int64, payload map[string]string) error {
+	c.Set("Cache-Control", "no-store")
+	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_ad", "repo_id": repo, "id": run, "payload": payload}, backupControlADAnswer)
+	if err != nil {
+		return backupControlProblem(504, "timeout", "Das Gerät hat nicht rechtzeitig geantwortet. Vor einer Wiederholung den Stand prüfen.")
+	}
+	result, ok := reply.(map[string]any)
+	if !ok {
+		return fiber.ErrBadGateway
+	}
+	if result["error"] != nil {
+		c.Locals("backup_control_result", "refused")
+		text, _ := result["error"].(string)
+		if text == "" || utf8.RuneCountInString(text) > 300 || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+			return fiber.ErrBadGateway
+		}
+		return backupControlProblem(409, "ad_refused", text)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || len(raw) > backupControlADReply {
+		return fiber.ErrBadGateway
+	}
+	c.Set("Content-Type", "application/json")
+	return c.Send(raw)
+}
+
+func (s *Server) backupControlADStatus(c fiber.Ctx) error {
+	agent, err := s.backupControlADAgent(c)
+	if err != nil {
+		return err
+	}
+	if err = s.backupControlADCapable(c, agent); err != nil {
+		return err
+	}
+	return s.backupControlADAsk(c, agent, "", 0, map[string]string{"operation": "status"})
+}
+
+func (s *Server) backupControlAD(operation string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		agent, err := s.backupControlADAgent(c)
+		if err != nil {
+			return err
+		}
+		payload := map[string]string{}
+		if err = backupControlDecode(c, &payload); err != nil {
+			return err
+		}
+		if payload == nil { // JSON null
+			return fiber.ErrBadRequest
+		}
+		for name, value := range payload {
+			if !slices.Contains(backupControlADFields[operation], name) || len(value) > 16<<10 || !utf8.ValidString(value) {
+				return fiber.ErrBadRequest
+			}
+		}
+		if slices.Contains(backupControlADFields[operation], "confirm") && strings.TrimSpace(payload["confirm"]) == "" {
+			return fiber.NewError(400, "Zur Bestätigung den vollständigen Domänennamen eingeben.")
+		}
+		if operation == "apply" {
+			if !slices.Contains([]string{"reanimate", "attributes", "memberships"}, payload["action"]) {
+				return fiber.ErrBadRequest
+			}
+			c.Locals("backup_control_result", payload["action"])
+		}
+		if err = s.backupControlADCapable(c, agent); err != nil {
+			return err
+		}
+		payload["operation"] = strings.ReplaceAll(operation, "-", "_")
+		return s.backupControlADAsk(c, agent, "", 0, payload)
+	}
+}
+
+// backupControlADOpen starts or polls a session. Every call renews the read grant.
+func (s *Server) backupControlADOpen(c fiber.Ctx) error {
+	var input struct {
+		AgentID        string `json:"agent_id"`
+		SourceLocation string `json:"source_location"`
+	}
+	if err := backupControlDecode(c, &input); err != nil {
+		return err
+	}
+	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	if err != nil {
+		return err
+	}
+	defer client.client.CloseIdleConnections()
+	if input.SourceLocation == "online" && source.PrunedAt != nil {
+		return backupControlBrowseError(c, "removed")
+	}
+	if err = s.backupControlADCapable(c, input.AgentID); err != nil {
+		return err
+	}
+	c.Locals("backup_control_result", "agent "+input.AgentID)
+	var grant struct {
+		RepoID    string    `json:"repo_id"`
+		DataToken string    `json:"data_token"`
+		DataURL   string    `json:"data_url"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/browse-grant", "", map[string]string{"agent_id": input.AgentID, "source_location": input.SourceLocation}, &grant)
+	if err != nil {
+		var refused *fiber.Error
+		if errors.As(err, &refused) && refused.Code == 404 {
+			return backupControlBrowseError(c, "controller_outdated")
+		}
+		if errors.As(err, &refused) && refused.Code == 409 {
+			return backupControlBrowseError(c, "unavailable")
+		}
+		return err
+	}
+	if grant.RepoID != source.RepoID || !backupControlUUID.MatchString(source.RepoID) {
+		return fiber.ErrBadGateway
+	}
+	payload := map[string]string{"operation": "open", "source_location": input.SourceLocation}
+	if input.SourceLocation == "online" {
+		if _, err = backupControlOrigin(grant.DataURL); err != nil || !grant.ExpiresAt.After(time.Now()) || !backupControlReadOnly(grant.DataToken, source) {
+			return fiber.ErrBadGateway
+		}
+		payload["data_token"], payload["data_url"], payload["expires_at"] = grant.DataToken, grant.DataURL, grant.ExpiresAt.UTC().Format(time.RFC3339)
+	} else {
+		payload["destination_path"], payload["manifest_sha256"] = source.ProfileSnapshot.DestinationPath, source.LocalManifestSHA256
+	}
+	return s.backupControlADAsk(c, input.AgentID, source.RepoID, source.ID, payload)
+}

@@ -226,6 +226,17 @@ Die vorhandenen Legacy-Profile werden nicht automatisch migriert. Vor einem
 späteren Umstieg doppelte Zeitpläne vermeiden und einen vollständigen Restore-Test
 durchführen. Der neue Dialog ersetzt die bisherigen Backup-Funktionen nicht.
 
+### Active Directory
+
+`GET agents/<id>/ad/` liest den Zustand eines Domänencontrollers (Leserecht).
+`POST runs/<id>/ad/open/` und `POST agents/<id>/ad/<aktion>/` brauchen
+`can_restore_backups` und werden ohne Objekt- oder Attributwerte protokolliert.
+`apply` und `guide` verlangen den Domänennamen als Bestätigung; der Agent prüft ihn.
+Verzeichnisdaten werden durchgereicht und nicht gespeichert. Ein vorgeschalteter
+Proxy muss 110 Sekunden auf die Antwort warten. Die Quelle
+`image://windows/systemstate` wird abgelehnt, bis ein Agent `windows_system_state`
+meldet. Ablauf, Grenzen und Testskript: `docs/backup-active-directory.md` im Agenten.
+
 ## Sicherung prüfen und Dateien wiederherstellen
 
 Auf abgeschlossenen Sicherungsaufträgen erscheinen **Prüfen** und
