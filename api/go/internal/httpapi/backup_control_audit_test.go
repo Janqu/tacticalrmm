@@ -67,7 +67,7 @@ func TestBackupControlRoutesDenySiteManagerPostgres(t *testing.T) {
 	}
 	app := New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	const id = "00000000-0000-0000-0000-000000000001/"
-	for _, route := range []string{"POST runs/1/recovery/", "POST runs/1/recovery-key/", "POST profiles/" + id + "key/", "GET recovery-tokens/", "POST recovery-tokens/", "DELETE recovery-tokens/" + id} {
+	for _, route := range []string{"POST runs/1/recovery/", "POST runs/1/recovery-key/", "POST runs/1/browse/", "POST runs/1/search/", "POST profiles/" + id + "key/", "GET recovery-tokens/", "POST recovery-tokens/", "DELETE recovery-tokens/" + id} {
 		method, path, _ := strings.Cut(route, " ")
 		req := httptest.NewRequest(method, "/qdt_backup/control/sites/1/"+path, strings.NewReader(`{}`))
 		req.Header.Set("X-API-KEY", "sites-only-test")

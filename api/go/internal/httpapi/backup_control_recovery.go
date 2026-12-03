@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,9 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 		SourceLocation string   `json:"source_location"`
 		RestorePath    string   `json:"restore_path"`
 		Paths          []string `json:"paths"`
+		// Sent only for the original location, so older controllers keep working.
+		Target   string `json:"target,omitempty"`
+		Conflict string `json:"conflict,omitempty"`
 	}
 	if err := backupControlDecode(c, &input); err != nil {
 		return err
@@ -101,7 +105,13 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if input.Kind != "verify" && input.Kind != "restore" {
 		return fiber.ErrBadRequest
 	}
-	if input.Kind == "restore" && !backupControlRestorePath(input.RestorePath) {
+	if input.Target == "" || input.Target == "new_folder" {
+		input.Target, input.Conflict = "", "" // a new folder has no conflicts
+	} else if input.Target != "original" || input.Kind != "restore" {
+		return fiber.ErrBadRequest
+	}
+	original := input.Target == "original"
+	if input.Kind == "restore" && !original && !backupControlRestorePath(input.RestorePath) {
 		return fiber.NewError(400, "Absoluter Wiederherstellungsordner erforderlich.")
 	}
 	if input.Kind == "verify" && (input.RestorePath != "" || len(input.Paths) > 0) {
@@ -116,6 +126,11 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 		return err
 	}
 	defer client.client.CloseIdleConnections()
+	if original {
+		if err = backupControlOriginal(source, input.AgentID, input.RestorePath, &input.Conflict); err != nil {
+			return err
+		}
+	}
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
 	}
@@ -127,11 +142,18 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if !ok || caps["control_recovery_jobs"] != true || (input.SourceLocation == "local" && backupControlLocalProof(source) && caps["control_local_copy_recovery"] != true) {
 		return fiber.NewError(409, "Ziel-Agent benötigt ein Update für sichere Prüf-/Wiederherstellungsaufträge.")
 	}
+	if original && caps["control_restore_original"] != true {
+		return fiber.NewError(409, "Ziel-Agent benötigt ein Update für die Wiederherstellung am ursprünglichen Ort.")
+	}
 	var result backupControlRun
 	if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/recovery", key, input, &result); err != nil {
+		var refused *fiber.Error
+		if original && errors.As(err, &refused) && refused.Code == 400 {
+			return fiber.NewError(409, "Dieser Controller unterstützt die Wiederherstellung am ursprünglichen Ort noch nicht.")
+		}
 		return err
 	}
-	if result.AgentID != input.AgentID || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || result.Task.Kind != input.Kind || result.Task.SourceRunID != source.ID || result.Task.SourceAgentID != source.AgentID || result.Task.SourceLocation != input.SourceLocation {
+	if result.AgentID != input.AgentID || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || result.Task.Kind != input.Kind || result.Task.SourceRunID != source.ID || result.Task.SourceAgentID != source.AgentID || result.Task.SourceLocation != input.SourceLocation || result.Task.Target != input.Target || result.Task.Conflict != input.Conflict {
 		return fiber.ErrBadGateway
 	}
 	expectedHash := ""

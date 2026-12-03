@@ -47,6 +47,7 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	s.registerBackupControlPlans(app)
 	s.registerBackupControlAdmin(app, base)
 	s.registerBackupControlKeys(app, base)
+	s.registerBackupControlBrowse(app, base)
 	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery"), s.backupControlRecovery)
 	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-key"), s.backupControlRecoveryKey)
 	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("image-config"), s.backupControlImageConfig)

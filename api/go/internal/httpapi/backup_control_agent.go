@@ -90,8 +90,9 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 		input = value
 	case "renew":
 		value := new(struct {
-			LeaseToken    string `json:"lease_token"`
-			BytesUploaded *int64 `json:"bytes_uploaded"`
+			LeaseToken    string                      `json:"lease_token"`
+			BytesUploaded *int64                      `json:"bytes_uploaded"`
+			Progress      *backupControlProgressInput `json:"progress,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err
@@ -107,6 +108,8 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			Status         string                       `json:"status"`
 			Message        string                       `json:"message"`
 			RecoveryResult *backupControlRecoveryResult `json:"recovery_result,omitempty"`
+			BytesTotal     *int64                       `json:"bytes_total,omitempty"`
+			Files          *int64                       `json:"files,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err

@@ -32,6 +32,8 @@ type backupControlRecoveryTask struct {
 	SourceLocation       string   `json:"source_location"`
 	RestorePath          string   `json:"restore_path"`
 	Paths                []string `json:"paths"`
+	Target               string   `json:"target,omitempty"`
+	Conflict             string   `json:"conflict,omitempty"`
 }
 type backupControlRecoveryResult struct {
 	Destination string `json:"destination"`
@@ -53,6 +55,8 @@ type backupControlRun struct {
 	CancelRequested     bool                         `json:"cancel_requested"`
 	BytesUploaded       int64                        `json:"bytes_uploaded"`
 	UpdatedAt           *time.Time                   `json:"updated_at,omitempty"`
+	PrunedAt            *time.Time                   `json:"pruned_at,omitempty"`
+	Progress            *backupControlProgress       `json:"progress,omitempty"`
 	ProfileSnapshot     backupControlProfile         `json:"profile_snapshot"`
 }
 type backupControlCalendar struct {
