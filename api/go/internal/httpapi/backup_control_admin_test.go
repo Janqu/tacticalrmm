@@ -158,7 +158,7 @@ type controlAdminTest struct {
 func newControlAdminTest(t *testing.T) *controlAdminTest {
 	t.Helper()
 	db := scheduledJobsDB(t)
-	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "097_backup_control_admin.sql"} {
+	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "098_backup_control_notify.sql", "097_backup_control_admin.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

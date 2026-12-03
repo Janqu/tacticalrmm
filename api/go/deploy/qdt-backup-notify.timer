@@ -1,0 +1,11 @@
+[Unit]
+Description=Send backup notifications every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Unit=qdt-backup-notify.service
+
+[Install]
+WantedBy=timers.target

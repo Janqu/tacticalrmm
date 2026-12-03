@@ -58,7 +58,7 @@ func TestBackupControlPlanSettings(t *testing.T) {
 	if _, err := p.pathsFor("darwin"); err == nil || !strings.Contains(err.Error(), "für dieses System noch nicht verfügbar") {
 		t.Fatal(err)
 	}
-	for _, change := range [][2]string{{`"/srv/daten"`, `"relative"`}, {`"/srv/daten"`, `"image://windows/system"`}, {`"/srv/daten"`, `"\\\\nas\\x"`}, {`"online"`, `"local"`}, {`"weekdays":[5,1]`, `"weekdays":[8]`}, {`"17:30"`, `"25:00"`}, {`Europe/Berlin`, `Local`}, {`604800`, `60`}, {`"versions":30`, `"versions":0`}, {`"upload_concurrency":2`, `"upload_concurrency":9`}, {`"*.tmp"`, `"a\nb"`}} {
+	for _, change := range [][2]string{{`"/srv/daten"`, `"relative"`}, {`"/srv/daten"`, `"image://windows/system"`}, {`"/srv/daten"`, `"\\\\nas\\x"`}, {`"online"`, `"local"`}, {`"weekdays":[5,1]`, `"weekdays":[8]`}, {`"17:30"`, `"25:00"`}, {`Europe/Berlin`, `Local`}, {`604800`, `60`}, {`"versions":30`, `"versions":0`}, {`"upload_concurrency":2`, `"upload_concurrency":17`}, {`"*.tmp"`, `"a\nb"`}} {
 		if _, err := parse(strings.Replace(backupPlanFiles, change[0], change[1], 1)); err == nil {
 			t.Fatal("accepted", change)
 		}
@@ -173,7 +173,7 @@ type backupPlanFixture struct {
 func newBackupPlanFixture(t *testing.T) *backupPlanFixture {
 	f := &backupPlanFixture{t: t, db: scheduledJobsDB(t), s: backupControlTestKey(t), log: &bytes.Buffer{}, control: &backupPlanController{schedules: map[string]backupControlSchedule{}}}
 	for i := 0; i < 2; i++ { // migrations may run again
-		for _, file := range []string{"094_backup_control.sql", "096_backup_control_plan.sql"} {
+		for _, file := range []string{"094_backup_control.sql", "096_backup_control_plan.sql", "098_backup_control_notify.sql"} {
 			raw, err := os.ReadFile("../../migrations/" + file)
 			if err != nil {
 				t.Fatal(err)

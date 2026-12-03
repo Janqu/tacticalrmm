@@ -101,7 +101,7 @@ func (s *Server) backupControlSiteAgents(c fiber.Ctx) (*backupControlClient, map
 func backupControlOutdated(err error, what string) error {
 	var status *fiber.Error
 	if errors.As(err, &status) && status.Code == 404 {
-		return fiber.NewError(409, "Dieser Controller unterstützt "+what+" noch nicht.")
+		return backupControlProblem(409, "controller_outdated", "Dieser Controller unterstützt "+what+" noch nicht.")
 	}
 	return err
 }

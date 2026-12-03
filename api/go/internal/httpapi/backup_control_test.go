@@ -153,7 +153,7 @@ func TestBackupControlTransportIdentityAndRedaction(t *testing.T) {
 
 func TestBackupControlPostgresScopeAndSave(t *testing.T) {
 	db := healthReportTestDB(t)
-	migration, err := os.ReadFile("../../migrations/094_backup_control.sql")
+	migration, err := backupControlSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestBackupControlPostgresScopeAndSave(t *testing.T) {
 
 func TestBackupControlPostgresOperationIsolation(t *testing.T) {
 	db := healthReportTestDB(t)
-	migration, err := os.ReadFile("../../migrations/094_backup_control.sql")
+	migration, err := backupControlSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestBackupControlPostgresOperationIsolation(t *testing.T) {
 
 func TestBackupControlPostgresAgentBridge(t *testing.T) {
 	db := healthReportTestDB(t)
-	migration, err := os.ReadFile("../../migrations/094_backup_control.sql")
+	migration, err := backupControlSchema()
 	if err != nil {
 		t.Fatal(err)
 	}

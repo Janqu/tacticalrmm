@@ -56,6 +56,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	}
 	path += "/" + action
 	var input any
+	var hooks []backupControlHookRow
 	switch action {
 	case "claim":
 		value := new(struct {
@@ -63,10 +64,24 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			RecoveryJobs      bool   `json:"recovery_jobs"`
 			LocalCopyRecovery bool   `json:"local_copy_recovery"`
 			Excludes          bool   `json:"excludes,omitempty"`
+			Includes          bool   `json:"includes,omitempty"`
+			OnError           bool   `json:"on_error,omitempty"`
+			UploadLimit       bool   `json:"upload_limit,omitempty"`
+			OnBattery         bool   `json:"on_battery,omitempty"`
+			// For us only: the controller has nothing to do with scripts.
+			Hooks *bool `json:"control_hooks,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err
 		}
+		if hooks, err = backupControlHookRows(s.attachmentDB(c), agent.SiteID, agent.AgentID); err != nil {
+			return fiber.NewError(503, "Skripte nicht verfügbar.")
+		}
+		// An agent that lost the capability must not leave scripts out silently.
+		if len(hooks) > 0 && (value.Hooks == nil || !*value.Hooks) {
+			return backupControlProblem(409, "agent_outdated", "Für dieses Gerät sind Skripte eingerichtet, die der Agent nicht unterstützt.")
+		}
+		value.Hooks = nil
 		input = value
 	case "local-commit":
 		value := new(struct {
@@ -155,6 +170,13 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	if err = s.backupControlAgentRun(c, run, agent.AgentID, agent.SiteID); err != nil {
 		return err
 	}
+	// Decoding into our own type dropped whatever else the controller answered.
+	if scripts := s.backupControlClaimHooks(s.attachmentDB(c), hooks, *user.AgentID, run); scripts != nil {
+		return c.JSON(struct {
+			backupControlRun
+			Hooks map[string]any `json:"rmm_hooks"`
+		}{run, scripts})
+	}
 	return c.JSON(run)
 }
 
@@ -205,11 +227,11 @@ func (s *Server) backupControlConnectAgent(c fiber.Ctx, agent string) error {
 	}
 	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_control", "endpoint": base + "/qdt_backup/control/agent/"}, 10*time.Second)
 	if err != nil {
-		return fiber.NewError(503, "Agent nicht erreichbar oder nicht aktuell.")
+		return backupControlProblem(503, "agent_offline", "Agent nicht erreichbar oder nicht aktuell.")
 	}
 	result, ok := reply.(map[string]any)
 	if !ok || result["configured"] != true {
-		return fiber.NewError(409, "Agent unterstützt Backup-Control noch nicht.")
+		return backupControlProblem(409, "agent_outdated", "Agent unterstützt Backup-Control noch nicht.")
 	}
 	return nil
 }

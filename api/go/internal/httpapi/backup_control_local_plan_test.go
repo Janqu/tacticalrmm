@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -120,7 +119,7 @@ func TestBackupControlLocalPlanValidationAndProjection(t *testing.T) {
 
 func TestBackupControlLocalPlanPostgresScope(t *testing.T) {
 	db := healthReportTestDB(t)
-	migration, err := os.ReadFile("../../migrations/094_backup_control.sql")
+	migration, err := backupControlSchema()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -162,6 +162,7 @@ func backupControlFleetLoad(ctx context.Context, client *backupControlClient, al
 	for _, p := range profiles {
 		if allowed[p.AgentID] {
 			own[p.ID] = p
+			p.fillOptions()
 			out.Profiles = append(out.Profiles, p)
 		}
 	}

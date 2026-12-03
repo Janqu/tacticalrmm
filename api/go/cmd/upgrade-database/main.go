@@ -84,6 +84,7 @@ var migrations = []string{
 	"095_backup_rmm_lock.sql",
 	"096_backup_control_plan.sql",
 	"097_backup_control_admin.sql",
+	"098_backup_control_notify.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

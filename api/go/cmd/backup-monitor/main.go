@@ -23,7 +23,13 @@ func run() error {
 	interval := flag.Duration("verify-interval", 7*24*time.Hour, "full verification interval per profile and copy")
 	maxRun := flag.Duration("max-run", 24*time.Hour, "maximum expected backup runtime")
 	batch := flag.Int("verification-batch", 1, "maximum verification claims per invocation")
+	notify := flag.Bool("notify", false, "only send notifications about controller backups")
+	diskPath := flag.String("disk-path", "/", "file system of this server to watch; empty disables the check")
+	diskFree := flag.Int("disk-free-percent", 10, "report file systems with less free space")
 	flag.Parse()
+	if *diskFree < 0 || *diskFree > 99 {
+		return errors.New("disk-free-percent must be 0 to 99")
+	}
 	if flag.NArg() != 0 {
 		return errors.New("unexpected arguments")
 	}
@@ -42,6 +48,18 @@ func run() error {
 	defer pool.Close()
 	s := &httpapi.Server{DB: db, MatrixDeliveriesEnabled: *matrix, AgentAPIURL: os.Getenv("AGENT_API_URL")}
 	now := time.Now().UTC()
+	if *notify {
+		s.BackupControlKeyFile, s.InventoryAttachmentKeyFile = os.Getenv("QDT_BACKUP_CONTROL_KEY_FILE"), os.Getenv("QDT_INVENTORY_ATTACHMENT_KEY_FILE")
+		// Without the key every site would look as if its credential had failed.
+		if err = s.BackupControlKeyReady(); err != nil {
+			return errors.New("backup control key not readable; set QDT_BACKUP_CONTROL_KEY_FILE")
+		}
+		stats, err := s.RunBackupNotify(ctx, now, httpapi.BackupNotifyOptions{DiskPath: *diskPath, DiskFreePercent: *diskFree, DryRun: *dry, Deadline: now.Add(3*time.Minute + 10*time.Second)})
+		if err != nil {
+			return errors.New("backup notification failed")
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"notify": stats})
+	}
 	monitor, err := s.MonitorBackups(ctx, now, *maxRun, *dry)
 	if err != nil {
 		return errors.New("backup monitoring failed")

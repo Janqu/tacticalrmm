@@ -27,6 +27,8 @@ type backupControlPlanSettings struct {
 	Retention         backupPlanRetention `json:"retention"`
 	Verify            backupPlanVerify    `json:"verify"`
 	UploadConcurrency int                 `json:"upload_concurrency"`
+	// Missing limits follow the settings of each device's client.
+	Options *backupControlOptions `json:"options,omitempty"`
 }
 type backupPlanSchedule struct {
 	IntervalSeconds int64                  `json:"interval_seconds,omitempty"`
@@ -392,8 +394,12 @@ func (p *backupControlPlanSettings) normalize() error {
 	if len(p.Excludes) > 200 || slices.ContainsFunc(p.Excludes, func(e string) bool { return !backupPlanText(e, 4000) || utf8.RuneCountInString(e) > 1000 }) {
 		return bad("Höchstens 200 Ausschlüsse mit je 1000 Zeichen.")
 	}
-	if p.UploadConcurrency < 0 || p.UploadConcurrency > 8 {
-		return bad("0 bis 8 parallele Uploads.")
+	if p.UploadConcurrency < 0 || p.UploadConcurrency > 16 {
+		return bad("0 bis 16 parallele Uploads.")
+	}
+	p.UploadConcurrency = min(p.UploadConcurrency, 8) // up to 16 travels in the options
+	if !p.Options.valid() || p.SourceKind == "machine" && p.Options != nil && len(p.Options.Includes) > 0 {
+		return bad("Ungültige Sicherungsoptionen.")
 	}
 	r := &p.Retention
 	switch {

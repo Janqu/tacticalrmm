@@ -10,19 +10,22 @@ import (
 )
 
 type backupControlProfile struct {
-	StorageMode       string    `json:"storage_mode,omitempty"`
-	VSSMode           string    `json:"vss_mode,omitempty"`
-	UploadConcurrency int       `json:"upload_concurrency,omitempty"`
-	ChunkBytes        int       `json:"chunk_bytes,omitempty"`
-	DataURL           string    `json:"data_url,omitempty"`
-	ID                string    `json:"id"`
-	Name              string    `json:"name"`
-	AgentID           string    `json:"agent_id"`
-	RepoID            string    `json:"repo_id"`
-	DestinationPath   string    `json:"destination_path,omitempty"`
-	Excludes          []string  `json:"excludes,omitempty"`
-	Paths             []string  `json:"paths"`
-	CreatedAt         time.Time `json:"created_at"`
+	StorageMode       string                `json:"storage_mode,omitempty"`
+	VSSMode           string                `json:"vss_mode,omitempty"`
+	UploadConcurrency int                   `json:"upload_concurrency,omitempty"`
+	ChunkBytes        int                   `json:"chunk_bytes,omitempty"`
+	DataURL           string                `json:"data_url,omitempty"`
+	ID                string                `json:"id"`
+	Name              string                `json:"name"`
+	AgentID           string                `json:"agent_id"`
+	RepoID            string                `json:"repo_id"`
+	DestinationPath   string                `json:"destination_path,omitempty"`
+	Excludes          []string              `json:"excludes,omitempty"`
+	Paths             []string              `json:"paths"`
+	Options           *backupControlOptions `json:"options,omitempty"`
+	// Only in runs with an upload limit: false means that the device ignores it.
+	UploadLimitEnforced *bool     `json:"upload_limit_enforced,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 type backupControlRecoveryTask struct {
 	SourceManifestSHA256 string   `json:"source_manifest_sha256,omitempty"`
@@ -56,6 +59,9 @@ type backupControlRun struct {
 	BytesUploaded       int64                        `json:"bytes_uploaded"`
 	UpdatedAt           *time.Time                   `json:"updated_at,omitempty"`
 	PrunedAt            *time.Time                   `json:"pruned_at,omitempty"`
+	Trigger             string                       `json:"trigger,omitempty"`
+	StartedBy           string                       `json:"started_by,omitempty"`
+	WaitingReason       string                       `json:"waiting_reason,omitempty"`
 	Progress            *backupControlProgress       `json:"progress,omitempty"`
 	ProfileSnapshot     backupControlProfile         `json:"profile_snapshot"`
 }
@@ -192,9 +198,26 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 			Paths             []string `json:"paths"`
 			// nil keeps the stored list, an empty list clears it.
 			Excludes *[]string `json:"excludes,omitempty"`
+			// The same holds for options; older controllers do not know the field.
+			Options *backupControlOptions `json:"options,omitempty"`
 		}
 		if err = backupControlDecode(c, &input); err != nil {
 			return err
+		}
+		// Up to 16 travels as option; this field stays within what every version accepts.
+		if input.UploadConcurrency > 16 {
+			return backupControlProblem(400, "profile_limits", backupControlTexts["profile_limits"])
+		}
+		input.UploadConcurrency = min(input.UploadConcurrency, 8)
+		if !input.Options.valid() {
+			return backupControlProblem(400, "profile_limits", backupControlTexts["profile_limits"])
+		}
+		if input.Options != nil || method == "POST" {
+			defaults, err := backupSiteSettings(s.attachmentDB(c), site)
+			if err != nil {
+				return fiber.NewError(503, "Einstellungen nicht verfügbar.")
+			}
+			input.Options = input.Options.resolve(defaults)
 		}
 		if !allowed[input.AgentID] {
 			return fiber.ErrNotFound
@@ -206,6 +229,7 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		if !allowed[result.AgentID] {
 			return fiber.ErrBadGateway
 		}
+		result.fillOptions()
 		return c.JSON(result)
 	}
 	if method == "POST" {
@@ -241,6 +265,7 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		result := []backupControlProfile{}
 		for _, p := range rows {
 			if allowed[p.AgentID] {
+				p.fillOptions()
 				result = append(result, p)
 			}
 		}

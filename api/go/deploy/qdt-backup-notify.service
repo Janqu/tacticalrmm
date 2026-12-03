@@ -1,0 +1,19 @@
+[Unit]
+Description=QDT backup notifications
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tactical
+Group=tactical
+# DATABASE_URL and QDT_BACKUP_CONTROL_KEY_FILE (or QDT_INVENTORY_ATTACHMENT_KEY_FILE)
+# as used by the backup control API; the service account must be able to read the key file.
+EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+ExecStart=/opt/rmm-go-trial/backup-monitor --notify --disk-path=/ --disk-free-percent=10
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+UMask=0077

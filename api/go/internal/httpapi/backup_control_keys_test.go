@@ -65,7 +65,7 @@ func TestBackupControlKeyErrorsHideAgentText(t *testing.T) {
 
 func TestBackupControlKeysPostgres(t *testing.T) {
 	db := scheduledJobsDB(t)
-	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql"} {
+	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "098_backup_control_notify.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

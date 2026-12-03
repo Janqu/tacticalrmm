@@ -178,11 +178,11 @@ func (s *Server) backupControlAgentCaps(c fiber.Ctx, agent string) (map[string]a
 	}
 	status, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key_status"}, 5*time.Second)
 	if err != nil {
-		return nil, fiber.NewError(503, "Agent nicht erreichbar.")
+		return nil, backupControlProblem(503, "agent_offline", "Agent nicht erreichbar.")
 	}
 	caps, ok := status.(map[string]any)
 	if !ok || caps["secure_transport"] != true || checkResultInt(caps["protocol"]) != 2 || caps["scoped_repository_key_package"] != true {
-		return nil, fiber.NewError(409, "Aktueller Agent mit sicherer Schlüsselverwaltung erforderlich.")
+		return nil, backupControlProblem(409, "agent_outdated", "Aktueller Agent mit sicherer Schlüsselverwaltung erforderlich.")
 	}
 	return caps, nil
 }

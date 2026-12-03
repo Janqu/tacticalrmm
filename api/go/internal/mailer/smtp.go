@@ -38,12 +38,17 @@ type Message struct {
 	HTML          bool
 	// Overrides follow CoreSettings.send_mail: explicit recipients beat template
 	// recipients, then global recipients. The caller resolves the template first.
-	From                                                string
+	From string
+	// Same value for every attempt of one message, so that receivers can drop repetitions.
+	MessageID                                           string
 	Recipients                                          []string
 	Cc                                                  []string
 	Attachment                                          []byte
 	AttachmentName, AttachmentType, AttachmentExtension string
 }
+
+// ErrUnconfirmed: the server received the whole message and did not answer.
+var ErrUnconfirmed = errors.New("SMTP acceptance unknown")
 
 // Send requires verified TLS on port 465 and whenever credentials are used.
 // Unauthenticated relays retain Django's plaintext behavior except Gmail relay.
@@ -129,6 +134,10 @@ func send(ctx context.Context, settings Settings, message Message, tlsConfig *tl
 		return fmt.Errorf("SMTP body: %w", err)
 	}
 	if err := writer.Close(); err != nil {
+		var refused *textproto.Error
+		if !errors.As(err, &refused) {
+			return fmt.Errorf("SMTP acceptance: %w: %w", ErrUnconfirmed, err)
+		}
 		return fmt.Errorf("SMTP acceptance: %w", err)
 	}
 	// DATA's 250 is definitive acceptance; a later QUIT error must not invite
@@ -176,7 +185,7 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	if len(recipients) == 0 {
 		return nil, "", nil, errors.New("There needs to be at least one email recipient configured")
 	}
-	for _, value := range append(append([]string{from, settings.FromName, message.Subject, message.AttachmentName, message.AttachmentExtension}, recipients...), message.Cc...) {
+	for _, value := range append(append([]string{from, settings.FromName, message.Subject, message.AttachmentName, message.AttachmentExtension, message.MessageID}, recipients...), message.Cc...) {
 		if strings.ContainsAny(value, "\r\n\x00") {
 			return nil, "", nil, errors.New("invalid mail header")
 		}
@@ -207,6 +216,10 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n", sender.String(), strings.Join(to, ", "), mime.QEncoding.Encode("utf-8", message.Subject), time.Now().Format(time.RFC1123Z))
+	if message.MessageID != "" {
+		_, domain, _ := strings.Cut(sender.Address, "@")
+		fmt.Fprintf(&out, "Message-ID: <%s@%s>\r\n", message.MessageID, domain)
+	}
 	if len(cc) > 0 {
 		fmt.Fprintf(&out, "Cc: %s\r\n", strings.Join(cc, ", "))
 	}

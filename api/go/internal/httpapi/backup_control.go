@@ -49,6 +49,10 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	s.registerBackupControlAdmin(app, base)
 	s.registerBackupControlKeys(app, base)
 	s.registerBackupControlBrowse(app, base)
+	s.registerBackupControlHooks(app, base)
+	s.registerBackupNotify(app)
+	app.Get("/qdt_backup/control/settings/", s.authenticate, backupControlReadPermission, s.backupSettingsGet)
+	app.Put("/qdt_backup/control/settings/", s.authenticate, s.auditBackupControl("settings"), s.backupSettingsPut)
 	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery"), s.backupControlRecovery)
 	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-key"), s.backupControlRecoveryKey)
 	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("image-config"), s.backupControlImageConfig)
@@ -389,4 +393,10 @@ func backupControlReadPermission(c fiber.Ctx) error {
 		return fiber.ErrForbidden
 	}
 	return c.Next()
+}
+
+// BackupControlKeyReady reports whether stored credentials can be read here.
+func (s *Server) BackupControlKeyReady() error {
+	_, err := s.backupControlKey()
+	return err
 }

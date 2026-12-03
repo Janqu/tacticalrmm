@@ -11,7 +11,7 @@ import (
 func (s *Server) auditBackupControl(operation string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		entry := map[string]any{"operation": operation, "state": "requested"}
-		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id", "plan_id", "version"} {
+		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id", "plan_id", "rule_id", "version"} {
 			value := c.Params(name)
 			if len(value) > 128 {
 				return fiber.ErrNotFound
@@ -19,6 +19,9 @@ func (s *Server) auditBackupControl(operation string) fiber.Handler {
 			if value != "" {
 				entry[name] = value
 			}
+		}
+		if client := c.Query("client"); client != "" && len(client) <= 20 {
+			entry["client_id"] = client
 		}
 		write := func() error {
 			return coreAudit(s.DB.WithContext(c.Context()), c, "BackupControlOperation", "modify", "backup", "control "+operation, nil, nil, entry, nil)

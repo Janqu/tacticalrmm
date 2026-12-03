@@ -230,7 +230,38 @@ func (j *backupPlanJob) save(old *backupControlProfile, paths []string) (*backup
 		vss = set.VSSMode
 	}
 	// Always send excludes: the controller keeps the old list when the field is missing.
+	settings, err := backupSiteSettings(j.s.attachmentDB(j.c), m.SiteID)
+	if err != nil {
+		return nil, err
+	}
+	options := set.Options.resolve(settings)
 	body := fiber.Map{"name": j.plan.Name + backupPlanMarker(j.plan.ID), "agent_id": m.AgentID, "paths": paths, "excludes": set.Excludes, "storage_mode": "online", "destination_path": "", "vss_mode": vss, "upload_concurrency": set.UploadConcurrency}
+	if options == nil && old != nil && old.Options != nil {
+		options = &backupControlOptions{}
+	}
+	// Older controllers do not know the field.
+	if options != nil {
+		body["options"] = options
+	}
+	var known *backupControlOptions
+	if old != nil {
+		known = old.Options
+	}
+	if needs := options.needs(); len(needs) > 0 && !sameBackupOptions(known, options) {
+		if j.s.NATS == nil {
+			return nil, fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+		}
+		status, err := j.s.NATS.Request(j.ctx, m.AgentID, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+		if err != nil {
+			return nil, backupPlanProblem{"offline", "Agent nicht erreichbar."}
+		}
+		caps, _ := status.(map[string]any)
+		for _, name := range needs {
+			if caps[name] != true {
+				return nil, backupPlanProblem{"agent_outdated", "Dateifilter oder Fehlerverhalten: Der Agent benötigt ein Update."}
+			}
+		}
+	}
 	var out backupControlProfile
 	if old == nil {
 		m.KeyReady, j.uncertain = false, true
@@ -244,7 +275,7 @@ func (j *backupPlanJob) save(old *backupControlProfile, paths []string) (*backup
 			oldVSS = "off"
 		}
 		// A running backup blocks changes; an unchanged profile needs none.
-		if old.Name == body["name"] && slices.Equal(old.Paths, paths) && slices.Equal(old.Excludes, set.Excludes) && oldVSS == vss && old.UploadConcurrency == set.UploadConcurrency {
+		if old.Name == body["name"] && slices.Equal(old.Paths, paths) && slices.Equal(old.Excludes, set.Excludes) && oldVSS == vss && old.UploadConcurrency == set.UploadConcurrency && sameBackupOptions(old.Options, options) {
 			return old, nil
 		}
 		body["data_url"], body["chunk_bytes"] = old.DataURL, old.ChunkBytes

@@ -94,7 +94,7 @@ func (x *browseTest) set(change func()) { x.mu.Lock(); defer x.mu.Unlock(); chan
 func newBrowseTest(t *testing.T) *browseTest {
 	t.Helper()
 	db := scheduledJobsDB(t)
-	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql"} {
+	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "098_backup_control_notify.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -348,7 +348,7 @@ func TestBackupControlRestoreOriginalPostgres(t *testing.T) {
 
 func TestBackupControlProgressBridgePostgres(t *testing.T) {
 	db := healthReportTestDB(t)
-	migration, err := os.ReadFile("../../migrations/094_backup_control.sql")
+	migration, err := backupControlSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
