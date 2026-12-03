@@ -11,11 +11,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -153,11 +155,15 @@ func rustDeskOutdated(installed, latest string) bool {
 	return valid && !atLeast
 }
 
-type rustDeskAgentRef struct{ AgentID, Hostname, ReportedID string }
+type rustDeskAgentRef struct {
+	AgentID, Hostname, ReportedID string
+	AbsentSince                   *time.Time // the agent reported that RustDesk is not installed
+}
 type rustDeskMatch struct{ ID, Source string }
 
 // matchRustDeskDevices links agents to RustDesk IDs: the ID the agent reported
-// itself wins; otherwise a hostname that is unique on both sides.
+// itself wins; otherwise a hostname that is unique on both sides, unless the agent
+// reported RustDesk as not installed and the device was not seen since.
 func matchRustDeskDevices(agents []rustDeskAgentRef, devices []rustDeskDevice) map[string]rustDeskMatch {
 	out := map[string]rustDeskMatch{}
 	claimed := map[string]bool{}
@@ -168,20 +174,24 @@ func matchRustDeskDevices(agents []rustDeskAgentRef, devices []rustDeskDevice) m
 		}
 	}
 	key := func(h string) string { return strings.ToLower(strings.TrimSpace(h)) }
-	deviceHosts, agentHosts := map[string][]string{}, map[string][]string{}
+	deviceHosts, agentHosts := map[string][]rustDeskDevice{}, map[string][]rustDeskAgentRef{}
 	for _, d := range devices {
 		if !claimed[d.ID] && key(d.Hostname) != "" {
-			deviceHosts[key(d.Hostname)] = append(deviceHosts[key(d.Hostname)], d.ID)
+			deviceHosts[key(d.Hostname)] = append(deviceHosts[key(d.Hostname)], d)
 		}
 	}
 	for _, a := range agents {
 		if a.ReportedID == "" && key(a.Hostname) != "" {
-			agentHosts[key(a.Hostname)] = append(agentHosts[key(a.Hostname)], a.AgentID)
+			agentHosts[key(a.Hostname)] = append(agentHosts[key(a.Hostname)], a)
 		}
 	}
-	for host, ids := range agentHosts {
-		if len(ids) == 1 && len(deviceHosts[host]) == 1 {
-			out[ids[0]] = rustDeskMatch{deviceHosts[host][0], "hostname"}
+	for host, refs := range agentHosts {
+		if len(refs) != 1 || len(deviceHosts[host]) != 1 {
+			continue
+		}
+		a, d := refs[0], deviceHosts[host][0]
+		if a.AbsentSince == nil || d.LastSeen != nil && d.LastSeen.After(*a.AbsentSince) {
+			out[a.AgentID] = rustDeskMatch{d.ID, "hostname"}
 		}
 	}
 	return out
@@ -193,6 +203,97 @@ func (s *Server) rustDeskSyncNow(c fiber.Ctx) error {
 		return fiber.NewError(502, err.Error())
 	}
 	return c.JSON(report)
+}
+
+const (
+	rustDeskReportMinVersion  = "2.11.1-qdt21" // older agents do not answer the RPC
+	rustDeskReportLimit       = 40
+	rustDeskReportConcurrency = 10
+	rustDeskReportTimeout     = 15 * time.Second // the agent needs up to 12 seconds
+	rustDeskReportBudget      = 20 * time.Second // no new request afterwards
+)
+
+// collectRustDeskReports asks recently seen agents for their RustDesk status
+// (read-only on the device) and stores the reported IDs. Failures are counted,
+// never returned; an unanswered attempt is noted in status.attempted_at and
+// retried after two hours, oldest first. "Not installed" is also
+// asked again after two hours: a rollout may be under way.
+func (s *Server) collectRustDeskReports(ctx context.Context, cfg rustDeskSettings, now time.Time, stats map[string]any) {
+	requested, stored, failed := 0, 0, 0
+	defer func() {
+		stats["reports_requested"], stats["reports_stored"], stats["reports_failed"] = requested, stored, failed
+	}()
+	raw, err := cfg.agentJSON()
+	if s.NATS == nil || cfg.validate() != nil || err != nil {
+		return
+	}
+	var rows []struct{ AgentID, Version string }
+	if err := s.DB.WithContext(ctx).Raw(`SELECT agent_id, version FROM (
+ SELECT a.id, a.agent_id, a.version, CASE WHEN d.status->>'installed' IS NOT NULL THEN d.checked_at END AS checked, (d.status->>'attempted_at')::timestamptz AS attempted,
+ CASE WHEN d.status->>'installed'='false' THEN CAST(? AS timestamptz) ELSE ? END AS due
+ FROM agents_agent a LEFT JOIN qdt_rustdesk_device d ON d.agent_id=a.agent_id
+ WHERE a.plat IN ('windows','darwin','linux') AND a.last_seen > ?) c
+ WHERE (checked IS NULL OR checked < due) AND (attempted IS NULL OR attempted < ?)
+ ORDER BY GREATEST(checked,attempted) NULLS FIRST, id`, now.Add(-2*time.Hour), now.Add(-24*time.Hour), now.Add(-5*time.Minute), now.Add(-2*time.Hour)).Scan(&rows).Error; err != nil {
+		stats["reports_error"] = "Statusabfrage nicht möglich"
+		return
+	}
+	var due []string
+	for _, row := range rows {
+		if _, valid := agentUpdateVersion(row.Version); valid && !agentUpdateOlder(row.Version, rustDeskReportMinVersion) && len(due) < rustDeskReportLimit {
+			due = append(due, row.AgentID)
+		}
+	}
+	type answer struct {
+		agentID string
+		reply   any
+		err     error
+	}
+	jobs, answers := make(chan string, len(due)), make(chan answer)
+	for _, id := range due {
+		jobs <- id
+	}
+	close(jobs)
+	stop := time.Now().Add(rustDeskReportBudget)
+	var workers sync.WaitGroup
+	for range min(rustDeskReportConcurrency, len(due)) {
+		workers.Go(func() {
+			for id := range jobs {
+				if ctx.Err() != nil || time.Now().After(stop) {
+					return
+				}
+				reply, err := s.NATS.Request(ctx, id, map[string]any{"func": "rustdesk", "payload": map[string]string{"action": "status", "config": raw}}, rustDeskReportTimeout)
+				answers <- answer{id, reply, err}
+			}
+		})
+	}
+	go func() { workers.Wait(); close(answers) }()
+	// Only this goroutine writes; no transaction is open during the requests.
+	for a := range answers {
+		requested++
+		if a.err == nil {
+			var status rustDeskHealth
+			if status, a.err = parseRustDeskHealth(a.reply); a.err == nil && status.Busy {
+				a.err = errors.New("busy")
+			}
+			if a.err == nil {
+				// Includes an ID already held by another agent (unique index).
+				a.err = s.storeRustDeskStatus(ctx, a.agentID, status)
+			}
+		}
+		if a.err == nil {
+			stored++
+			continue
+		}
+		failed++
+		if errors.Is(a.err, agentbus.ErrUnavailable) {
+			continue // broker problem, not the agent's
+		}
+		if err := s.DB.WithContext(ctx).Exec(`INSERT INTO qdt_rustdesk_device AS d (agent_id,status) SELECT agent_id, jsonb_build_object('attempted_at',CAST(? AS text)) FROM agents_agent WHERE agent_id=?
+ ON CONFLICT(agent_id) DO UPDATE SET status=d.status||excluded.status`, now.Format(time.RFC3339), a.agentID).Error; err != nil {
+			stats["reports_error"] = "Abfrageversuch konnte nicht gespeichert werden"
+		}
+	}
 }
 
 // SyncRustDesk is the sync-rustdesk scheduled job and the manual "sync now".
@@ -210,24 +311,6 @@ func (s *Server) SyncRustDesk(ctx context.Context, now time.Time, dryRun bool) (
 		return nil, err
 	}
 	releases := rustDeskReleases(inv, cfg)
-	var agents []struct {
-		ID                              int64
-		AgentID, Hostname, Plat, Goarch string
-		SiteID, ClientID                int64
-		MaintenanceMode                 bool
-		ReportedID                      string
-		AlertID                         *int64
-	}
-	if err := db.Raw(`SELECT a.id, a.agent_id, a.hostname, a.plat, COALESCE(a.goarch,'') AS goarch, a.site_id, s.client_id, a.maintenance_mode,
- COALESCE(CASE WHEN d.match_source='hostname' THEN NULLIF(d.status->>'id','') ELSE d.rustdesk_id END,'') AS reported_id, d.alert_id
- FROM agents_agent a JOIN clients_site s ON s.id=a.site_id LEFT JOIN qdt_rustdesk_device d ON d.agent_id=a.agent_id ORDER BY a.id`).Scan(&agents).Error; err != nil {
-		return nil, err
-	}
-	refs := make([]rustDeskAgentRef, len(agents))
-	for i, a := range agents {
-		refs[i] = rustDeskAgentRef{a.AgentID, a.Hostname, a.ReportedID}
-	}
-	matches := matchRustDeskDevices(refs, inv.Devices)
 	devices := map[string]rustDeskDevice{}
 	for _, d := range inv.Devices {
 		devices[d.ID] = d
@@ -239,9 +322,42 @@ func (s *Server) SyncRustDesk(ctx context.Context, now time.Time, dryRun bool) (
 	for _, id := range cfg.RequiredSites {
 		required[[2]int64{1, id}] = true
 	}
-	stats := map[string]any{"devices": len(inv.Devices), "agents": len(agents), "matched": len(matches), "missing": 0, "outdated": 0, "alerts_created": 0, "alerts_resolved": 0, "dry_run": dryRun}
+	stats := map[string]any{"devices": len(inv.Devices), "dry_run": dryRun}
 	count := func(key string) { stats[key] = stats[key].(int) + 1 }
-	err = db.Transaction(func(tx *gorm.DB) error {
+	if !dryRun {
+		s.collectRustDeskReports(ctx, cfg, now, stats)
+	}
+	apply := func(tx *gorm.DB) error {
+		for _, key := range []string{"missing", "outdated", "alerts_created", "alerts_resolved"} {
+			stats[key] = 0
+		}
+		if !dryRun {
+			// An ID reported meanwhile must not be overwritten with an older reading.
+			if err := tx.Exec("LOCK TABLE qdt_rustdesk_device IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+				return err
+			}
+		}
+		var agents []struct {
+			ID                              int64
+			AgentID, Hostname, Plat, Goarch string
+			SiteID, ClientID                int64
+			MaintenanceMode                 bool
+			ReportedID                      string
+			AlertID                         *int64
+			AbsentSince                     *time.Time
+		}
+		if err := tx.Raw(`SELECT a.id, a.agent_id, a.hostname, a.plat, COALESCE(a.goarch,'') AS goarch, a.site_id, s.client_id, a.maintenance_mode,
+ COALESCE(CASE WHEN d.match_source='hostname' THEN NULLIF(d.status->>'id','') ELSE d.rustdesk_id END,'') AS reported_id, d.alert_id,
+ CASE WHEN d.status->>'installed'='false' AND d.status->>'busy'='false' AND d.status->>'error'='' AND COALESCE(d.status->>'last_error','')='' THEN d.checked_at END AS absent_since
+ FROM agents_agent a JOIN clients_site s ON s.id=a.site_id LEFT JOIN qdt_rustdesk_device d ON d.agent_id=a.agent_id ORDER BY a.id`).Scan(&agents).Error; err != nil {
+			return err
+		}
+		refs := make([]rustDeskAgentRef, len(agents))
+		for i, a := range agents {
+			refs[i] = rustDeskAgentRef{a.AgentID, a.Hostname, a.ReportedID, a.AbsentSince}
+		}
+		matches := matchRustDeskDevices(refs, inv.Devices)
+		stats["agents"], stats["matched"] = len(agents), len(matches)
 		if !dryRun {
 			// Hostname links are recomputed every run; agent-reported IDs stay.
 			if err := tx.Exec("UPDATE qdt_rustdesk_device SET rustdesk_id=NULL WHERE match_source='hostname'").Error; err != nil {
@@ -269,10 +385,10 @@ func (s *Server) SyncRustDesk(ctx context.Context, now time.Time, dryRun bool) (
 				online = &dev.Online
 			}
 			if err := tx.Exec(`INSERT INTO qdt_rustdesk_device(agent_id,rustdesk_id,status,match_source,online,client_version,latest_version,last_seen,last_session,sync_state,synced_at)
- SELECT agent_id, NULLIF(?,''), '{}'::jsonb, NULLIF(?,''), ?, ?, ?, ?, ?, ?, ? FROM agents_agent WHERE agent_id=?
+ SELECT agent_id, CASE WHEN NOT EXISTS(SELECT 1 FROM qdt_rustdesk_device x WHERE x.rustdesk_id=? AND x.agent_id<>?) THEN NULLIF(?,'') END, '{}'::jsonb, NULLIF(?,''), ?, ?, ?, ?, ?, ?, ? FROM agents_agent WHERE agent_id=?
  ON CONFLICT(agent_id) DO UPDATE SET rustdesk_id=excluded.rustdesk_id, match_source=excluded.match_source, online=excluded.online, client_version=excluded.client_version,
  latest_version=excluded.latest_version, last_seen=excluded.last_seen, last_session=excluded.last_session, sync_state=excluded.sync_state, synced_at=excluded.synced_at`,
-				m.ID, m.Source, online, dev.Version, latest.Version, dev.LastSeen, dev.LastSession, state, now, a.AgentID).Error; err != nil {
+				m.ID, a.AgentID, m.ID, m.Source, online, dev.Version, latest.Version, dev.LastSeen, dev.LastSession, state, now, a.AgentID).Error; err != nil {
 				return err
 			}
 			switch {
@@ -307,7 +423,13 @@ func (s *Server) SyncRustDesk(ctx context.Context, now time.Time, dryRun bool) (
 			}
 		}
 		return nil
-	})
+	}
+	err = db.Transaction(apply)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "40P01" {
+		// Deadlock: everything, including queued notifications, was rolled back.
+		err = db.Transaction(apply)
+	}
 	if err == nil && !dryRun {
 		err = s.bookRustDeskSessions(ctx, cfg, now, stats)
 	}

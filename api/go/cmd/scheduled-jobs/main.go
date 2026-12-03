@@ -121,6 +121,9 @@ func run() error {
 				report = map[string]any{"processed": processed}
 			}
 		} else if *job == "sync-rustdesk" {
+			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
+				worker.NATS = natsClient(address)
+			}
 			report, err = worker.SyncRustDesk(ctx, now, *dryRun)
 		} else if *job == "core-maintenance" {
 			report, err = worker.CoreMaintenance(ctx, now, *dryRun)

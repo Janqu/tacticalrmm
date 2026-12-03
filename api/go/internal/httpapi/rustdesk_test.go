@@ -23,6 +23,12 @@ func TestRustDeskSettingsValidation(t *testing.T) {
 		func(c *rustDeskSettings) { c.Key = "" },
 		func(c *rustDeskSettings) { c.MacARM64URL = "https://example/mac.dmg" },
 		func(c *rustDeskSettings) { c.MacAMD64SHA256 = strings.Repeat("a", 64) },
+		func(c *rustDeskSettings) { c.LinuxAMD64URL = "https://example/rd.deb" },
+		func(c *rustDeskSettings) { c.LinuxARM64SHA256 = strings.Repeat("a", 64) },
+		func(c *rustDeskSettings) {
+			c.LinuxARM64URL = "http://example/rd.deb"
+			c.LinuxARM64SHA256 = strings.Repeat("a", 64)
+		},
 		func(c *rustDeskSettings) {
 			c.MacARM64URL = "http://example/mac.dmg"
 			c.MacARM64SHA256 = strings.Repeat("a", 64)
@@ -33,6 +39,11 @@ func TestRustDeskSettingsValidation(t *testing.T) {
 		if c.validate() == nil {
 			t.Fatalf("accepted invalid settings: %#v", c)
 		}
+	}
+	good.LinuxAMD64URL, good.LinuxAMD64SHA256, good.APIToken = "https://rd.example/rd.deb", strings.Repeat("a", 64), "secret"
+	raw, err := good.agentJSON()
+	if good.validate() != nil || err != nil || !strings.Contains(raw, `"linux_amd64_url":"https://rd.example/rd.deb"`) || strings.Contains(raw, "secret") {
+		t.Fatal(raw)
 	}
 }
 
@@ -171,8 +182,52 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 	}
 	f.exec(`DELETE FROM qdt_remote_consent`)
 
+	for _, action := range []string{"update", "uninstall"} {
+		replies <- rustDeskHealth{Busy: true}
+		f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"`+action+`"}`, 200)
+		if err := codec.NewDecoderBytes(<-requests, h).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Payload["action"] != action || f.count("logs_auditlog", "action=?", "rustdesk_"+action) != 1 {
+			t.Fatal(request)
+		}
+	}
+	replies <- rustDeskHealth{Error: "failed"}
+	f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "admin-key", "", 200)
+	<-requests
+	if f.count("qdt_rustdesk_device", "rustdesk_id='123456789' AND match_source='agent'") != 1 {
+		t.Fatal("busy or failed state erased ID")
+	}
+	replies <- rustDeskHealth{LastError: "Deinstallation fehlgeschlagen"}
+	if body := f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "admin-key", "", 200); !strings.Contains(body, `"last_error":"Deinstallation fehlgeschlagen"`) {
+		t.Fatal(body)
+	}
+	<-requests
+	if f.count("qdt_rustdesk_device", "rustdesk_id='123456789' AND status->>'last_error'<>''") != 1 {
+		t.Fatal("failed operation erased ID or was not stored")
+	}
+	noted := health
+	noted.LastError = "Update fehlgeschlagen"
+	go func() { replies <- noted; replies <- health }()
+	if body := f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 200); !strings.Contains(body, "rustdesk://123456789/") {
+		t.Fatal(body)
+	}
+	<-requests
+	<-requests
+	replies <- rustDeskHealth{}
+	f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "admin-key", "", 200)
+	<-requests
+	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id IS NULL AND match_source IS NULL", writeVisible) != 1 {
+		t.Fatal("ID kept after RustDesk was removed")
+	}
+
+	// Eine gemeldete ID verdrängt eine Hostname-Vermutung, aber nie eine gemeldete.
+	f.exec(`UPDATE qdt_rustdesk_device SET rustdesk_id='123456789', match_source='hostname'`)
 	replies <- health
-	f.call("POST", "/agents/"+writeHidden+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
+	f.call("GET", "/agents/"+writeHidden+"/rustdesk/", "admin-key", "", 200)
+	<-requests
+	replies <- health
+	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
 	<-requests
 }
 
@@ -186,6 +241,11 @@ func TestRustDeskHealthTrustBoundary(t *testing.T) {
 			t.Fatalf("accepted %#v", bad)
 		}
 	}
+	valid["last_error"] = strings.Repeat("x", 2049)
+	if _, err := parseRustDeskHealth(valid); err == nil {
+		t.Fatal("accepted oversized last_error")
+	}
+	delete(valid, "last_error")
 	valid["id"] = "123?password=secret"
 	if _, err := parseRustDeskHealth(valid); err == nil {
 		t.Fatal("accepted unsafe ID")
@@ -198,7 +258,9 @@ func TestRustDeskPermissionsAndMigration(t *testing.T) {
 	f.exec(`UPDATE accounts_role SET can_remote_input=false WHERE id=7`)
 	f.call("GET", "/core/rustdesk/", "scoped-key", "", 403)
 	f.call("GET", "/agents/"+writeHidden+"/rustdesk/", "scoped-key", "", 403)
-	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", `{"action":"install"}`, 403)
+	for _, action := range []string{"install", "update", "uninstall"} {
+		f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", `{"action":"`+action+`"}`, 403)
+	}
 	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", `{"action":"connect"}`, 403)
 	f.call("GET", "/agents/"+writeLinux+"/rustdesk/", "admin-key", "", 409)
 	f.exec(`UPDATE agents_agent SET plat='darwin' WHERE agent_id=?`, writeVisible)

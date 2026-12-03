@@ -22,8 +22,10 @@ after an agent restart the password is replaced immediately. Devices matched
 only by hostname never get a password in ticket links, and consent-required devices
 stay blocked.
 
-Linux: installation uses the published DEB through the RMM rollout; status,
-configure, restart and session passwords use the agent (root, `rustdesk.service`).
+Linux: installation uses the published DEB through the RMM rollout or, with the
+optional `linux_amd64_*`/`linux_arm64_*` URL/SHA-256 pairs in global settings, the
+agent. Status, configure, restart and session passwords use the agent (root,
+`rustdesk.service`). Install, update and uninstall share permissions and audit.
 
 ## Rollout
 
@@ -58,9 +60,16 @@ desktop client does not prove a connection succeeded. Session authorization and
 session audit remain RustDesk's responsibility; RMM roles are not automatically
 mirrored into Pro-server ACLs. Keep both permission sets aligned before rollout.
 
-Status is collected on opening/refreshing the dialog and during operation polling,
-not on every agent heartbeat. A stopped/unreachable agent does not remove its
-previously known ID. An installation runs for at most four minutes and rejects
+Status is collected on opening/refreshing the dialog and during operation polling.
+`sync-rustdesk` (every 15 minutes, or manually) also asks up to 40 online agents
+(2.11.1-qdt21 or newer) for their status and stores the reported ID: each agent about
+once a day, unanswered attempts again after two hours. This is read-only on the device
+and needs `NATS_URL` (and its credentials) in the job environment and complete server
+settings including the API token. A stopped/unreachable agent does not remove its
+previously known ID. If the agent reports that RustDesk is not installed, the ID is
+cleared (unless an operation failed) and checked again after two hours; the hostname is used again only once the RustDesk server has seen the device
+after that check. An operation runs for at most seven minutes (a macOS
+rollback up to two more) and rejects
 overlapping operations. After an uncertain transport error, refresh status before
 retrying. Restarting the RustDesk service can disconnect existing sessions.
 

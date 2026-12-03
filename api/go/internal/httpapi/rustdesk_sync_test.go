@@ -3,11 +3,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/ugorji/go/codec"
 )
 
 func TestRustDeskMatchingAndVersions(t *testing.T) {
@@ -34,6 +39,14 @@ func TestRustDeskMatchingAndVersions(t *testing.T) {
 	for id, m := range want {
 		if got[id] != m {
 			t.Fatalf("%s: got %#v want %#v", id, got[id], m)
+		}
+	}
+	// Laut Agent nicht installiert: nur vermuten, wenn der Server das Gerät danach gesehen hat.
+	checked := time.Now()
+	for offset, want := range map[time.Duration]int{-time.Minute: 0, time.Minute: 1} {
+		seen := checked.Add(offset)
+		if got := matchRustDeskDevices([]rustDeskAgentRef{{AgentID: "a", Hostname: "pc", AbsentSince: &checked}}, []rustDeskDevice{{ID: "222222222", Hostname: "pc", LastSeen: &seen}}); len(got) != want {
+			t.Fatalf("%s: %#v", offset, got)
 		}
 	}
 	if !rustDeskOutdated("1.4.9", "1.5.1") || rustDeskOutdated("1.5.1", "1.5.1") || rustDeskOutdated("1.6.0", "1.5.1") || rustDeskOutdated("", "1.5.1") {
@@ -82,9 +95,16 @@ func TestRustDeskSyncPostgres(t *testing.T) {
 	cfg, _ := json.Marshal(rustDeskSettings{API: srv.URL, APIToken: "sync-token-1234", RequiredSites: []int64{11}})
 	f.exec(`INSERT INTO qdt_rustdesk_settings (id,config) VALUES (1,?::jsonb)`, string(cfg))
 
+	// Deadlock nach dem ersten Alarm: einmal wiederholen, nichts doppelt.
+	f.exec(`CREATE SEQUENCE rd_deadlock`)
+	f.exec(`CREATE FUNCTION rd_deadlock() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF nextval('rd_deadlock')=1 THEN RAISE EXCEPTION 'deadlock' USING ERRCODE='40P01'; END IF; RETURN NEW; END$$`)
+	f.exec(`CREATE TRIGGER rd_deadlock BEFORE UPDATE OF alert_id ON qdt_rustdesk_device FOR EACH ROW WHEN (NEW.alert_id IS NOT NULL) EXECUTE FUNCTION rd_deadlock()`)
 	stats, err := f.s.SyncRustDesk(context.Background(), time.Now().UTC(), false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.count("alerts_alert", "message LIKE 'RustDesk%'") != 2 {
+		t.Fatal("alerts duplicated after retry")
 	}
 	if stats["matched"] != 1 || stats["outdated"] != 1 || stats["missing"] != 2 || stats["alerts_created"] != 2 {
 		t.Fatalf("%#v", stats)
@@ -122,4 +142,112 @@ func TestRustDeskSyncPostgres(t *testing.T) {
 	f.call("POST", "/rustdesk/deploy/", "scoped-key", two, 403)
 	f.call("POST", "/rustdesk/deploy/", "scoped-key", `{"agents":["`+writeHidden+`"]}`, 403)
 	f.call("POST", "/rustdesk/deploy/", "admin-key", two, 503)
+}
+
+func TestRustDeskReportsPostgres(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	broker := fakeBroker(t)
+	f.s.NATS = testServer(broker).NATS
+	nc, err := nats.Connect(broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	health := rustDeskHealth{Installed: true, Running: true, Configured: true, ID: "123456789"}
+	var asked atomic.Int32
+	replies := map[string]any{writeVisible: health, writeLinux: rustDeskHealth{Installed: true, ID: "987654321"}, writeHidden: "kaputt"}
+	for id := range replies {
+		if _, err := nc.Subscribe(id, func(message *nats.Msg) {
+			if strings.Contains(string(message.Data), "sync-token") || strings.Contains(string(message.Data), "password") || !strings.Contains(string(message.Data), "status") {
+				t.Errorf("unexpected RPC: %q", message.Data)
+			}
+			var raw []byte
+			if err := codec.NewEncoderBytes(&raw, new(codec.MsgpackHandle)).Encode(replies[id]); err != nil {
+				t.Error(err)
+			}
+			asked.Add(1)
+			message.Respond(raw)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"devices": []map[string]any{{"id": "111222333", "hostname": "WIN-HOST"}}})
+	}))
+	defer srv.Close()
+	previous := rustDeskHTTPClient
+	rustDeskHTTPClient = srv.Client()
+	defer func() { rustDeskHTTPClient = previous }()
+	cfg, _ := json.Marshal(rustDeskSettings{Host: "rd.example", Relay: "rd.example", Key: "key", URL: "https://rd.example/c.exe", SHA256: strings.Repeat("a", 64), API: srv.URL, APIToken: "sync-token-1234", SessionPassword: true})
+	f.exec(`INSERT INTO qdt_rustdesk_settings (id,config) VALUES (1,?::jsonb)`, string(cfg))
+	now := time.Now().UTC()
+	run := func(at time.Time, dryRun bool, requests int32, stored, failed any) {
+		t.Helper()
+		asked.Store(0)
+		f.exec(`UPDATE agents_agent SET last_seen=? WHERE last_seen IS NOT NULL`, at)
+		stats, err := f.s.SyncRustDesk(context.Background(), at, dryRun)
+		if err != nil || asked.Load() != requests || stats["reports_stored"] != stored || stats["reports_failed"] != failed {
+			t.Fatalf("%d %#v %v", asked.Load(), stats, err)
+		}
+	}
+	// Zu alt, ohne QDT-Stand oder offline: keine Anfrage.
+	f.exec(`UPDATE agents_agent SET version='2.11.1-qdt9', last_seen=? WHERE agent_id=?`, now, writeVisible)
+	f.exec(`UPDATE agents_agent SET version='kaputt', last_seen=? WHERE agent_id=?`, now, writeLinux)
+	f.exec(`UPDATE agents_agent SET version='2.11.1-qdt21', last_seen=NULL WHERE agent_id=?`, writeHidden)
+	run(now, false, 0, 0, 0)
+	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id='111222333' AND match_source='hostname'", writeVisible) != 1 {
+		t.Fatal("hostname match missing")
+	}
+	f.exec(`UPDATE agents_agent SET version='2.11.1-qdt21', last_seen=?`, now)
+	run(now, true, 0, nil, nil)
+	run(now, false, 3, 2, 1)
+	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id='123456789' AND match_source='agent'", writeVisible) != 1 || f.count("qdt_rustdesk_device", "agent_id=? AND status->>'attempted_at' IS NOT NULL", writeHidden) != 1 {
+		t.Fatal("report or failed attempt not stored")
+	}
+	run(now, false, 0, 0, 0)
+	// Doppelte ID: gezählt, Abgleich läuft weiter, die vorhandene Zuordnung bleibt.
+	replies[writeHidden] = health
+	run(now.Add(3*time.Hour), false, 1, 0, 1)
+	if f.count("qdt_rustdesk_device", "rustdesk_id='123456789' AND agent_id=?", writeVisible) != 1 {
+		t.Fatal("duplicate replaced the mapping")
+	}
+	// Deinstalliert: ID weg und nicht über den Hostnamen zurück.
+	replies[writeVisible] = rustDeskHealth{}
+	replies[writeHidden] = rustDeskHealth{Installed: true, ID: "555666777"} // unabhängig von der Antwortreihenfolge
+	run(now.Add(25*time.Hour), false, 3, 3, 0)
+	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id IS NULL", writeVisible) != 1 {
+		t.Fatal("hostname guess resurrected")
+	}
+	f.exec(`UPDATE qdt_rustdesk_device SET checked_at=?, status=status-'attempted_at'`, now)
+	run(now.Add(time.Hour), false, 0, 0, 0)
+	run(now.Add(3*time.Hour), false, 1, 1, 0) // "nicht installiert" schon nach zwei Stunden
+
+	// Gerätelimit je Lauf; nicht antwortende Agents rücken ans Ende.
+	for i := range rustDeskReportLimit {
+		f.exec(`INSERT INTO agents_agent (id, agent_id, hostname, site_id, plat, version, last_seen, monitoring_type, overdue_email_alert, overdue_text_alert, overdue_dashboard_alert,
+ offline_time, overdue_time, check_interval, needs_reboot, choco_installed, maintenance_mode, block_policy_inheritance, default_shell, default_shell_custom, created_time, modified_time)
+ SELECT ?, ?, 'dead', site_id, plat, '2.12.0', last_seen, monitoring_type, false, false, false, 4, 30, 120, false, false, false, false, '', '', now(), now() FROM agents_agent WHERE agent_id=?`, 100+i, fmt.Sprint("dead-", i), writeVisible)
+	}
+	f.exec(`UPDATE qdt_rustdesk_device SET checked_at=checked_at-interval '48 hours'`)
+	f.exec(`UPDATE agents_agent SET last_seen=?`, now)
+	f.s.NATS.URL = "nats://127.0.0.1:1"
+	stats := map[string]any{}
+	settings, err := f.s.loadRustDeskConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.collectRustDeskReports(context.Background(), settings, now, stats)
+	if stats["reports_requested"] != rustDeskReportLimit || stats["reports_failed"] != rustDeskReportLimit || f.count("qdt_rustdesk_device", "agent_id LIKE 'dead-%'") != 0 {
+		t.Fatalf("broker failure charged to agents: %#v", stats)
+	}
+	f.exec(`INSERT INTO qdt_rustdesk_device(agent_id,status) SELECT agent_id, jsonb_build_object('attempted_at',?::text) FROM agents_agent WHERE agent_id LIKE 'dead-%'`, now.Format(time.RFC3339))
+	f.s.NATS.URL = broker
+	asked.Store(0)
+	f.s.collectRustDeskReports(context.Background(), settings, now, stats)
+	if asked.Load() != 3 {
+		t.Fatalf("%d %#v", asked.Load(), stats)
+	}
 }

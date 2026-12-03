@@ -17,16 +17,20 @@ import (
 )
 
 type rustDeskSettings struct {
-	Host           string `json:"host"`
-	Relay          string `json:"relay"`
-	API            string `json:"api"`
-	Key            string `json:"key"`
-	URL            string `json:"url"`
-	SHA256         string `json:"sha256"`
-	MacAMD64URL    string `json:"mac_amd64_url"`
-	MacAMD64SHA256 string `json:"mac_amd64_sha256"`
-	MacARM64URL    string `json:"mac_arm64_url"`
-	MacARM64SHA256 string `json:"mac_arm64_sha256"`
+	Host             string `json:"host"`
+	Relay            string `json:"relay"`
+	API              string `json:"api"`
+	Key              string `json:"key"`
+	URL              string `json:"url"`
+	SHA256           string `json:"sha256"`
+	MacAMD64URL      string `json:"mac_amd64_url"`
+	MacAMD64SHA256   string `json:"mac_amd64_sha256"`
+	MacARM64URL      string `json:"mac_arm64_url"`
+	MacARM64SHA256   string `json:"mac_arm64_sha256"`
+	LinuxAMD64URL    string `json:"linux_amd64_url"`
+	LinuxAMD64SHA256 string `json:"linux_amd64_sha256"`
+	LinuxARM64URL    string `json:"linux_arm64_url"`
+	LinuxARM64SHA256 string `json:"linux_arm64_sha256"`
 	// Geräteabgleich und Rollout über den RustDesk-API-Server (rustdesk_sync.go).
 	// Der Token ist geheim: nie an Agents senden, in GET-Antworten maskieren.
 	APIToken        string  `json:"api_token,omitempty"`
@@ -66,14 +70,15 @@ func (v rustDeskSettings) validate() error {
 		return errors.New("SHA-256 muss 64 Hexadezimalzeichen enthalten")
 	}
 
-	for _, asset := range [][2]string{{v.MacAMD64URL, v.MacAMD64SHA256}, {v.MacARM64URL, v.MacARM64SHA256}} {
+	for _, asset := range [][3]string{{v.MacAMD64URL, v.MacAMD64SHA256, "macOS-Paket eine HTTPS-DMG-Adresse"}, {v.MacARM64URL, v.MacARM64SHA256, "macOS-Paket eine HTTPS-DMG-Adresse"},
+		{v.LinuxAMD64URL, v.LinuxAMD64SHA256, "Linux-Paket eine HTTPS-DEB-Adresse"}, {v.LinuxARM64URL, v.LinuxARM64SHA256, "Linux-Paket eine HTTPS-DEB-Adresse"}} {
 		if asset[0] == "" && asset[1] == "" {
 			continue
 		}
 		u, err := url.Parse(asset[0])
 		hash, hashErr := hex.DecodeString(asset[1])
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || len(asset[0]) > 2048 || hashErr != nil || len(hash) != 32 {
-			return errors.New("Für jedes macOS-Paket eine HTTPS-DMG-Adresse ohne Zugangsdaten und den zugehörigen SHA-256 eintragen")
+			return errors.New("Für jedes " + asset[2] + " ohne Zugangsdaten und den zugehörigen SHA-256 eintragen")
 		}
 	}
 	return nil
@@ -199,6 +204,8 @@ type rustDeskHealth struct {
 	ID         string `json:"id"`
 	Version    string `json:"version"`
 	Error      string `json:"error"`
+	// Ergebnis der letzten Aktion (neuere Agents); nur Anzeige, sperrt das Verbinden nicht.
+	LastError string `json:"last_error,omitempty"`
 }
 
 var rustDeskIDPattern = regexp.MustCompile(`^[0-9]{6,16}$`)
@@ -221,10 +228,35 @@ func parseRustDeskHealth(reply any) (rustDeskHealth, error) {
 	if err = json.Unmarshal(raw, &status); err != nil {
 		return status, err
 	}
-	if (status.ID != "" && !rustDeskIDPattern.MatchString(status.ID)) || len(status.Version) > 128 || len(status.Error) > 2048 {
+	if (status.ID != "" && !rustDeskIDPattern.MatchString(status.ID)) || len(status.Version) > 128 || len(status.Error) > 2048 || len(status.LastError) > 2048 {
 		return status, errors.New("invalid RustDesk reply")
 	}
 	return status, nil
+}
+
+// storeRustDeskStatus keeps the known ID unless the agent reports a new one or
+// that RustDesk is not installed. A hostname guess yields to a reported ID.
+func (s *Server) storeRustDeskStatus(ctx context.Context, agentID string, status rustDeskHealth) error {
+	absent := !status.Installed && !status.Busy && status.Error == "" && status.LastError == ""
+	if absent {
+		status.ID = ""
+	}
+	data, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if status.ID != "" {
+			if err := tx.Exec("UPDATE qdt_rustdesk_device SET rustdesk_id=NULL,match_source=NULL WHERE rustdesk_id=? AND match_source='hostname' AND agent_id<>?", status.ID, agentID).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Exec(`INSERT INTO qdt_rustdesk_device AS d (agent_id,rustdesk_id,status,match_source,checked_at)
+ VALUES (@agent,NULLIF(@id,''),CAST(@status AS jsonb),CASE WHEN @id <> '' THEN 'agent' END,now())
+ ON CONFLICT(agent_id) DO UPDATE SET rustdesk_id=CASE WHEN @absent THEN NULL ELSE COALESCE(excluded.rustdesk_id,d.rustdesk_id) END,
+ match_source=CASE WHEN @absent THEN NULL ELSE COALESCE(excluded.match_source,d.match_source) END,status=excluded.status,checked_at=excluded.checked_at`,
+			map[string]any{"agent": agentID, "id": status.ID, "status": string(data), "absent": absent}).Error
+	})
 }
 
 func (s *Server) rustDeskAgent(c fiber.Ctx) error {
@@ -264,7 +296,7 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		if consent.Mode != "off" {
 			return fiber.NewError(409, remoteConsentBlocked)
 		}
-	case "install", "configure", "restart":
+	case "install", "update", "uninstall", "configure", "restart":
 		if !p.Can("can_send_cmd") || !p.Can("can_edit_agent") {
 			return errForbidden()
 		}
@@ -303,13 +335,7 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		return fiber.NewError(502, "Ungültige RustDesk-Antwort vom Agent")
 	}
 	if !status.Busy {
-		data, err := json.Marshal(status)
-		if err != nil {
-			return err
-		}
-		result := s.DB.WithContext(c.Context()).Exec(`INSERT INTO qdt_rustdesk_device(agent_id,rustdesk_id,status,checked_at) VALUES (?,NULLIF(?,''),?::jsonb,now())
-   ON CONFLICT(agent_id) DO UPDATE SET rustdesk_id=COALESCE(excluded.rustdesk_id,qdt_rustdesk_device.rustdesk_id),status=excluded.status,checked_at=excluded.checked_at`, id, status.ID, string(data))
-		if result.Error != nil {
+		if s.storeRustDeskStatus(c.Context(), id, status) != nil {
 			return fiber.NewError(409, "RustDesk-Gerätezuordnung konnte nicht gespeichert werden. Doppelte ID oder Datenbankfehler prüfen.")
 		}
 	}
