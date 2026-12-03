@@ -45,6 +45,16 @@ func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
 	}
+	// Without volumes the agent captures the whole system; older agents cannot.
+	if strings.HasPrefix(input.Source, "image://windows/") && len(input.Config.IncludeVolumes) == 0 {
+		status, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+		if err != nil {
+			return fiber.NewError(503, "Agent nicht erreichbar.")
+		}
+		if !backupControlSystemImage(status) {
+			return fiber.NewError(409, "Ganzes Windows-System: Der Agent benötigt ein Update und muss auf Windows laufen.")
+		}
+	}
 	raw, err := json.Marshal(input.Config)
 	if err != nil {
 		return fiber.ErrBadRequest
@@ -58,4 +68,9 @@ func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 		return fiber.NewError(409, "Image-Konfiguration wurde vom Agenten abgelehnt; Agent-Protokoll prüfen.")
 	}
 	return c.JSON(fiber.Map{"configured": true, "source": input.Source})
+}
+
+func backupControlSystemImage(status any) bool {
+	caps, ok := status.(map[string]any)
+	return ok && caps["windows_system_image"] == true
 }

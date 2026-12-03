@@ -73,3 +73,14 @@ func TestBackupControlHealthValidation(t *testing.T) {
 		t.Fatal(res.StatusCode)
 	}
 }
+
+func TestBackupControlSystemImageCapability(t *testing.T) {
+	for _, status := range []any{nil, "x", map[string]any{}, map[string]any{"windows_system_image": false}, map[string]any{"windows_system_image": "true"}} {
+		if backupControlSystemImage(status) {
+			t.Fatal("accepted", status)
+		}
+	}
+	if !backupControlSystemImage(map[string]any{"windows_system_image": true}) {
+		t.Fatal("rejected")
+	}
+}
