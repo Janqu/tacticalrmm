@@ -11,7 +11,7 @@ import (
 func (s *Server) auditBackupControl(operation string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		entry := map[string]any{"operation": operation, "state": "requested"}
-		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id"} {
+		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id", "plan_id"} {
 			value := c.Params(name)
 			if len(value) > 128 {
 				return fiber.ErrNotFound
@@ -38,6 +38,12 @@ func (s *Server) auditBackupControl(operation string) fiber.Handler {
 		entry["state"], entry["http_status"] = "response", status
 		if id, ok := c.Locals("backup_control_token").(string); ok {
 			entry["token_id"] = id
+		}
+		if id, ok := c.Locals("backup_control_plan").(string); ok {
+			entry["plan_id"] = id
+		}
+		if state, ok := c.Locals("backup_control_result").(string); ok {
+			entry["result"] = state
 		}
 		if write() != nil {
 			// The requested event remains evidence even if the response audit fails.

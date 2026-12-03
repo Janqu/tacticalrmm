@@ -91,6 +91,10 @@ func (s *Server) backupControlProfileKey(c fiber.Ctx) error {
 	if !ok || reply["error"] != nil {
 		return fiber.NewError(502, "Schlüsselverwaltung fehlgeschlagen; Agent-Protokoll prüfen.")
 	}
+	// A plan may switch the schedule on from now on. A lost write is repaired by repeating the setup.
+	if err = s.attachmentDB(c).Exec("UPDATE qdt_backup_control_plan_member SET key_ready=true WHERE site_id=? AND agent_id=? AND profile_id=?", site, profile.AgentID, id).Error; err != nil && s.Logger != nil {
+		s.Logger.Warn("backup plan key state not saved", "site_id", site, "profile_id", id)
+	}
 	return c.JSON(fiber.Map{"ok": true, "operation": input.Operation})
 }
 

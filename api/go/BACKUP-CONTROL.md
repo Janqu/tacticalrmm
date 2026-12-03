@@ -301,6 +301,30 @@ Die folgenden Pfade beziehen sich auf
 | POST | `runs/{run_id}/recovery/` | Prüf-/Restore-Auftrag mit `kind`, `agent_id`, `source_location`, `restore_path`, `paths` und `Idempotency-Key` |
 | POST | `runs/{run_id}/recovery-key/` | Vorhandenen Schlüssel für `agent_id`, `source_location` mit `password` wiederherstellen |
 
+### Schutzpläne für mehrere Geräte
+
+`migrations/096_backup_control_plan.sql` legt Pläne und Mitglieder an. Profile,
+Zeitpläne und Sicherungen bleiben im Controller des jeweiligen Standorts. Pfade
+unter `/qdt_backup/control/plans/`:
+
+| Methode | Relativer Pfad | Funktion |
+| --- | --- | --- |
+| GET / POST | (leer) | Sichtbare Pläne lesen oder Plan mit `name`, `settings` anlegen |
+| GET / PUT / DELETE | `{plan_id}/` | Lesen, mit `version` ändern, Zuordnung aufheben |
+| PUT / DELETE | `{plan_id}/members/{agent_id}/` | Gerät aufnehmen oder herausnehmen |
+| POST | `{plan_id}/members/{agent_id}/apply/` | Plan auf ein Gerät anwenden, beliebig wiederholbar |
+
+Mitglieder fremder Standorte bleiben unsichtbar (`limited: true`). Solange es sie
+gibt, sind Ändern und Löschen des Plans gesperrt. Löschen und Herausnehmen lassen
+Profile und laufende Zeitpläne unverändert.
+
+`apply/` liefert `last_state`: `done`, `key_required`, `offline`, `not_connected`,
+`agent_outdated`, `unsupported`, `busy`, `moved` oder `error`. Ohne Schlüssel bleibt
+der Zeitplan aus: erst `profiles/{profile_id}/key/`, dann `apply/` wiederholen. Als
+Nachweis gelten ein erfolgreicher Schlüsselaufruf oder eine abgeschlossene Sicherung.
+Der Profilname endet mit `[Plan xxxxxxxx]`; daran wird ein Profil nach einer verlorenen
+Antwort wiedererkannt. Die Endung im Controller nicht entfernen.
+
 Agent-Callbacks liegen unter `/qdt_backup/control/agent/`: `claim/` und
 `runs/{run_id}/renew/`, `finish/`, `data-token/`, `local-commit/`.
 `local-commit/` übermittelt `lease_token` und `manifest_sha256` (64 kleingeschriebene

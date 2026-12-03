@@ -59,15 +59,22 @@ func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.ErrBadRequest
 	}
-	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_control_image_config", "payload": map[string]string{"source": input.Source, "config": string(raw)}}, 15*time.Second)
+	if err = s.backupControlAgentImage(c, agent, input.Source, string(raw)); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"configured": true, "source": input.Source})
+}
+
+func (s *Server) backupControlAgentImage(c fiber.Ctx, agent, source, config string) error {
+	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_control_image_config", "payload": map[string]string{"source": source, "config": config}}, 15*time.Second)
 	if err != nil {
 		return fiber.NewError(503, "Agent nicht erreichbar oder nicht aktuell.")
 	}
 	result, ok := reply.(map[string]any)
-	if !ok || result["configured"] != true || result["source"] != input.Source {
+	if !ok || result["configured"] != true || result["source"] != source {
 		return fiber.NewError(409, "Image-Konfiguration wurde vom Agenten abgelehnt; Agent-Protokoll prüfen.")
 	}
-	return c.JSON(fiber.Map{"configured": true, "source": input.Source})
+	return nil
 }
 
 func backupControlSystemImage(status any) bool {

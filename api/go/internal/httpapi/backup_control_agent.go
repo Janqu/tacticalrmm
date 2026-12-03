@@ -184,6 +184,13 @@ func (s *Server) backupControlConfigureAgent(c fiber.Ctx) error {
 	if err = client.identity(c.Context()); err != nil {
 		return err
 	}
+	if err = s.backupControlConnectAgent(c, agent); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"configured": true})
+}
+
+func (s *Server) backupControlConnectAgent(c fiber.Ctx, agent string) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
 	}
@@ -199,7 +206,7 @@ func (s *Server) backupControlConfigureAgent(c fiber.Ctx) error {
 	if !ok || result["configured"] != true {
 		return fiber.NewError(409, "Agent unterstützt Backup-Control noch nicht.")
 	}
-	return c.JSON(fiber.Map{"configured": true})
+	return nil
 }
 
 func (s *Server) backupControlAgentRun(c fiber.Ctx, run backupControlRun, agent string, site int64) error {
