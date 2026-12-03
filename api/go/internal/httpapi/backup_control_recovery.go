@@ -1,0 +1,237 @@
+package httpapi
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+func (s *Server) backupControlRecoverySource(c fiber.Ctx, target, location string) (*backupControlClient, backupControlRun, error) {
+	var run backupControlRun
+	site, err := s.backupControlSite(c)
+	if err != nil {
+		return nil, run, err
+	}
+	id, err := strconv.ParseInt(c.Params("run_id"), 10, 64)
+	if err != nil || id < 1 || !backupControlAgentID.MatchString(target) {
+		return nil, run, fiber.ErrNotFound
+	}
+	if location != "online" && location != "local" {
+		return nil, run, fiber.ErrBadRequest
+	}
+	var ids []string
+	if err = s.DB.WithContext(c.Context()).Table("agents_agent").Where("site_id=?", site).Pluck("agent_id", &ids).Error; err != nil {
+		return nil, run, fiber.ErrServiceUnavailable
+	}
+	allowed := map[string]bool{}
+	for _, id := range ids {
+		allowed[id] = true
+	}
+	if !allowed[target] {
+		return nil, run, fiber.ErrNotFound
+	}
+	row, err := s.backupControlLoad(c, site)
+	if err != nil {
+		return nil, run, err
+	}
+	if !row.Enabled {
+		return nil, run, fiber.NewError(409, "Verbindung ist deaktiviert.")
+	}
+	client, err := s.backupControlClientFor(row)
+	if err != nil {
+		return nil, run, err
+	}
+	fail := func(err error) (*backupControlClient, backupControlRun, error) {
+		client.client.CloseIdleConnections()
+		return nil, run, err
+	}
+	if err = client.identity(c.Context()); err != nil {
+		return fail(err)
+	}
+	if err = client.call(c.Context(), "GET", "/v1/runs/"+strconv.FormatInt(id, 10), "", nil, &run); err != nil {
+		return fail(err)
+	}
+	if run.ID != id || !backupControlRunAllowed(run, allowed) {
+		return fail(fiber.ErrNotFound)
+	}
+	if err = backupControlRecoverySelection(run, target, location); err != nil {
+		return fail(err)
+	}
+	return client, run, nil
+}
+
+func backupControlRecoverySelection(run backupControlRun, target, location string) error {
+	if run.Task != nil || (run.Status != "uploaded" && run.Status != "local_complete" && !((run.Status == "failed" || run.Status == "canceled") && location == "local" && backupControlLocalProof(run))) {
+		return fiber.NewError(409, "Keine abgeschlossene Sicherung oder bestätigte lokale Kopie verfügbar.")
+	}
+	mode := run.ProfileSnapshot.StorageMode
+	if mode == "" {
+		mode = "online"
+	}
+	if location == "online" {
+		if run.Status != "uploaded" || (mode != "online" && mode != "local_then_online") {
+			return fiber.NewError(409, "Keine abgeschlossene Online-Sicherung verfügbar.")
+		}
+	} else if location == "local" {
+		if target != run.AgentID {
+			return fiber.NewError(400, "Lokale Sicherungen können nur auf dem ursprünglichen Agenten gelesen werden.")
+		}
+		if (mode != "local" && mode != "local_then_online") || run.ProfileSnapshot.DestinationPath == "" {
+			return fiber.NewError(409, "Keine lokale Sicherung verfügbar.")
+		}
+	} else {
+		return fiber.ErrBadRequest
+	}
+	return nil
+}
+
+func (s *Server) backupControlRecovery(c fiber.Ctx) error {
+	var input struct {
+		Kind           string   `json:"kind"`
+		AgentID        string   `json:"agent_id"`
+		SourceLocation string   `json:"source_location"`
+		RestorePath    string   `json:"restore_path"`
+		Paths          []string `json:"paths"`
+	}
+	if err := backupControlDecode(c, &input); err != nil {
+		return err
+	}
+	if input.Kind != "verify" && input.Kind != "restore" {
+		return fiber.ErrBadRequest
+	}
+	if input.Kind == "restore" && !backupControlRestorePath(input.RestorePath) {
+		return fiber.NewError(400, "Absoluter Wiederherstellungsordner erforderlich.")
+	}
+	if input.Kind == "verify" && (input.RestorePath != "" || len(input.Paths) > 0) {
+		return fiber.NewError(400, "Prüfungen benötigen keine Dateiauswahl oder Zielpfade.")
+	}
+	key := c.Get("Idempotency-Key")
+	if len(key) < 1 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
+		return fiber.NewError(400, "Idempotency-Key erforderlich (max. 128 Zeichen).")
+	}
+	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	if err != nil {
+		return err
+	}
+	defer client.client.CloseIdleConnections()
+	if s.NATS == nil {
+		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+	}
+	status, err := s.NATS.Request(c.Context(), input.AgentID, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+	if err != nil {
+		return fiber.NewError(503, "Ziel-Agent nicht erreichbar; vor der Wiederherstellung verbinden und aktualisieren.")
+	}
+	caps, ok := status.(map[string]any)
+	if !ok || caps["control_recovery_jobs"] != true || (input.SourceLocation == "local" && backupControlLocalProof(source) && caps["control_local_copy_recovery"] != true) {
+		return fiber.NewError(409, "Ziel-Agent benötigt ein Update für sichere Prüf-/Wiederherstellungsaufträge.")
+	}
+	var result backupControlRun
+	if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/recovery", key, input, &result); err != nil {
+		return err
+	}
+	if result.AgentID != input.AgentID || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || result.Task.Kind != input.Kind || result.Task.SourceRunID != source.ID || result.Task.SourceAgentID != source.AgentID || result.Task.SourceLocation != input.SourceLocation {
+		return fiber.ErrBadGateway
+	}
+	expectedHash := ""
+	if input.SourceLocation == "local" {
+		expectedHash = source.LocalManifestSHA256
+	}
+	if result.Task.SourceManifestSHA256 != expectedHash {
+		return fiber.ErrBadGateway
+	}
+	if result.Status == "queued" && s.NATS != nil {
+		if origin, e := backupControlOrigin(s.backupAPIURL(c)); e == nil {
+			_ = s.NATS.Publish(c.Context(), input.AgentID, map[string]any{"func": "backup_control", "endpoint": origin + "/qdt_backup/control/agent/"}, 5*time.Second)
+		}
+	}
+	return c.Status(202).JSON(result)
+}
+
+func (s *Server) backupControlRecoveryKey(c fiber.Ctx) error {
+	var input struct {
+		AgentID        string `json:"agent_id"`
+		SourceLocation string `json:"source_location"`
+		Password       string `json:"password"`
+	}
+	if err := backupControlDecode(c, &input); err != nil {
+		return err
+	}
+	if len(input.Password) < 12 || len(input.Password) > 1024 {
+		return fiber.ErrBadRequest
+	}
+	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	if err != nil {
+		return err
+	}
+	defer client.client.CloseIdleConnections()
+	if s.NATS == nil {
+		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+	}
+	status, err := s.NATS.Request(c.Context(), input.AgentID, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+	if err != nil {
+		return fiber.NewError(503, "Agent nicht erreichbar.")
+	}
+	caps, ok := status.(map[string]any)
+	capability := "scoped_repository_key_package"
+	if input.SourceLocation == "local" {
+		capability = "local_repository_key_package"
+	}
+	if !ok || caps["secure_transport"] != true || checkResultInt(caps["protocol"]) != 2 || caps[capability] != true {
+		return fiber.NewError(409, "Aktueller Agent mit sicherer Schlüsselverwaltung erforderlich.")
+	}
+	payload := map[string]string{"operation": "recover", "password": input.Password}
+	if input.SourceLocation == "local" {
+		payload["key_package_path"] = source.ProfileSnapshot.DestinationPath
+	} else {
+		var grant struct {
+			DataToken     string    `json:"data_token"`
+			DataURL       string    `json:"data_url"`
+			KeyPackageURL string    `json:"key_package_url"`
+			ExpiresAt     time.Time `json:"expires_at"`
+		}
+		if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/recovery-key-token", "", nil, &grant); err != nil {
+			return err
+		}
+		origin, err := backupControlOrigin(grant.DataURL)
+		if err != nil || !backupControlUUID.MatchString(source.RepoID) || grant.KeyPackageURL != origin+"/v1/repos/"+source.RepoID+"/keys/recovery" || grant.DataToken == "" || !grant.ExpiresAt.After(time.Now()) {
+			return fiber.ErrBadGateway
+		}
+		payload["key_package_url"], payload["key_package_token"] = grant.KeyPackageURL, grant.DataToken
+	}
+	reply, err := s.NATS.Request(c.Context(), input.AgentID, map[string]any{"func": "backup_key", "repo_id": source.RepoID, "payload": payload}, 30*time.Second)
+	if err != nil {
+		return fiber.NewError(503, "Schlüsselwiederherstellung nicht erreichbar.")
+	}
+	result, ok := reply.(map[string]any)
+	if !ok || result["error"] != nil {
+		return fiber.NewError(502, "Schlüsselwiederherstellung fehlgeschlagen; Agent-Protokoll prüfen.")
+	}
+	return c.JSON(fiber.Map{"ok": true, "operation": "recover"})
+}
+
+func backupControlRestorePath(path string) bool {
+	if path == "" || len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") {
+		return false
+	}
+	absolute := strings.HasPrefix(path, "/") || (len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+	if strings.HasPrefix(path, `\\`) {
+		parts := strings.Split(strings.TrimPrefix(path, `\\`), `\`)
+		absolute = len(parts) >= 2 && parts[0] != "" && parts[0] != "?" && parts[0] != "." && parts[1] != ""
+	}
+	if !absolute {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func backupControlLocalProof(run backupControlRun) bool {
+	mode := run.ProfileSnapshot.StorageMode
+	return run.Task == nil && (mode == "local" || mode == "local_then_online") && run.ProfileSnapshot.DestinationPath != "" && backupBlobPattern.MatchString(run.LocalManifestSHA256)
+}

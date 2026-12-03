@@ -142,6 +142,7 @@ func run(logger *slog.Logger) error {
 	scriptConfig.AgentAPIURL = os.Getenv("AGENT_API_URL")
 	scriptConfig.AgentArtifactBaseURL = os.Getenv("AGENT_ARTIFACT_BASE_URL")
 	scriptConfig.InventoryAttachmentKeyFile = os.Getenv("QDT_INVENTORY_ATTACHMENT_KEY_FILE")
+	scriptConfig.BackupControlKeyFile = os.Getenv("QDT_BACKUP_CONTROL_KEY_FILE")
 	scriptConfig.Android, err = httpapi.NewAndroidClient(os.Getenv("QDT_ANDROID_CREDENTIALS_FILE"))
 	if err != nil {
 		return errConfiguration

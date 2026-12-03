@@ -106,6 +106,7 @@ services:
       - ./api/go/migrations/091_rustdesk_oidc.sql:/docker-entrypoint-initdb.d/091_rustdesk_oidc.sql:ro
       - ./api/go/migrations/092_service_desk_closed_at.sql:/docker-entrypoint-initdb.d/092_service_desk_closed_at.sql:ro
       - ./api/go/migrations/093_remote_consent.sql:/docker-entrypoint-initdb.d/093_remote_consent.sql:ro
+      - ./api/go/migrations/094_backup_control.sql:/docker-entrypoint-initdb.d/094_backup_control.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

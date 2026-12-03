@@ -29,6 +29,7 @@ type Server struct {
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
+	BackupControlKeyFile       string
 	PushDeliveriesEnabled      bool
 	PushSender                 *PushSender
 	MatrixDeliveriesEnabled    bool
@@ -72,6 +73,7 @@ type Config struct {
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
+	BackupControlKeyFile       string
 	PushDeliveriesEnabled      bool
 	PushSender                 *PushSender
 	MatrixDeliveriesEnabled    bool
@@ -113,6 +115,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.Android = config.Android
 	s.AndroidSettings = config.AndroidSettings
 	s.InventoryAttachmentKeyFile = config.InventoryAttachmentKeyFile
+	s.BackupControlKeyFile = config.BackupControlKeyFile
 	s.PushDeliveriesEnabled = config.PushDeliveriesEnabled
 	s.PushSender = config.PushSender
 	s.MatrixDeliveriesEnabled = config.MatrixDeliveriesEnabled
@@ -222,6 +225,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerInventoryAttachments(app)
 	s.registerInventoryFloorplans(app)
 	s.registerBackupRoutes(app)
+	s.registerBackupControl(app)
 	s.registerAlertChannelOptions(app)
 	s.registerMatrixTestMessage(app)
 	s.registerAlertChannelsMatrix(app)
