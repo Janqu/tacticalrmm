@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,6 +19,16 @@ import (
 
 const serviceMicrosoftOAuthCallback = "/service_desk/microsoft/oauth/callback/"
 
+var microsoftErrorCode = regexp.MustCompile(`AADSTS[0-9]{4,9}`)
+
+// Only Microsoft's numeric error code leaves the server; descriptions can contain account data.
+func microsoftOAuthFailure(kind, detail string) string {
+	if code := microsoftErrorCode.FindString(detail); code != "" {
+		return kind + "&code=" + code
+	}
+	return kind
+}
+
 type serviceMicrosoftOAuthState struct {
 	state, verifier, origin string
 	version                 int64
@@ -26,7 +37,7 @@ type serviceMicrosoftOAuthState struct {
 
 func serviceMicrosoftOAuthConfig(doc serviceDeskDocument) (*oauth2.Config, error) {
 	base, err := url.Parse(strings.TrimRight(os.Getenv("AGENT_API_URL"), "/"))
-	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Path != "" || !validMicrosoftID(doc.TenantID) || !validMicrosoftID(doc.ClientID) || doc.ClientSecret == "" {
+	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Path != "" || !microsoftTenant.MatchString(doc.TenantID) || !validMicrosoftID(doc.ClientID) || doc.ClientSecret == "" {
 		return nil, errors.New("Microsoft OAuth application or public API address is incomplete")
 	}
 	return &oauth2.Config{
@@ -77,7 +88,7 @@ func (s *Server) serviceMicrosoftOAuthStart(c fiber.Ctx) error {
 	s.microsoftSetup.mu.Lock()
 	s.microsoftSetup.oauth = state
 	s.microsoftSetup.mu.Unlock()
-	return c.JSON(fiber.Map{"auth_url": config.AuthCodeURL(state.state, oauth2.S256ChallengeOption(state.verifier)), "callback_url": config.RedirectURL})
+	return c.JSON(fiber.Map{"auth_url": config.AuthCodeURL(state.state, oauth2.S256ChallengeOption(state.verifier), oauth2.SetAuthURLParam("prompt", "select_account")), "callback_url": config.RedirectURL})
 }
 
 func (s *Server) serviceMicrosoftOAuthCallback(c fiber.Ctx) error {
@@ -93,7 +104,7 @@ func (s *Server) serviceMicrosoftOAuthCallback(c fiber.Ctx) error {
 	m.mu.Unlock()
 	redirect := state.origin + "/tickets/settings?microsoft_oauth="
 	if c.Query("error") != "" || c.Query("code") == "" {
-		return c.Redirect().To(redirect + "denied")
+		return c.Redirect().To(redirect + microsoftOAuthFailure("denied", c.Query("error_description")))
 	}
 	doc, _, err := s.ServiceDesk.Settings.current()
 	if err != nil || doc.Version != state.version || doc.MailProvider != "microsoft_oauth" {
@@ -106,7 +117,10 @@ func (s *Server) serviceMicrosoftOAuthCallback(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	token, err := config.Exchange(ctx, c.Query("code"), oauth2.VerifierOption(state.verifier))
-	if err != nil || token.RefreshToken == "" {
+	if err != nil {
+		return c.Redirect().To(redirect + microsoftOAuthFailure("exchange", err.Error()))
+	}
+	if token.RefreshToken == "" {
 		return c.Redirect().To(redirect + "exchange")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://graph.microsoft.com/v1.0/users/"+url.PathEscape(doc.Mailbox)+"/mailFolders/inbox?$select=id", nil)
