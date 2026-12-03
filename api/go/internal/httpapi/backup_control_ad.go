@@ -191,7 +191,7 @@ func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 		return fiber.NewError(400, "Zur Bestätigung den vollständigen Domänennamen eingeben.")
 	}
 	agent := c.Params("agent_id")
-	client, source, err := s.backupControlRecoverySource(c, agent, input.SourceLocation)
+	client, _, source, err := s.backupControlRecoverySource(c, agent, input.SourceLocation)
 	if err != nil {
 		return err
 	}
