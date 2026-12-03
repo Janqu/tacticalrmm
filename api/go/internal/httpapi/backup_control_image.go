@@ -8,6 +8,19 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
+const backupLinuxSystem = "image://linux/system"
+
+// backupControlSystemCapability names the agent feature a whole-machine source needs.
+func backupControlSystemCapability(source string, allVolumes bool) string {
+	switch {
+	case source == backupLinuxSystem:
+		return "linux_system_image"
+	case strings.HasPrefix(source, "image://windows/") && allVolumes:
+		return "windows_system_image"
+	}
+	return ""
+}
+
 func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 	site, err := s.backupControlSite(c)
 	if err != nil {
@@ -39,20 +52,20 @@ func (s *Server) backupControlImageConfig(c fiber.Ctx) error {
 	if err = backupControlDecode(c, &input); err != nil {
 		return err
 	}
-	if len(input.Source) > 1024 || strings.ContainsAny(input.Source, "\x00\r\n") || (!strings.HasPrefix(input.Source, "image://windows/") && !strings.HasPrefix(input.Source, "image://lvm/") && !strings.HasPrefix(input.Source, "zfs://")) {
+	if len(input.Source) > 1024 || strings.ContainsAny(input.Source, "\x00\r\n") || (!strings.HasPrefix(input.Source, "image://windows/") && !strings.HasPrefix(input.Source, "image://lvm/") && input.Source != backupLinuxSystem && !strings.HasPrefix(input.Source, "zfs://")) {
 		return fiber.ErrBadRequest
 	}
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
 	}
 	// Without volumes the agent captures the whole system; older agents cannot.
-	if strings.HasPrefix(input.Source, "image://windows/") && len(input.Config.IncludeVolumes) == 0 {
+	if name := backupControlSystemCapability(input.Source, len(input.Config.IncludeVolumes) == 0); name != "" {
 		status, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key_status"}, 5*time.Second)
 		if err != nil {
 			return fiber.NewError(503, "Agent nicht erreichbar.")
 		}
-		if !backupControlSystemImage(status) {
-			return fiber.NewError(409, "Ganzes Windows-System: Der Agent benötigt ein Update und muss auf Windows laufen.")
+		if caps, ok := status.(map[string]any); !ok || caps[name] != true {
+			return fiber.NewError(409, "Komplette Maschine: Der Agent benötigt ein Update oder unterstützt dieses System nicht.")
 		}
 	}
 	raw, err := json.Marshal(input.Config)
@@ -75,9 +88,4 @@ func (s *Server) backupControlAgentImage(c fiber.Ctx, agent, source, config stri
 		return fiber.NewError(409, "Image-Konfiguration wurde vom Agenten abgelehnt; Agent-Protokoll prüfen.")
 	}
 	return nil
-}
-
-func backupControlSystemImage(status any) bool {
-	caps, ok := status.(map[string]any)
-	return ok && caps["windows_system_image"] == true
 }

@@ -75,12 +75,13 @@ func TestBackupControlHealthValidation(t *testing.T) {
 }
 
 func TestBackupControlSystemImageCapability(t *testing.T) {
-	for _, status := range []any{nil, "x", map[string]any{}, map[string]any{"windows_system_image": false}, map[string]any{"windows_system_image": "true"}} {
-		if backupControlSystemImage(status) {
-			t.Fatal("accepted", status)
+	for _, tc := range []struct {
+		source string
+		all    bool
+		want   string
+	}{{"image://windows/system", true, "windows_system_image"}, {"image://windows/vol-C", false, ""}, {"image://linux/system", true, "linux_system_image"}, {"image://lvm/a", true, ""}} {
+		if got := backupControlSystemCapability(tc.source, tc.all); got != tc.want {
+			t.Fatal(tc.source, got)
 		}
-	}
-	if !backupControlSystemImage(map[string]any{"windows_system_image": true}) {
-		t.Fatal("rejected")
 	}
 }

@@ -324,6 +324,7 @@ func backupPlanMarker(id string) string { return " [Plan " + id[:8] + "]" }
 // once its agents report the capability.
 var backupPlanSystemImages = map[string]struct{ source, capability string }{
 	"windows": {"image://windows/system", "windows_system_image"},
+	"linux":   {backupLinuxSystem, "linux_system_image"},
 }
 
 var (

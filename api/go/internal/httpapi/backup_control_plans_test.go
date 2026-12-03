@@ -52,7 +52,10 @@ func TestBackupControlPlanSettings(t *testing.T) {
 	if paths, err := p.pathsFor("windows"); err != nil || paths[0] != "image://windows/system" {
 		t.Fatal(paths, err)
 	}
-	if _, err := p.pathsFor("linux"); err == nil || !strings.Contains(err.Error(), "für dieses System noch nicht verfügbar") {
+	if paths, err := p.pathsFor("linux"); err != nil || paths[0] != "image://linux/system" {
+		t.Fatal(paths, err)
+	}
+	if _, err := p.pathsFor("darwin"); err == nil || !strings.Contains(err.Error(), "für dieses System noch nicht verfügbar") {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{{`"/srv/daten"`, `"relative"`}, {`"/srv/daten"`, `"image://windows/system"`}, {`"/srv/daten"`, `"\\\\nas\\x"`}, {`"online"`, `"local"`}, {`"weekdays":[5,1]`, `"weekdays":[8]`}, {`"17:30"`, `"25:00"`}, {`Europe/Berlin`, `Local`}, {`604800`, `60`}, {`"versions":30`, `"versions":0`}, {`"upload_concurrency":2`, `"upload_concurrency":9`}, {`"*.tmp"`, `"a\nb"`}} {
