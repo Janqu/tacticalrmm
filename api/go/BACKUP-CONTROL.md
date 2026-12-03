@@ -226,6 +226,25 @@ Die vorhandenen Legacy-Profile werden nicht automatisch migriert. Vor einem
 späteren Umstieg doppelte Zeitpläne vermeiden und einen vollständigen Restore-Test
 durchführen. Der neue Dialog ersetzt die bisherigen Backup-Funktionen nicht.
 
+### Datenbanken (Applikations-Backup)
+
+Benötigt Migration `099_backup_control_database.sql` und einen Agenten mit der
+Fähigkeit `database_sources`. Der Controller bleibt unverändert.
+
+- Einrichten, Testen und Entfernen: `can_manage_sites` und `can_restore_backups`.
+  Das Kennwort läuft einmal über den verifizierten TLS-Kanal zum Gerät und liegt nur
+  dort in `backup/databases.json` (0600, unter Windows zusätzlich DPAPI). RMM,
+  Controller, Audit und Protokolle enthalten es nicht.
+- Wiederherstellen: `can_restore_backups`. Der Auftrag liegt in
+  `qdt_backup_database_restore`; der Controller sieht nur einen Markierungspfad. Der
+  Agent erhält die Angaben ausschließlich vom RMM, gebunden an einen Lauf.
+- Standard ist eine Kopie unter neuem Namen. Überschreiben verlangt den eingegebenen
+  Datenbanknamen und `"allow_restore": true` der Instanz in `databases.json`; nur ein
+  lokaler Administrator kann das setzen. `false` verbietet jede Wiederherstellung.
+- Protokollsicherungen (SQL Server) laufen mit jedem Lauf des Plans, Vollsicherungen
+  im eingestellten Abstand. Ein anderes Programm darf die Protokolle nicht sichern.
+- `native-sources.json` gilt weiter für Quellen, die nicht in `databases.json` stehen.
+
 ## Sicherung prüfen und Dateien wiederherstellen
 
 Auf abgeschlossenen Sicherungsaufträgen erscheinen **Prüfen** und

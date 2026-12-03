@@ -17,7 +17,7 @@ import (
 )
 
 type backupControlPlanSettings struct {
-	SourceKind        string              `json:"source_kind"` // machine or files
+	SourceKind        string              `json:"source_kind"` // machine, databases or files
 	Paths             []string            `json:"paths"`
 	Excludes          []string            `json:"excludes"`
 	VSSMode           string              `json:"vss_mode"`
@@ -345,6 +345,9 @@ func (p backupControlPlanSettings) pathsFor(plat string) ([]string, error) {
 		return []string{image.source}, nil
 	}
 	paths := []string{}
+	if p.SourceKind == "databases" {
+		return paths, nil // the device knows them
+	}
 	for _, path := range p.Paths {
 		if strings.HasPrefix(path, "/") != (plat == "windows") {
 			paths = append(paths, path)
@@ -370,8 +373,8 @@ func (p *backupControlPlanSettings) normalize() error {
 		return bad("Ungültiger VSS-Modus.")
 	}
 	switch p.SourceKind {
-	case "machine":
-		// A whole machine never carries file options.
+	case "machine", "databases":
+		// Neither carries file options.
 		p.Paths, p.Excludes, p.VSSMode = []string{}, []string{}, "off"
 	case "files":
 		if len(p.Paths) < 1 || len(p.Paths) > 100 {
@@ -398,7 +401,7 @@ func (p *backupControlPlanSettings) normalize() error {
 		return bad("0 bis 16 parallele Uploads.")
 	}
 	p.UploadConcurrency = min(p.UploadConcurrency, 8) // up to 16 travels in the options
-	if !p.Options.valid() || p.SourceKind == "machine" && p.Options != nil && len(p.Options.Includes) > 0 {
+	if !p.Options.valid() || p.SourceKind != "files" && p.Options != nil && len(p.Options.Includes) > 0 {
 		return bad("Ungültige Sicherungsoptionen.")
 	}
 	r := &p.Retention

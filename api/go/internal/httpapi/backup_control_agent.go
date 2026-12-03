@@ -170,6 +170,23 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	if err = s.backupControlAgentRun(c, run, agent.AgentID, agent.SiteID); err != nil {
 		return err
 	}
+	if action == "finish" && run.Task != nil && backupDatabaseMarker.MatchString(run.Task.RestorePath) {
+		if err = backupDatabaseFinished(s.attachmentDB(c), agent.SiteID, agent.AgentID, run.ID); err != nil {
+			return fiber.ErrServiceUnavailable // the agent reports again
+		}
+	}
+	if action == "claim" {
+		restore, err := backupDatabaseClaim(s.attachmentDB(c), agent.SiteID, agent.AgentID, run)
+		if err != nil {
+			return fiber.ErrServiceUnavailable
+		}
+		if restore != nil {
+			return c.JSON(struct {
+				backupControlRun
+				Database *backupDatabaseInstruction `json:"rmm_database_restore"`
+			}{run, restore})
+		}
+	}
 	// Decoding into our own type dropped whatever else the controller answered.
 	if scripts := s.backupControlClaimHooks(s.attachmentDB(c), hooks, *user.AgentID, run); scripts != nil {
 		return c.JSON(struct {
