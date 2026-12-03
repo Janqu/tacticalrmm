@@ -45,6 +45,8 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	s.registerBackupControlRescue(app, base)
 	s.registerBackupControlHealth(app, base)
 	s.registerBackupControlPlans(app)
+	s.registerBackupControlAdmin(app, base)
+	s.registerBackupControlKeys(app, base)
 	app.Post(base+"runs/:run_id/recovery/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery"), s.backupControlRecovery)
 	app.Post(base+"runs/:run_id/recovery-key/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("recovery-key"), s.backupControlRecoveryKey)
 	app.Post(base+"agents/:agent_id/image-config/", s.authenticate, require("can_manage_sites"), s.auditBackupControl("image-config"), s.backupControlImageConfig)
@@ -374,12 +376,9 @@ func (s *Server) backupControlTest(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	client, err := s.backupControlClientFor(row)
+	err = s.backupControlIdentityTest(c, row)
+	s.backupControlRecordTest(c, row, err)
 	if err != nil {
-		return err
-	}
-	defer client.client.CloseIdleConnections()
-	if err = client.identity(c.Context()); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"ok": true, "tenant": row.Tenant, "role": "operator"})

@@ -11,7 +11,7 @@ import (
 func (s *Server) auditBackupControl(operation string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		entry := map[string]any{"operation": operation, "state": "requested"}
-		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id", "plan_id"} {
+		for _, name := range []string{"site_id", "profile_id", "run_id", "agent_id", "token_id", "plan_id", "version"} {
 			value := c.Params(name)
 			if len(value) > 128 {
 				return fiber.ErrNotFound

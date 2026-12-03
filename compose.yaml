@@ -107,7 +107,9 @@ services:
       - ./api/go/migrations/092_service_desk_closed_at.sql:/docker-entrypoint-initdb.d/092_service_desk_closed_at.sql:ro
       - ./api/go/migrations/093_remote_consent.sql:/docker-entrypoint-initdb.d/093_remote_consent.sql:ro
       - ./api/go/migrations/094_backup_control.sql:/docker-entrypoint-initdb.d/094_backup_control.sql:ro
+      - ./api/go/migrations/095_backup_rmm_lock.sql:/docker-entrypoint-initdb.d/095_backup_rmm_lock.sql:ro
       - ./api/go/migrations/096_backup_control_plan.sql:/docker-entrypoint-initdb.d/096_backup_control_plan.sql:ro
+      - ./api/go/migrations/097_backup_control_admin.sql:/docker-entrypoint-initdb.d/097_backup_control_admin.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
