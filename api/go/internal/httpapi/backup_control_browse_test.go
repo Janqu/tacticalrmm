@@ -89,6 +89,8 @@ type browseTest struct {
 	recovered []map[string]any
 	claim     backupControlRun
 	finished  map[string]any
+	// What a controller answers to the end of run 9.
+	finishReply backupControlRun
 	// What a controller makes of an order.
 	recoveredAs func(*backupControlRecoveryTask)
 }
@@ -131,7 +133,7 @@ func newBrowseTest(t *testing.T) *browseTest {
 		case "/v1/operator/agents/agent-one/runs/9/finish":
 			x.finished = map[string]any{}
 			json.NewDecoder(r.Body).Decode(&x.finished)
-			io.WriteString(w, `{}`)
+			json.NewEncoder(w).Encode(x.finishReply)
 		case "/v1/runs/9":
 			json.NewEncoder(w).Encode(x.claim)
 		case "/v1/runs/9/cancel":

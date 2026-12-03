@@ -208,6 +208,20 @@ func (s *Server) backupControlScriptGuard(c fiber.Ctx, db *gorm.DB, site int64, 
 	return nil
 }
 
+// backupControlDeviceScriptGuard is for settings of a device that decide what runs with
+// scripts there back up, whichever profile that is.
+func (s *Server) backupControlDeviceScriptGuard(c fiber.Ctx, db *gorm.DB, agent string) error {
+	site, err := s.backupControlSite(c)
+	if err != nil {
+		return err
+	}
+	var profiles []string
+	if err = db.Table("qdt_backup_control_hook").Where("site_id=? AND agent_id=?", site, agent).Pluck("profile_id", &profiles).Error; err != nil {
+		return fiber.NewError(503, "Skripte nicht verfügbar.")
+	}
+	return s.backupControlScriptGuard(c, db, site, profiles...)
+}
+
 // backupControlHooksMayNotMove: scripts were chosen for one device.
 func backupControlHooksMayNotMove(db *gorm.DB, site int64, profile string) error {
 	var n int64

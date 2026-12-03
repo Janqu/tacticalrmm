@@ -154,6 +154,26 @@ func (j *backupPlanJob) run(row backupControlConnection) error {
 			return backupPlanAgentProblem(err, "error")
 		}
 	}
+	var problems []string
+	if set.SourceKind == "databases" {
+		var old []string
+		if profile != nil {
+			old = profile.Paths
+		}
+		if paths, problems, err = s.backupPlanDatabases(j.c, m.AgentID, old); err != nil {
+			var coded *backupControlError
+			if errors.As(err, &coded) && coded.Code == "agent_outdated" {
+				return backupPlanProblem{coded.Code, err.Error()}
+			}
+			return backupPlanAgentProblem(err, "error")
+		}
+		if len(paths) == 0 {
+			if len(problems) == 0 {
+				return backupPlanProblem{"unsupported", "Auf dem Gerät wurde keine Datenbank-Instanz gefunden."}
+			}
+			return backupPlanProblem{"error", backupPlanProblems(problems)}
+		}
+	}
 	if profile, err = j.save(row, profile, paths); err != nil {
 		return err
 	}
@@ -187,7 +207,17 @@ func (j *backupPlanJob) run(row backupControlConnection) error {
 	if retention.ProfileID != profile.ID || verify.ProfileID != profile.ID {
 		return fiber.ErrBadGateway
 	}
-	return j.schedule(base, set.Enabled)
+	if err = j.schedule(base, set.Enabled); err != nil || len(problems) == 0 {
+		return err
+	}
+	return backupPlanProblem{"incomplete", "Der Plan ist aktiv, aber nicht für alle Instanzen. " + backupPlanProblems(problems)}
+}
+
+func backupPlanProblems(problems []string) string {
+	if len(problems) > 10 {
+		problems = append(problems[:10:10], "weitere Instanzen")
+	}
+	return strings.Join(problems, " ")
 }
 
 // find returns this member's profile, or nil when it certainly does not exist.

@@ -172,13 +172,33 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	if err = s.backupControlAgentRun(c, run, agent.AgentID, agent.SiteID); err != nil {
 		return err
 	}
+	if action == "finish" && run.Task != nil && backupDatabaseMarker.MatchString(run.Task.RestorePath) {
+		if err = backupDatabaseFinished(s.attachmentDB(c), agent.SiteID, agent.AgentID, run.ID); err != nil {
+			return fiber.ErrServiceUnavailable // the agent reports again
+		}
+	}
 	if action == "claim" && run.Status == "running" {
 		reason, err := backupControlVet(s.attachmentDB(c), row, run, hooks, lease)
 		if err != nil {
 			return fiber.NewError(503, "Auftragsprüfung nicht verfügbar.")
 		}
+		var restore *backupDatabaseInstruction
+		if reason == "" && run.Task != nil && backupDatabaseMarker.MatchString(run.Task.RestorePath) {
+			if restore, err = backupDatabaseClaim(s.attachmentDB(c), agent.SiteID, agent.AgentID, run); err != nil {
+				return fiber.NewError(503, "Auftragsprüfung nicht verfügbar.")
+			}
+			if restore == nil { // the marker alone orders nothing
+				reason = backupControlUnordered
+			}
+		}
 		if reason != "" {
 			return s.backupControlRefuse(c.Context(), client, run, agent.AgentID, lease, reason)
+		}
+		if restore != nil {
+			return c.JSON(struct {
+				backupControlRun
+				Database *backupDatabaseInstruction `json:"rmm_database_restore"`
+			}{run, restore})
 		}
 	}
 	// Decoding into our own type dropped whatever else the controller answered.

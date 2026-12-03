@@ -151,35 +151,44 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if input.SourceLocation == "local" {
 		ordered.Task.SourceManifestSHA256 = source.LocalManifestSHA256
 	}
-	db := s.attachmentDB(c)
-	order, err := backupControlOrderTask(db, row, ordered, principal(c).User.Username)
+	result, err := s.backupControlQueueRecovery(c, client, row, key, input, ordered)
 	if err != nil {
-		return fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
-	}
-	var result backupControlRun
-	if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/recovery", key, input, &result); err != nil {
-		if backupControlRefused(err) {
-			_ = backupControlDropTask(db, order)
-		}
 		var refused *fiber.Error
 		if original && errors.As(err, &refused) && refused.Code == 400 {
 			return fiber.NewError(409, "Dieser Controller unterstützt die Wiederherstellung am ursprünglichen Ort noch nicht.")
 		}
 		return err
 	}
-	if result.ID < 1 || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || backupControlTaskDigest(result) != backupControlTaskDigest(ordered) {
+	return c.Status(202).JSON(result)
+}
+
+// backupControlQueueRecovery notes the order before the controller hears of it, and
+// accepts only an answer that says the same.
+func (s *Server) backupControlQueueRecovery(c fiber.Ctx, client *backupControlClient, row backupControlConnection, key string, input any, ordered backupControlRun) (result backupControlRun, err error) {
+	db := s.attachmentDB(c)
+	order, err := backupControlOrderTask(db, row, ordered, principal(c).User.Username)
+	if err != nil {
+		return result, fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
+	}
+	if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(ordered.Task.SourceRunID, 10)+"/recovery", key, input, &result); err != nil {
+		if backupControlRefused(err) {
+			_ = backupControlDropTask(db, order)
+		}
+		return result, err
+	}
+	if result.ID < 1 || result.ProfileSnapshot.AgentID != ordered.AgentID || result.Task == nil || backupControlTaskDigest(result) != backupControlTaskDigest(ordered) {
 		_ = backupControlDropTask(db, order)
-		return fiber.ErrBadGateway
+		return result, fiber.ErrBadGateway
 	}
 	if err = backupControlBindTask(db, row, order, result.ID); err != nil {
-		return fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
+		return result, fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
 	}
 	if result.Status == "queued" && s.NATS != nil {
 		if origin, e := backupControlOrigin(s.backupAPIURL(c)); e == nil {
-			_ = s.NATS.Publish(c.Context(), input.AgentID, map[string]any{"func": "backup_control", "endpoint": origin + "/qdt_backup/control/agent/"}, 5*time.Second)
+			_ = s.NATS.Publish(c.Context(), ordered.AgentID, map[string]any{"func": "backup_control", "endpoint": origin + "/qdt_backup/control/agent/"}, 5*time.Second)
 		}
 	}
-	return c.Status(202).JSON(result)
+	return result, nil
 }
 
 func (s *Server) backupControlRecoveryKey(c fiber.Ctx) error {
@@ -245,7 +254,8 @@ func (s *Server) backupControlRecoveryKey(c fiber.Ctx) error {
 }
 
 func backupControlRestorePath(path string) bool {
-	if path == "" || len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") {
+	// Such a path orders a database restore, which has its own checks.
+	if path == "" || backupDatabaseMarker.MatchString(path) || len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") {
 		return false
 	}
 	absolute := strings.HasPrefix(path, "/") || (len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))

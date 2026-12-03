@@ -112,6 +112,7 @@ services:
       - ./api/go/migrations/097_backup_control_admin.sql:/docker-entrypoint-initdb.d/097_backup_control_admin.sql:ro
       - ./api/go/migrations/098_backup_control_notify.sql:/docker-entrypoint-initdb.d/098_backup_control_notify.sql:ro
       - ./api/go/migrations/099_backup_control_approval.sql:/docker-entrypoint-initdb.d/099_backup_control_approval.sql:ro
+      - ./api/go/migrations/100_backup_control_database.sql:/docker-entrypoint-initdb.d/100_backup_control_database.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

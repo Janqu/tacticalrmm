@@ -214,50 +214,8 @@ func (s *Server) backupControlBrowse(c fiber.Ctx) error {
 		return err
 	}
 	defer client.client.CloseIdleConnections()
-	if location == "online" && source.PrunedAt != nil {
-		return backupControlBrowseError(c, "removed")
-	}
-	if s.NATS == nil {
-		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
-	}
-	status, err := s.NATS.Request(c.Context(), target, map[string]any{"func": "backup_key_status"}, 5*time.Second)
-	if err != nil {
-		return backupControlBrowseError(c, "agent_offline")
-	}
-	caps, ok := status.(map[string]any)
-	if !ok || caps["control_browse"] != true {
-		return backupControlBrowseError(c, "agent_outdated")
-	}
-	if caps["secure_transport"] != true {
-		return backupControlBrowseError(c, "insecure")
-	}
-	var grant struct {
-		RepoID    string    `json:"repo_id"`
-		DataToken string    `json:"data_token"`
-		DataURL   string    `json:"data_url"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/browse-grant", "", map[string]string{"agent_id": target, "source_location": location}, &grant)
-	if err != nil {
-		var refused *fiber.Error
-		if errors.As(err, &refused) && refused.Code == 404 {
-			return backupControlBrowseError(c, "controller_outdated") // the run itself was just read
-		}
-		if errors.As(err, &refused) && refused.Code == 409 {
-			return backupControlBrowseError(c, "unavailable")
-		}
+	if answered, err := s.backupControlBrowsePayload(c, client, source, target, location, "control_browse", payload); answered || err != nil {
 		return err
-	}
-	if grant.RepoID != source.RepoID || !backupControlUUID.MatchString(source.RepoID) {
-		return fiber.ErrBadGateway
-	}
-	if location == "online" {
-		if _, err = backupControlOrigin(grant.DataURL); err != nil || !grant.ExpiresAt.After(time.Now()) || !backupControlReadOnly(grant.DataToken, source) {
-			return fiber.ErrBadGateway
-		}
-		payload["data_token"], payload["data_url"], payload["expires_at"] = grant.DataToken, grant.DataURL, grant.ExpiresAt.UTC().Format(time.RFC3339)
-	} else {
-		payload["destination_path"], payload["manifest_sha256"] = source.ProfileSnapshot.DestinationPath, source.LocalManifestSHA256
 	}
 	// Longer than the agent waits for its own index.
 	reply, err := s.NATS.Request(c.Context(), target, map[string]any{"func": "backup_control_browse", "repo_id": source.RepoID, "id": source.ID, "payload": payload}, 50*time.Second)
@@ -285,6 +243,57 @@ func (s *Server) backupControlBrowse(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{"entries": out.Entries, "truncated": out.Truncated})
 	}
 	return c.JSON(fiber.Map{"entries": out.Entries, "next_cursor": out.NextCursor})
+}
+
+// backupControlBrowsePayload adds what a device needs to read a run. answered: the
+// problem has been sent as an answer.
+func (s *Server) backupControlBrowsePayload(c fiber.Ctx, client *backupControlClient, source backupControlRun, target, location, capability string, payload map[string]string) (answered bool, err error) {
+	if location == "online" && source.PrunedAt != nil {
+		return true, backupControlBrowseError(c, "removed")
+	}
+	if s.NATS == nil {
+		return false, fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+	}
+	status, err := s.NATS.Request(c.Context(), target, map[string]any{"func": "backup_key_status"}, 5*time.Second)
+	if err != nil {
+		return true, backupControlBrowseError(c, "agent_offline")
+	}
+	caps, ok := status.(map[string]any)
+	if !ok || caps[capability] != true {
+		return true, backupControlBrowseError(c, "agent_outdated")
+	}
+	if caps["secure_transport"] != true {
+		return true, backupControlBrowseError(c, "insecure")
+	}
+	var grant struct {
+		RepoID    string    `json:"repo_id"`
+		DataToken string    `json:"data_token"`
+		DataURL   string    `json:"data_url"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/browse-grant", "", map[string]string{"agent_id": target, "source_location": location}, &grant)
+	if err != nil {
+		var refused *fiber.Error
+		if errors.As(err, &refused) && refused.Code == 404 {
+			return true, backupControlBrowseError(c, "controller_outdated") // the run itself was just read
+		}
+		if errors.As(err, &refused) && refused.Code == 409 {
+			return true, backupControlBrowseError(c, "unavailable")
+		}
+		return false, err
+	}
+	if grant.RepoID != source.RepoID || !backupControlUUID.MatchString(source.RepoID) {
+		return false, fiber.ErrBadGateway
+	}
+	if location == "online" {
+		if _, err = backupControlOrigin(grant.DataURL); err != nil || !grant.ExpiresAt.After(time.Now()) || !backupControlReadOnly(grant.DataToken, source) {
+			return false, fiber.ErrBadGateway
+		}
+		payload["data_token"], payload["data_url"], payload["expires_at"] = grant.DataToken, grant.DataURL, grant.ExpiresAt.UTC().Format(time.RFC3339)
+	} else {
+		payload["destination_path"], payload["manifest_sha256"] = source.ProfileSnapshot.DestinationPath, source.LocalManifestSHA256
+	}
+	return false, nil
 }
 
 // The data server verifies the signature; here only the scope is checked.
