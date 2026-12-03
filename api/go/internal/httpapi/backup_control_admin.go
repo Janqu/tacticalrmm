@@ -140,7 +140,7 @@ func (s *Server) backupControlAdminPut(c fiber.Ctx) error {
 		return loadErr
 	}
 	if old.Version != input.Version {
-		return fiber.NewError(409, "Controller-Einstellung wurde geändert; bitte neu laden.")
+		return backupControlProblem(409, "version_conflict", "Controller-Einstellung wurde geändert; bitte neu laden.")
 	}
 	row := backupControlAdmin{ID: 1, BaseURL: origin, CAPEM: input.CAPEM, Instance: old.Instance, Version: input.Version + 1, TokenSet: true}
 	if input.Token == "" {
@@ -169,7 +169,7 @@ func (s *Server) backupControlAdminPut(c fiber.Ctx) error {
 		result = db.Where("id=1 AND version=?", input.Version).Select("base_url", "token_cipher", "ca_pem", "version").Updates(&row)
 	}
 	if result.Error != nil || result.RowsAffected != 1 {
-		return fiber.NewError(409, "Controller-Einstellung wurde geändert; bitte neu laden.")
+		return backupControlProblem(409, "version_conflict", "Controller-Einstellung wurde geändert; bitte neu laden.")
 	}
 	return c.JSON(row)
 }
@@ -523,7 +523,7 @@ func (s *Server) backupControlRotate(c fiber.Ctx) error {
 		return err
 	}
 	if !row.Enabled {
-		return fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	warning, err := s.backupControlReissue(c, admin, client, row, meta, true)
 	if err != nil {
@@ -538,7 +538,7 @@ func (s *Server) backupControlSwitch(c fiber.Ctx, row backupControlConnection, e
 		return row, fiber.NewError(503, "Verbindung nicht verfügbar.")
 	}
 	if result.RowsAffected != 1 {
-		return row, fiber.NewError(409, "Verbindung wurde geändert; bitte neu laden.")
+		return row, backupControlProblem(409, "version_conflict", "Verbindung wurde geändert; bitte neu laden.")
 	}
 	row.Enabled, row.Version = enabled, row.Version+1
 	return row, nil

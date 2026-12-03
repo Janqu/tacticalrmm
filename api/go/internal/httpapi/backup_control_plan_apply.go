@@ -123,6 +123,7 @@ func (j *backupPlanJob) run(row backupControlConnection) error {
 		return err
 	}
 	defer j.client.client.CloseIdleConnections()
+	j.client.actor = principal(j.c).User.Username
 	ctx, cancel := context.WithTimeout(j.c.Context(), time.Minute)
 	defer cancel()
 	j.ctx = ctx

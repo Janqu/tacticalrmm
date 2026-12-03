@@ -92,13 +92,14 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		return err
 	}
 	if !row.Enabled {
-		return fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	client, err := s.backupControlClientFor(row)
 	if err != nil {
 		return err
 	}
 	defer client.client.CloseIdleConnections()
+	client.actor = principal(c).User.Username
 	if err = client.identity(c.Context()); err != nil {
 		return err
 	}

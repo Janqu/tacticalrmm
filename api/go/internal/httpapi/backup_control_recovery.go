@@ -38,12 +38,13 @@ func (s *Server) backupControlRecoverySource(c fiber.Ctx, target, location strin
 		return nil, run, err
 	}
 	if !row.Enabled {
-		return nil, run, fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return nil, run, backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	client, err := s.backupControlClientFor(row)
 	if err != nil {
 		return nil, run, err
 	}
+	client.actor = principal(c).User.Username
 	fail := func(err error) (*backupControlClient, backupControlRun, error) {
 		client.client.CloseIdleConnections()
 		return nil, run, err

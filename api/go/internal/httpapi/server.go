@@ -510,6 +510,7 @@ func identifier(c fiber.Ctx) (int64, error) {
 func (s *Server) handleError(c fiber.Ctx, err error) error {
 	var auth *accounts.AuthError
 	var httpError *fiber.Error
+	var coded *backupControlError
 	var validation validationError
 	var pgError *pgconn.PgError
 	switch {
@@ -525,6 +526,8 @@ func (s *Server) handleError(c fiber.Ctx, err error) error {
 		return c.Status(401).JSON(fiber.Map{"detail": auth.Detail})
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return c.Status(404).JSON(fiber.Map{"detail": "Not found."})
+	case errors.As(err, &coded):
+		return c.Status(coded.http.Code).JSON(fiber.Map{"detail": coded.http.Message, "code": coded.Code})
 	case errors.As(err, &httpError):
 		return c.Status(httpError.Code).JSON(fiber.Map{"detail": httpError.Message})
 	default:

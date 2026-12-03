@@ -239,7 +239,7 @@ func (s *Server) backupControlPlanUpdate(c fiber.Ctx) error {
 			return fiber.NewError(403, "Der Plan gilt auch für Geräte an Standorten ohne Ihre Freigabe. Einstellungen kann nur ändern, wer alle Standorte des Plans sieht.")
 		}
 		if plan.Version != input.Version {
-			return fiber.NewError(409, "Schutzplan wurde geändert; bitte neu laden.")
+			return backupControlProblem(409, "version_conflict", "Schutzplan wurde geändert; bitte neu laden.")
 		}
 		plan.Name, plan.Settings, plan.Version = input.Name, input.Settings, plan.Version+1
 		if tx.Exec("UPDATE qdt_backup_control_plan SET name=?,settings=?::jsonb,version=?,updated_at=now() WHERE id=?", plan.Name, raw, plan.Version, plan.ID).Error != nil {

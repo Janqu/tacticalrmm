@@ -31,7 +31,7 @@ func (s *Server) backupControlProfileKey(c fiber.Ctx) error {
 		return err
 	}
 	if !row.Enabled {
-		return fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	client, err := s.backupControlClientFor(row)
 	if err != nil {

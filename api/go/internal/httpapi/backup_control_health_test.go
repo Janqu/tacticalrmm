@@ -26,7 +26,7 @@ func TestBackupControlFleetLoadFiltersForeignDevices(t *testing.T) {
 		w.Write([]byte(body))
 	}))
 	defer upstream.Close()
-	client := &backupControlClient{upstream.Client(), upstream.URL, "t", "a"}
+	client := &backupControlClient{client: upstream.Client(), origin: upstream.URL, token: "t", tenant: "a"}
 	var site backupControlFleetSite
 	if err := backupControlFleetLoad(context.Background(), client, map[string]bool{"own": true}, &site); err != nil {
 		t.Fatal(err)

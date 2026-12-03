@@ -93,6 +93,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			LeaseToken    string                      `json:"lease_token"`
 			BytesUploaded *int64                      `json:"bytes_uploaded"`
 			Progress      *backupControlProgressInput `json:"progress,omitempty"`
+			Events        []backupControlEventInput   `json:"events,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err
@@ -110,6 +111,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			RecoveryResult *backupControlRecoveryResult `json:"recovery_result,omitempty"`
 			BytesTotal     *int64                       `json:"bytes_total,omitempty"`
 			Files          *int64                       `json:"files,omitempty"`
+			Events         []backupControlEventInput    `json:"events,omitempty"`
 		})
 		if err = backupControlDecode(c, value); err != nil {
 			return err
@@ -177,7 +179,7 @@ func (s *Server) backupControlConfigureAgent(c fiber.Ctx) error {
 		return err
 	}
 	if !row.Enabled {
-		return fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	client, err := s.backupControlClientFor(row)
 	if err != nil {

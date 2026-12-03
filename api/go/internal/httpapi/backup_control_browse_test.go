@@ -150,6 +150,12 @@ func newBrowseTest(t *testing.T) *browseTest {
 			task.Target, _ = in["target"].(string)
 			task.Conflict, _ = in["conflict"].(string)
 			json.NewEncoder(w).Encode(backupControlRun{ID: 9, AgentID: "agent-one", Status: "running", ProfileSnapshot: backupControlProfile{AgentID: "agent-one"}, Task: &task})
+		case "/v1/runs/7/log":
+			if x.grant != 200 {
+				http.Error(w, "x", x.grant)
+				return
+			}
+			io.WriteString(w, `{"events":[{"at":"2026-01-01T00:00:00Z","level":"info","code":"claimed","message":"m","source":"controller"},{"at":"2026-01-01T00:00:00Z","level":"warning","code":"skipped_path","message":"/srv/SECRET","source":"agent"},{"at":"2026-01-01T00:00:00Z","level":"info","code":"hook_output","message":"SECRET","source":"agent"}],"truncated":true}`)
 		case "/v1/storage":
 			if x.grant != 200 {
 				http.Error(w, "x", x.grant)
@@ -203,6 +209,7 @@ func newBrowseTest(t *testing.T) *browseTest {
 	x.app = fiber.New(fiber.Config{ErrorHandler: x.s.handleError})
 	x.app.Use(func(c fiber.Ctx) error { c.Locals("principal", x.p); return c.Next() })
 	const base = "/sites/:site_id/"
+	x.app.Get(base+"runs/:run_id/log/", backupControlReadPermission, x.s.backupControlRunLog)
 	x.app.Get(base+"storage/", backupControlReadPermission, x.s.backupControlStorageSummary)
 	x.app.Get(base+"agents/:agent_id/points/", backupControlReadPermission, x.s.backupControlPoints)
 	x.app.Post(base+"runs/:run_id/browse/", require("can_restore_backups"), x.s.auditBackupControl("browse"), x.s.backupControlBrowse)

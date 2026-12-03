@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/fernet/fernet-go"
 	"github.com/gofiber/fiber/v3"
@@ -254,7 +255,7 @@ func (s *Server) backupControlConnectionPut(c fiber.Ctx) error {
 		return loadErr
 	}
 	if loadErr == nil && old.Version != input.Version || loadErr != nil && input.Version != 0 {
-		return fiber.NewError(409, "Verbindung wurde geändert; bitte neu laden.")
+		return backupControlProblem(409, "version_conflict", "Verbindung wurde geändert; bitte neu laden.")
 	}
 	if input.Token == "" {
 		if loadErr != nil || old.BaseURL != origin || old.Tenant != input.Tenant {
@@ -277,7 +278,7 @@ func (s *Server) backupControlConnectionPut(c fiber.Ctx) error {
 		result = db.Where("site_id=? AND version=?", id, input.Version).Select("name", "base_url", "tenant", "enabled", "token_cipher", "ca_pem", "version").Updates(&row)
 	}
 	if result.Error != nil || result.RowsAffected != 1 {
-		return fiber.NewError(409, "Verbindung geändert oder Mandant bereits einem Standort zugeordnet.")
+		return backupControlProblem(409, "name_taken", "Verbindung geändert oder Mandant bereits einem Standort zugeordnet.")
 	}
 	row.CanEditConnection = principal(c).Can("can_edit_core_settings")
 	row.CanManage = principal(c).Can("can_manage_sites")
@@ -290,6 +291,7 @@ func (s *Server) backupControlConnectionPut(c fiber.Ctx) error {
 type backupControlClient struct {
 	client                *http.Client
 	origin, token, tenant string
+	actor                 string // who asks, for the controller's log
 }
 
 func (s *Server) backupControlClientFor(row backupControlConnection) (*backupControlClient, error) {
@@ -308,7 +310,7 @@ func (s *Server) backupControlClientFor(row backupControlConnection) (*backupCon
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = config
 	tr.Proxy = nil
-	return &backupControlClient{&http.Client{Timeout: 5 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, origin, token, row.Tenant}, nil
+	return &backupControlClient{client: &http.Client{Timeout: 5 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, origin: origin, token: token, tenant: row.Tenant}, nil
 }
 func (b *backupControlClient) call(ctx context.Context, method, path, key string, input, output any) error {
 	var body io.Reader
@@ -325,23 +327,19 @@ func (b *backupControlClient) call(ctx context.Context, method, path, key string
 	}
 	req.Header.Set("Authorization", "Bearer "+b.token)
 	req.Header.Set("Content-Type", "application/json")
+	if b.actor != "" && strings.IndexFunc(b.actor, unicode.IsControl) < 0 {
+		req.Header.Set("X-QDT-Actor", b.actor) // unknown to older controllers
+	}
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
 	res, err := b.client.Do(req)
 	if err != nil {
-		return fiber.NewError(502, "Backup-Control nicht erreichbar oder TLS-Prüfung fehlgeschlagen.")
+		return backupControlProblem(502, "unavailable", "Backup-Control nicht erreichbar oder TLS-Prüfung fehlgeschlagen.")
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		code := 502
-		switch res.StatusCode {
-		case 400, 404, 409, 429:
-			code = res.StatusCode
-		case 503:
-			code = 503
-		}
-		return fiber.NewError(code, "Backup-Control hat die Anfrage abgelehnt.")
+		return backupControlAnswer(res)
 	}
 	if res.StatusCode == 204 && strings.HasSuffix(path, "/claim") {
 		return errBackupControlNoWork
@@ -364,7 +362,7 @@ func (b *backupControlClient) identity(ctx context.Context) error {
 		return err
 	}
 	if identity.Tenant != b.tenant || identity.Role != "operator" {
-		return fiber.NewError(502, "API-Schlüssel passt nicht zum konfigurierten Mandanten oder besitzt keine Operator-Rolle.")
+		return backupControlProblem(502, "token_rejected", "API-Schlüssel passt nicht zum konfigurierten Mandanten oder besitzt keine Operator-Rolle.")
 	}
 	return nil
 }

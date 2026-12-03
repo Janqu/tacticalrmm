@@ -46,6 +46,7 @@ func (s *Server) backupControlRescueClient(c fiber.Ctx) (int64, backupControlCon
 	if err != nil {
 		return 0, row, nil, err
 	}
+	client.actor = principal(c).User.Username
 	if err = client.identity(c.Context()); err != nil {
 		client.client.CloseIdleConnections()
 		return 0, row, nil, err
@@ -93,7 +94,7 @@ func (s *Server) backupControlRescueIssue(c fiber.Ctx) error {
 	defer client.client.CloseIdleConnections()
 	// Listing and revoking must work while the connection is disabled.
 	if !row.Enabled {
-		return fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	agents, err := s.backupControlRescueAgents(c, site)
 	if err != nil {

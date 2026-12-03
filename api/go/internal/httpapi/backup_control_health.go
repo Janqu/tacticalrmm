@@ -192,7 +192,7 @@ func (s *Server) backupControlSiteProfile(c fiber.Ctx) (*backupControlClient, st
 	}
 	if !row.Enabled {
 		client.client.CloseIdleConnections()
-		return nil, "", fiber.NewError(409, "Verbindung ist deaktiviert.")
+		return nil, "", backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	var profile backupControlProfile
 	var n int64

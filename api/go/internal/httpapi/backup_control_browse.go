@@ -68,6 +68,7 @@ type backupControlEntry struct {
 }
 
 func (s *Server) registerBackupControlBrowse(app *fiber.App, base string) {
+	app.Get(base+"runs/:run_id/log/", s.authenticate, backupControlReadPermission, s.backupControlRunLog)
 	app.Get(base+"storage/", s.authenticate, backupControlReadPermission, s.backupControlStorageSummary)
 	app.Get(base+"agents/:agent_id/points/", s.authenticate, backupControlReadPermission, s.backupControlPoints)
 	app.Post(base+"runs/:run_id/browse/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("browse"), s.backupControlBrowse)
@@ -82,7 +83,7 @@ func (s *Server) backupControlSiteAgents(c fiber.Ctx) (*backupControlClient, map
 	}
 	var ids []string
 	if !row.Enabled {
-		err = fiber.NewError(409, "Verbindung ist deaktiviert.")
+		err = backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	} else if s.DB.WithContext(c.Context()).Table("agents_agent").Where("site_id=?", site).Pluck("agent_id", &ids).Error != nil {
 		err = fiber.NewError(503, "Geräteprüfung nicht verfügbar.")
 	}
