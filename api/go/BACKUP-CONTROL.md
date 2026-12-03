@@ -245,6 +245,19 @@ Fähigkeit `database_sources`. Der Controller bleibt unverändert.
   im eingestellten Abstand. Ein anderes Programm darf die Protokolle nicht sichern.
 - `native-sources.json` gilt weiter für Quellen, die nicht in `databases.json` stehen.
 
+### Active Directory
+
+`GET agents/<id>/ad/` liest den Zustand eines Domänencontrollers (Leserecht).
+`POST agents/<id>/runs/<punkt>/ad/<aktion>/` sowie `agents/<id>/ad/guide|close/`
+brauchen `can_restore_backups` und werden mit Benutzer, Gerät und Punkt, aber ohne
+Objekt- oder Attributwerte protokolliert. Öffnen, Lesen, Ändern und Anleitungen verlangen
+den Domänennamen; der Agent prüft ihn. Eine Sitzung gehört dem Benutzer, der sie geöffnet
+hat; fremde Sitzungen beendet nur, wer `can_edit_core_settings` hat.
+Verzeichnisdaten werden durchgereicht und nicht gespeichert. Ein vorgeschalteter
+Proxy muss 110 Sekunden auf die Antwort warten. Die Quelle
+`image://windows/systemstate` wird abgelehnt, bis ein Agent `windows_system_state`
+meldet. Ablauf, Grenzen und Testskript: `docs/backup-active-directory.md` im Agenten.
+
 ## Sicherung prüfen und Dateien wiederherstellen
 
 Auf abgeschlossenen Sicherungsaufträgen erscheinen **Prüfen** und

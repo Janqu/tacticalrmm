@@ -51,6 +51,7 @@ func (s *Server) registerBackupControl(app *fiber.App) {
 	s.registerBackupControlBrowse(app, base)
 	s.registerBackupControlHooks(app, base)
 	s.registerBackupControlDatabase(app, base)
+	s.registerBackupControlAD(app, base)
 	s.registerBackupNotify(app)
 	app.Get("/qdt_backup/control/settings/", s.authenticate, backupControlReadPermission, s.backupSettingsGet)
 	app.Put("/qdt_backup/control/settings/", s.authenticate, s.auditBackupControl("settings"), s.backupSettingsPut)
