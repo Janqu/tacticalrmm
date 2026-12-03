@@ -22,24 +22,37 @@ const (
 	backupControlADAnswer = 110 * time.Second // longer than the agent works
 )
 
-// Fields each operation may carry to the agent.
+// Fields each operation may carry to the agent. All but the status name the user;
+// the agent lets only the one who opened a session use it.
 var backupControlADFields = map[string][]string{
 	"guide":      {"kind", "scope", "dn", "confirm"},
 	"close":      {},
-	"list":       {"session", "base"},
-	"search":     {"session", "query"},
-	"compare":    {"session", "guid"},
-	"gpos":       {"session"},
-	"gpo-export": {"session", "guid"},
+	"list":       {"session", "confirm", "base"},
+	"search":     {"session", "confirm", "query"},
+	"compare":    {"session", "confirm", "guid"},
+	"gpos":       {"session", "confirm"},
+	"gpo-export": {"session", "confirm", "guid"},
 	"apply":      {"session", "guid", "confirm", "action", "names", "groups", "members"},
 }
 
 func (s *Server) registerBackupControlAD(app *fiber.App, base string) {
 	app.Get(base+"agents/:agent_id/ad/", s.authenticate, backupControlReadPermission, s.backupControlADStatus)
-	app.Post(base+"runs/:run_id/ad/open/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-open"), s.backupControlADOpen)
+	// Device and recovery point are part of the path, so the audit names both.
+	app.Post(base+"agents/:agent_id/runs/:run_id/ad/open/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-open"), s.backupControlADOpen)
 	for name := range backupControlADFields {
-		app.Post(base+"agents/:agent_id/ad/"+name+"/", s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-"+name), s.backupControlAD(name))
+		app.Post(base+backupControlADPath(name), s.authenticate, require("can_restore_backups"), s.auditBackupControl("ad-"+name), s.backupControlAD(name))
 	}
+}
+
+func backupControlADPath(operation string) string {
+	if operation == "guide" || operation == "close" {
+		return "agents/:agent_id/ad/" + operation + "/"
+	}
+	return "agents/:agent_id/runs/:run_id/ad/" + operation + "/"
+}
+
+func backupControlADUser(c fiber.Ctx) string {
+	return strconv.FormatInt(int64(principal(c).User.ID), 10)
 }
 
 func (s *Server) backupControlADAgent(c fiber.Ctx) (string, error) {
@@ -73,6 +86,9 @@ func (s *Server) backupControlADCapable(c fiber.Ctx, agent string) error {
 	caps, _ := status.(map[string]any)
 	if caps["active_directory"] != true {
 		return backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät ist zu alt oder läuft nicht unter Windows.")
+	}
+	if c.Method() != fiber.MethodGet && caps["active_directory_owner"] != true {
+		return backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät bindet Sitzungen noch nicht an den Benutzer und muss aktualisiert werden.")
 	}
 	if caps["secure_transport"] != true {
 		return backupControlProblem(409, "insecure", "Das Gerät ist nicht über eine geprüfte TLS-Verbindung angebunden.")
@@ -147,21 +163,35 @@ func (s *Server) backupControlAD(operation string) fiber.Handler {
 		if err = s.backupControlADCapable(c, agent); err != nil {
 			return err
 		}
+		var run int64
+		if c.Params("run_id") != "" {
+			if run, err = strconv.ParseInt(c.Params("run_id"), 10, 64); err != nil || run < 1 {
+				return fiber.ErrNotFound
+			}
+		}
+		payload["user"] = backupControlADUser(c)
+		if operation == "close" && principal(c).Can("can_edit_core_settings") {
+			payload["override"] = "1"
+		}
 		payload["operation"] = strings.ReplaceAll(operation, "-", "_")
-		return s.backupControlADAsk(c, agent, "", 0, payload)
+		return s.backupControlADAsk(c, agent, "", run, payload)
 	}
 }
 
 // backupControlADOpen starts or polls a session. Every call renews the read grant.
 func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 	var input struct {
-		AgentID        string `json:"agent_id"`
 		SourceLocation string `json:"source_location"`
+		Confirm        string `json:"confirm"`
 	}
 	if err := backupControlDecode(c, &input); err != nil {
 		return err
 	}
-	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	if strings.TrimSpace(input.Confirm) == "" || len(input.Confirm) > 300 {
+		return fiber.NewError(400, "Zur Bestätigung den vollständigen Domänennamen eingeben.")
+	}
+	agent := c.Params("agent_id")
+	client, source, err := s.backupControlRecoverySource(c, agent, input.SourceLocation)
 	if err != nil {
 		return err
 	}
@@ -169,17 +199,16 @@ func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 	if input.SourceLocation == "online" && source.PrunedAt != nil {
 		return backupControlBrowseError(c, "removed")
 	}
-	if err = s.backupControlADCapable(c, input.AgentID); err != nil {
+	if err = s.backupControlADCapable(c, agent); err != nil {
 		return err
 	}
-	c.Locals("backup_control_result", "agent "+input.AgentID)
 	var grant struct {
 		RepoID    string    `json:"repo_id"`
 		DataToken string    `json:"data_token"`
 		DataURL   string    `json:"data_url"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/browse-grant", "", map[string]string{"agent_id": input.AgentID, "source_location": input.SourceLocation}, &grant)
+	err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/browse-grant", "", map[string]string{"agent_id": agent, "source_location": input.SourceLocation}, &grant)
 	if err != nil {
 		var refused *fiber.Error
 		if errors.As(err, &refused) && refused.Code == 404 {
@@ -193,7 +222,7 @@ func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 	if grant.RepoID != source.RepoID || !backupControlUUID.MatchString(source.RepoID) {
 		return fiber.ErrBadGateway
 	}
-	payload := map[string]string{"operation": "open", "source_location": input.SourceLocation}
+	payload := map[string]string{"operation": "open", "source_location": input.SourceLocation, "user": backupControlADUser(c), "confirm": input.Confirm}
 	if input.SourceLocation == "online" {
 		if _, err = backupControlOrigin(grant.DataURL); err != nil || !grant.ExpiresAt.After(time.Now()) || !backupControlReadOnly(grant.DataToken, source) {
 			return fiber.ErrBadGateway
@@ -202,5 +231,5 @@ func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 	} else {
 		payload["destination_path"], payload["manifest_sha256"] = source.ProfileSnapshot.DestinationPath, source.LocalManifestSHA256
 	}
-	return s.backupControlADAsk(c, input.AgentID, source.RepoID, source.ID, payload)
+	return s.backupControlADAsk(c, agent, source.RepoID, source.ID, payload)
 }
