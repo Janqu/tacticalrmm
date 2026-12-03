@@ -174,7 +174,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 			AllowOrigins:     origins,
 			AllowCredentials: true,
 			ExposeHeaders:    []string{"Content-Disposition"},
-			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version", "X-File-Offset", "X-File-SHA256", "X-Portal-Request"},
+			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version", "X-File-Offset", "X-File-SHA256", "X-Portal-Request", "Idempotency-Key"},
 			AllowMethods:     []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 			MaxAge:           600,
 		}))

@@ -29,7 +29,7 @@ func TestFileUploadCORSPreflight(t *testing.T) {
 			t.Fatal(res.StatusCode, allowed)
 		}
 		headers := strings.ToLower(res.Header.Get("Access-Control-Allow-Headers"))
-		for _, required := range []string{"x-file-offset", "x-file-sha256"} {
+		for _, required := range []string{"x-file-offset", "x-file-sha256", "idempotency-key"} {
 			if !strings.Contains(headers, required) {
 				t.Fatal("upload header rejected", required, headers)
 			}
