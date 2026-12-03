@@ -161,6 +161,9 @@ func backupControlOrigin(raw string) (string, error) {
 		}
 	}
 	u.Path = ""
+	if len(u.String()) > 255 {
+		return "", fiber.NewError(400, "Die Adresse darf höchstens 255 Zeichen lang sein.")
+	}
 	return u.String(), nil
 }
 

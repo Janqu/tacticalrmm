@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -151,8 +152,7 @@ func backupSiteSettings(db *gorm.DB, site int64) (backupControlSettings, error) 
 }
 
 // backupUnrestricted: the role sees every client, also future ones.
-func backupUnrestricted(c fiber.Ctx, db *gorm.DB) (bool, error) {
-	p := principal(c)
+func backupUnrestricted(p *accounts.Principal, db *gorm.DB) (bool, error) {
 	if p.User.IsSuperuser || p.Role != nil && p.Role.IsSuperuser {
 		return true, nil
 	}
@@ -165,16 +165,16 @@ func backupUnrestricted(c fiber.Ctx, db *gorm.DB) (bool, error) {
 }
 
 // backupWholeClient: the role sees all sites of the client, also future ones.
-func backupWholeClient(c fiber.Ctx, db *gorm.DB, client int64) (bool, error) {
+func backupWholeClient(p *accounts.Principal, db *gorm.DB, client int64) (bool, error) {
 	var n int64
 	if err := db.Table("clients_client").Where("id=?", client).Count(&n).Error; err != nil || n != 1 {
 		return false, err
 	}
-	all, err := backupUnrestricted(c, db)
-	if err != nil || all || principal(c).Role == nil {
+	all, err := backupUnrestricted(p, db)
+	if err != nil || all || p.Role == nil {
 		return all, err
 	}
-	err = db.Table("accounts_role_can_view_clients").Where("role_id=? AND client_id=?", principal(c).Role.ID, client).Count(&n).Error
+	err = db.Table("accounts_role_can_view_clients").Where("role_id=? AND client_id=?", p.Role.ID, client).Count(&n).Error
 	return n > 0, err
 }
 
@@ -188,7 +188,7 @@ func (s *Server) backupSettingsScope(c fiber.Ctx) (*int64, error) {
 	if err != nil || id < 1 {
 		return nil, fiber.ErrNotFound
 	}
-	ok, err := backupWholeClient(c, s.attachmentDB(c), id)
+	ok, err := backupWholeClient(principal(c), s.attachmentDB(c), id)
 	if err == nil && !ok && c.Method() == fiber.MethodGet {
 		// Reading is enough with one visible site: its plans follow these settings.
 		var n int64

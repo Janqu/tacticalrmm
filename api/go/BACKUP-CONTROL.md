@@ -344,6 +344,36 @@ von Betriebssystemdiensten oder zur Änderung von S3-Zugangsdaten auf Datenserve
 Control-Listen sind aktuell auf die neuesten 100 Einträge begrenzt; die
 RMM-Standortfilterung erweitert dieses Limit nicht.
 
+## Was das RMM dem Controller nicht glaubt
+
+- **Wiederherstellung und Prüfung:** Das RMM vermerkt jeden Auftrag als Prüfsumme über
+  Lauf, Quelle, Pfade, Ziel und Geräte, bevor es den Controller fragt. Ein Gerät erhält
+  nur Aufträge, die dazu passen, und nur unter einer Lease. Automatische Prüfungen des
+  Controllers auf dem Quellgerät bleiben erlaubt; sie schreiben nichts. Aufträge aus der
+  Zeit vor Migration 099 werden abgelehnt und müssen neu gestartet werden. Der
+  Notfallweg mit eigenem Gerätetoken läuft nicht über das RMM.
+- **Sicherungen:** Quellen, Aus- und Einschlüsse, Speicherart und lokales Ziel müssen dem
+  entsprechen, was das RMM zuletzt für das Profil gespeichert hat. Profile von vor
+  Migration 099 sind bis zum nächsten Speichern, Planlauf oder Einrichten eines Skripts
+  unbekannt und werden bis dahin nicht verglichen. Wer Profile direkt am Controller
+  ändert, speichert sie danach im RMM neu. Ein abgelehnter Lauf endet mit Begründung.
+- **Skripte** gehören zu Verbindung, Mandant, Profil und Gerät, werden je Lauf einmal und
+  je Profil höchstens einmal in der Minute ausgegeben. Auf Geräten mit Skripten läuft
+  kein Profil, das das RMM nicht kennt. Starts, Zeitplan, Profil und Planlauf benötigen
+  dann zusätzlich `can_run_scripts`. Der Inhalt eines Skripts wird nicht festgeschrieben:
+  Es läuft die Fassung, die beim Lauf in der Skriptverwaltung steht. Wer dort Skripte
+  bearbeiten darf, bestimmt also, was auf dem Gerät läuft; das Protokoll nennt ID,
+  Optionen und Prüfsumme der Argumente. Nach einem Skript bleibt kein von ihm
+  gestarteter Prozess übrig; Hintergrunddienste über den Dienstmanager starten.
+  Ausgaben stehen nur maskiert im Agentenlog des Geräts.
+- **Datenserver:** Neue Adressen trägt nur `can_edit_core_settings` ein. Die Überwachung
+  verbindet sich mit privaten Adressen nur, wenn sie beim Anlegen eines Profils so
+  freigegeben wurden oder auf dem Host des Controllers liegen.
+- **Benachrichtigungen** enden mit den Rechten dessen, der die Regel zuletzt gespeichert
+  hat, und wenn ein Standort den Kunden wechselt; die Regel ist dann als `blocked`
+  gekennzeichnet und wird durch erneutes Speichern fortgesetzt. Vor dem Deaktivieren
+  eines Kontos dessen Regeln übernehmen.
+
 ## Abbruch und Wiederanlauf
 
 Der Agent erneuert seine Lease alle 30 Sekunden. Bei fehlgeschlagener Erneuerung

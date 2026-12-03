@@ -48,6 +48,9 @@ func (s *Server) auditBackupControl(operation string) fiber.Handler {
 		if state, ok := c.Locals("backup_control_result").(string); ok {
 			entry["result"] = state
 		}
+		if details, ok := c.Locals("backup_control_details").(map[string]any); ok {
+			entry["details"] = details
+		}
 		if write() != nil {
 			// The requested event remains evidence even if the response audit fails.
 			return fiber.NewError(500, "Backup-Anfrage wurde verarbeitet; Ergebnisprotokoll konnte nicht gespeichert werden. Status vor erneutem Versuch prüfen.")

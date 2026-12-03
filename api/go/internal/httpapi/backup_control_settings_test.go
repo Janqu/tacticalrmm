@@ -13,7 +13,7 @@ import (
 
 func backupControlSchema() ([]byte, error) {
 	var out []byte
-	for _, name := range []string{"094_backup_control.sql", "098_backup_control_notify.sql"} {
+	for _, name := range []string{"094_backup_control.sql", "098_backup_control_notify.sql", "099_backup_control_approval.sql"} {
 		raw, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			return nil, err

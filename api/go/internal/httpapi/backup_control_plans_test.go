@@ -173,7 +173,7 @@ type backupPlanFixture struct {
 func newBackupPlanFixture(t *testing.T) *backupPlanFixture {
 	f := &backupPlanFixture{t: t, db: scheduledJobsDB(t), s: backupControlTestKey(t), log: &bytes.Buffer{}, control: &backupPlanController{schedules: map[string]backupControlSchedule{}}}
 	for i := 0; i < 2; i++ { // migrations may run again
-		for _, file := range []string{"094_backup_control.sql", "096_backup_control_plan.sql", "098_backup_control_notify.sql"} {
+		for _, file := range []string{"094_backup_control.sql", "096_backup_control_plan.sql", "098_backup_control_notify.sql", "099_backup_control_approval.sql"} {
 			raw, err := os.ReadFile("../../migrations/" + file)
 			if err != nil {
 				t.Fatal(err)
@@ -410,6 +410,16 @@ func TestBackupControlPlanPostgresApply(t *testing.T) {
 	if !f.control.schedules[id].NextRunAt.Equal(next) {
 		t.Fatal("repeating an interval postponed its next run")
 	}
+	// Around scripts, a plan needs the right to run them.
+	f.exec(`INSERT INTO qdt_backup_control_hook(site_id,profile_id,agent_id,settings,updated_by) VALUES(1,?,'agent-1','{}','u')`, id)
+	writes := f.control.updates
+	if f.apply(plan, "agent-1", "error"); f.control.updates != writes || !strings.Contains(f.call("GET", plan, "", 200), "Ausführen von Skripten") {
+		t.Fatal("plan touched a profile with scripts")
+	}
+	f.p.Role.CanRunScripts = true
+	f.apply(plan, "agent-1", "done")
+	f.p.Role.CanRunScripts = false
+	f.exec(`DELETE FROM qdt_backup_control_hook`)
 	// Detaching keeps profile and schedule; adding again adopts them.
 	f.call("DELETE", plan+"members/agent-1/", "", 204)
 	if len(f.control.profiles) != 1 || !f.control.schedules[id].Enabled {

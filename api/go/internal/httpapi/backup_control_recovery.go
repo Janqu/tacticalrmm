@@ -9,45 +9,45 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func (s *Server) backupControlRecoverySource(c fiber.Ctx, target, location string) (*backupControlClient, backupControlRun, error) {
+func (s *Server) backupControlRecoverySource(c fiber.Ctx, target, location string) (*backupControlClient, backupControlConnection, backupControlRun, error) {
 	var run backupControlRun
+	var row backupControlConnection
 	site, err := s.backupControlSite(c)
 	if err != nil {
-		return nil, run, err
+		return nil, row, run, err
 	}
 	id, err := strconv.ParseInt(c.Params("run_id"), 10, 64)
 	if err != nil || id < 1 || !backupControlAgentID.MatchString(target) {
-		return nil, run, fiber.ErrNotFound
+		return nil, row, run, fiber.ErrNotFound
 	}
 	if location != "online" && location != "local" {
-		return nil, run, fiber.ErrBadRequest
+		return nil, row, run, fiber.ErrBadRequest
 	}
 	var ids []string
 	if err = s.DB.WithContext(c.Context()).Table("agents_agent").Where("site_id=?", site).Pluck("agent_id", &ids).Error; err != nil {
-		return nil, run, fiber.ErrServiceUnavailable
+		return nil, row, run, fiber.ErrServiceUnavailable
 	}
 	allowed := map[string]bool{}
 	for _, id := range ids {
 		allowed[id] = true
 	}
 	if !allowed[target] {
-		return nil, run, fiber.ErrNotFound
+		return nil, row, run, fiber.ErrNotFound
 	}
-	row, err := s.backupControlLoad(c, site)
-	if err != nil {
-		return nil, run, err
+	if row, err = s.backupControlLoad(c, site); err != nil {
+		return nil, row, run, err
 	}
 	if !row.Enabled {
-		return nil, run, backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
+		return nil, row, run, backupControlProblem(409, "disabled", "Verbindung ist deaktiviert.")
 	}
 	client, err := s.backupControlClientFor(row)
 	if err != nil {
-		return nil, run, err
+		return nil, row, run, err
 	}
 	client.actor = principal(c).User.Username
-	fail := func(err error) (*backupControlClient, backupControlRun, error) {
+	fail := func(err error) (*backupControlClient, backupControlConnection, backupControlRun, error) {
 		client.client.CloseIdleConnections()
-		return nil, run, err
+		return nil, row, run, err
 	}
 	if err = client.identity(c.Context()); err != nil {
 		return fail(err)
@@ -61,7 +61,7 @@ func (s *Server) backupControlRecoverySource(c fiber.Ctx, target, location strin
 	if err = backupControlRecoverySelection(run, target, location); err != nil {
 		return fail(err)
 	}
-	return client, run, nil
+	return client, row, run, nil
 }
 
 func backupControlRecoverySelection(run backupControlRun, target, location string) error {
@@ -122,7 +122,7 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if len(key) < 1 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
 		return fiber.NewError(400, "Idempotency-Key erforderlich (max. 128 Zeichen).")
 	}
-	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	client, row, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
 	if err != nil {
 		return err
 	}
@@ -146,23 +146,33 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if original && caps["control_restore_original"] != true {
 		return fiber.NewError(409, "Ziel-Agent benötigt ein Update für die Wiederherstellung am ursprünglichen Ort.")
 	}
+	ordered := backupControlRun{AgentID: input.AgentID, RepoID: source.RepoID, ProfileSnapshot: source.ProfileSnapshot,
+		Task: &backupControlRecoveryTask{Kind: input.Kind, SourceRunID: source.ID, SourceAgentID: source.AgentID, SourceLocation: input.SourceLocation, RestorePath: input.RestorePath, Paths: input.Paths, Target: input.Target, Conflict: input.Conflict}}
+	if input.SourceLocation == "local" {
+		ordered.Task.SourceManifestSHA256 = source.LocalManifestSHA256
+	}
+	db := s.attachmentDB(c)
+	order, err := backupControlOrderTask(db, row, ordered, principal(c).User.Username)
+	if err != nil {
+		return fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
+	}
 	var result backupControlRun
 	if err = client.call(c.Context(), "POST", "/v1/runs/"+strconv.FormatInt(source.ID, 10)+"/recovery", key, input, &result); err != nil {
+		if backupControlRefused(err) {
+			_ = backupControlDropTask(db, order)
+		}
 		var refused *fiber.Error
 		if original && errors.As(err, &refused) && refused.Code == 400 {
 			return fiber.NewError(409, "Dieser Controller unterstützt die Wiederherstellung am ursprünglichen Ort noch nicht.")
 		}
 		return err
 	}
-	if result.AgentID != input.AgentID || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || result.Task.Kind != input.Kind || result.Task.SourceRunID != source.ID || result.Task.SourceAgentID != source.AgentID || result.Task.SourceLocation != input.SourceLocation || result.Task.Target != input.Target || result.Task.Conflict != input.Conflict {
+	if result.ID < 1 || result.ProfileSnapshot.AgentID != input.AgentID || result.Task == nil || backupControlTaskDigest(result) != backupControlTaskDigest(ordered) {
+		_ = backupControlDropTask(db, order)
 		return fiber.ErrBadGateway
 	}
-	expectedHash := ""
-	if input.SourceLocation == "local" {
-		expectedHash = source.LocalManifestSHA256
-	}
-	if result.Task.SourceManifestSHA256 != expectedHash {
-		return fiber.ErrBadGateway
+	if err = backupControlBindTask(db, row, order, result.ID); err != nil {
+		return fiber.NewError(503, "Der Auftrag konnte nicht vermerkt werden.")
 	}
 	if result.Status == "queued" && s.NATS != nil {
 		if origin, e := backupControlOrigin(s.backupAPIURL(c)); e == nil {
@@ -184,7 +194,7 @@ func (s *Server) backupControlRecoveryKey(c fiber.Ctx) error {
 	if len(input.Password) < 12 || len(input.Password) > 1024 {
 		return fiber.ErrBadRequest
 	}
-	client, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
+	client, _, source, err := s.backupControlRecoverySource(c, input.AgentID, input.SourceLocation)
 	if err != nil {
 		return err
 	}

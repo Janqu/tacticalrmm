@@ -134,6 +134,11 @@ func (j *backupPlanJob) run(row backupControlConnection) error {
 	if err != nil {
 		return err
 	}
+	if profile != nil {
+		if err = s.backupControlScriptGuard(j.c, s.attachmentDB(j.c), m.SiteID, profile.ID); err != nil {
+			return backupPlanAgentProblem(err, "error")
+		}
+	}
 	if set.SourceKind == "machine" && (profile == nil || !slices.Equal(profile.Paths, paths)) {
 		if s.NATS == nil {
 			return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
@@ -149,7 +154,7 @@ func (j *backupPlanJob) run(row backupControlConnection) error {
 			return backupPlanAgentProblem(err, "error")
 		}
 	}
-	if profile, err = j.save(profile, paths); err != nil {
+	if profile, err = j.save(row, profile, paths); err != nil {
 		return err
 	}
 	m.ProfileID = &profile.ID
@@ -223,7 +228,7 @@ func (j *backupPlanJob) find() (*backupControlProfile, error) {
 	return nil, nil
 }
 
-func (j *backupPlanJob) save(old *backupControlProfile, paths []string) (*backupControlProfile, error) {
+func (j *backupPlanJob) save(row backupControlConnection, old *backupControlProfile, paths []string) (*backupControlProfile, error) {
 	m, set := j.m, j.plan.Settings
 	vss := "off"
 	if m.Plat == "windows" {
@@ -262,11 +267,13 @@ func (j *backupPlanJob) save(old *backupControlProfile, paths []string) (*backup
 			}
 		}
 	}
+	db := j.s.attachmentDB(j.c)
+	want := backupControlSettingsOf(backupControlProfile{AgentID: m.AgentID, Paths: paths, Excludes: set.Excludes, Options: options})
 	var out backupControlProfile
 	if old == nil {
 		m.KeyReady, j.uncertain = false, true
-		if err := j.call("POST", "/v1/profiles", body, &out); err != nil {
-			j.uncertain = !slices.Contains([]int{400, 404, 409, 429}, backupPlanStatus(err))
+		if err := backupControlWrite(j.ctx, db, row, j.client, "", body, want, &out); err != nil {
+			j.uncertain = !backupControlRefused(err)
 			return nil, err
 		}
 	} else {
@@ -276,10 +283,13 @@ func (j *backupPlanJob) save(old *backupControlProfile, paths []string) (*backup
 		}
 		// A running backup blocks changes; an unchanged profile needs none.
 		if old.Name == body["name"] && slices.Equal(old.Paths, paths) && slices.Equal(old.Excludes, set.Excludes) && oldVSS == vss && old.UploadConcurrency == set.UploadConcurrency && sameBackupOptions(old.Options, options) {
+			if backupControlExpect(db, row, old.ID, want) != nil || backupControlSettle(db, row, old.ID, nil) != nil {
+				return nil, fiber.NewError(503, "Die Einstellungen konnten nicht vermerkt werden.")
+			}
 			return old, nil
 		}
 		body["data_url"], body["chunk_bytes"] = old.DataURL, old.ChunkBytes
-		if err := j.call("PUT", "/v1/profiles/"+old.ID, body, &out); err != nil {
+		if err := backupControlWrite(j.ctx, db, row, j.client, old.ID, body, want, &out); err != nil {
 			if backupPlanStatus(err) == 409 {
 				return nil, backupPlanProblem{"busy", "Auf dem Gerät läuft eine Sicherung oder ein lokaler Zeitplan. Später erneut anwenden."}
 			}

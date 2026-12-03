@@ -57,6 +57,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	path += "/" + action
 	var input any
 	var hooks []backupControlHookRow
+	lease := ""
 	switch action {
 	case "claim":
 		value := new(struct {
@@ -82,6 +83,7 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 			return backupControlProblem(409, "agent_outdated", "Für dieses Gerät sind Skripte eingerichtet, die der Agent nicht unterstützt.")
 		}
 		value.Hooks = nil
+		lease = value.LeaseToken
 		input = value
 	case "local-commit":
 		value := new(struct {
@@ -169,6 +171,15 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 	}
 	if err = s.backupControlAgentRun(c, run, agent.AgentID, agent.SiteID); err != nil {
 		return err
+	}
+	if action == "claim" && run.Status == "running" {
+		reason, err := backupControlVet(s.attachmentDB(c), row, run, hooks, lease)
+		if err != nil {
+			return fiber.NewError(503, "Auftragsprüfung nicht verfügbar.")
+		}
+		if reason != "" {
+			return s.backupControlRefuse(c.Context(), client, run, agent.AgentID, lease, reason)
+		}
 	}
 	// Decoding into our own type dropped whatever else the controller answered.
 	if scripts := s.backupControlClaimHooks(s.attachmentDB(c), hooks, *user.AgentID, run); scripts != nil {

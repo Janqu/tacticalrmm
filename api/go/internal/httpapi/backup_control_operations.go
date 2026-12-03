@@ -133,6 +133,11 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		if !allowed[existing.AgentID] {
 			return fiber.ErrNotFound
 		}
+		if method != fiber.MethodGet && method != fiber.MethodHead {
+			if err = s.backupControlScriptGuard(c, s.attachmentDB(c), site, profileID); err != nil {
+				return err
+			}
+		}
 		if strings.HasSuffix(c.Path(), "/schedule/") {
 			path += "/schedule"
 		} else if strings.HasSuffix(c.Path(), "/local-plan/") {
@@ -222,9 +227,42 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		if !allowed[input.AgentID] {
 			return fiber.ErrNotFound
 		}
-		var result backupControlProfile
-		if err = client.call(c.Context(), method, path, "", input, &result); err != nil {
+		db := s.attachmentDB(c)
+		if profileID != "" && input.AgentID != existing.AgentID {
+			if err = backupControlHooksMayNotMove(db, site, profileID); err != nil {
+				return err
+			}
+		}
+		if err = s.backupControlDataURL(c, client, row, input.DataURL, existing.DataURL); err != nil {
 			return err
+		}
+		want := backupControlProfile{AgentID: input.AgentID, Paths: input.Paths, StorageMode: input.StorageMode, DestinationPath: input.DestinationPath, Options: input.Options}
+		if input.Excludes != nil {
+			want.Excludes = *input.Excludes
+		}
+		if profileID != "" && (input.Excludes == nil || input.Options == nil) {
+			// The controller keeps what is missing; what counts is what was saved here.
+			old := backupControlSettingsOf(existing)
+			if order, err := backupControlOrderOf(db, row, profileID); err != nil {
+				return fiber.NewError(503, "Die Einstellungen konnten nicht geprüft werden.")
+			} else if order != nil && order.Settings != nil {
+				old = *order.Settings
+			}
+			if input.Excludes == nil {
+				want.Excludes = old.Excludes
+			}
+			if input.Options == nil {
+				want.Options = &backupControlOptions{Includes: old.Includes}
+			}
+		}
+		var result backupControlProfile
+		if err = backupControlWrite(c.Context(), db, row, client, profileID, input, backupControlSettingsOf(want), &result); err != nil {
+			return err
+		}
+		if method == "POST" && input.DataURL != "" && principal(c).Can("can_edit_core_settings") {
+			if origin, e := backupControlOrigin(input.DataURL); e == nil && db.Exec("UPDATE qdt_backup_control_profile SET data_url=? WHERE base_url=? AND tenant=? AND profile_id=?", origin, row.BaseURL, row.Tenant, result.ID).Error != nil {
+				return fiber.NewError(503, "Die Einstellungen konnten nicht vermerkt werden.")
+			}
 		}
 		if !allowed[result.AgentID] {
 			return fiber.ErrBadGateway
@@ -247,7 +285,10 @@ func (s *Server) backupControlOperation(c fiber.Ctx) error {
 		if !backupControlRunAllowed(result, allowed) {
 			return fiber.ErrBadGateway
 		}
-
+		// A canceled order that never started must not be handed out later.
+		if runID != "" && result.Status == "canceled" && s.attachmentDB(c).Exec("DELETE FROM qdt_backup_control_task WHERE base_url=? AND tenant=? AND run_id=?", row.BaseURL, row.Tenant, runID).Error != nil {
+			return fiber.NewError(503, "Der Auftrag wurde abgebrochen, der Vermerk im RMM konnte aber nicht entfernt werden.")
+		}
 		if profileID != "" && result.Status == "queued" && s.NATS != nil {
 			if origin, e := backupControlOrigin(s.backupAPIURL(c)); e == nil {
 				// Polling remains the durable dispatch path if the wake-up is lost.

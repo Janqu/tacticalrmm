@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,8 +52,13 @@ type backupNotifySite struct {
 	runs                      []backupControlRun
 	storage                   []backupControlStorageRow
 	free, total               uint64
-	dataURLs                  []string
 	client                    *http.Client
+	ca                        string
+	// Data servers and whether this pass knows their state; complete: all that are in use.
+	dataURLs     []string
+	dataApproved map[string]bool
+	dataProbed   map[string]bool
+	dataComplete bool
 }
 
 type backupNotifySnapshot struct {
@@ -59,6 +67,8 @@ type backupNotifySnapshot struct {
 	devices  []backupNotifyDevice
 	// Checks without a site that gave an answer, by incident key.
 	checked map[string]bool
+	// Sites (0: none) whose problems could not be stored.
+	failed map[int64]error
 }
 
 type BackupNotifyOptions struct {
@@ -87,6 +97,13 @@ func (s *Server) RunBackupNotify(ctx context.Context, now time.Time, opt BackupN
 	if err != nil {
 		return stats, err
 	}
+	if rules, err = backupNotifyAuthorized(db, rules, func(r backupNotifyRule) {
+		if s.Logger != nil {
+			s.Logger.Warn("backup notification rule is blocked", "rule_id", r.ID, "reason", r.Blocked)
+		}
+	}); err != nil {
+		return stats, err
+	}
 	storage := slices.ContainsFunc(rules, func(r backupNotifyRule) bool { _, due := r.digestDue(now); return due })
 	snapshot, err := s.backupNotifyGather(ctx, now, opt, storage)
 	if err != nil {
@@ -99,6 +116,11 @@ func (s *Server) RunBackupNotify(ctx context.Context, now time.Time, opt BackupN
 		}
 		return err
 	})
+	if s.Logger != nil {
+		for site, failed := range snapshot.failed {
+			s.Logger.Error("backup problems of a site could not be stored", "site_id", site, "error", failed)
+		}
+	}
 	if errors.Is(err, errBackupNotifyDry) {
 		return stats, nil
 	}
@@ -145,14 +167,17 @@ func (s *Server) backupNotifyGather(ctx context.Context, now time.Time, opt Back
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, 16)
 	for _, row := range rows {
-		site := &backupNotifySite{SiteID: row.SiteID, BaseURL: row.BaseURL}
+		site := &backupNotifySite{SiteID: row.SiteID, BaseURL: row.BaseURL, ca: row.CAPEM}
 		out.sites[row.SiteID] = site
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			s.backupNotifyLoadSite(work, row, allowed[row.SiteID], site, storage)
+			// One slow controller must not use up the time of the others.
+			ctx, cancel := context.WithTimeout(work, backupNotifySiteTime)
+			defer cancel()
+			s.backupNotifyLoadSite(ctx, row, allowed[row.SiteID], site, storage)
 		}()
 	}
 	wait.Wait()
@@ -164,9 +189,11 @@ func (s *Server) backupNotifyGather(ctx context.Context, now time.Time, opt Back
 		}
 	}()
 	add := func(p backupNotifyProblem) {
-		if p.Since.IsZero() {
+		// Texts and times of a controller are only claims.
+		if p.Since = p.Since.UTC(); p.Since.Year() < 2000 || p.Since.After(now) {
 			p.Since = now
 		}
+		p.Label, p.Detail = backupNotifyStored(p.Label), backupNotifyStored(p.Detail)
 		out.problems = append(out.problems, p)
 	}
 	for _, row := range rows {
@@ -221,7 +248,7 @@ func (s *Server) backupNotifyGather(ctx context.Context, now time.Time, opt Back
 		id := k.SiteID
 		add(backupNotifyProblem{Key: fmt.Sprintf("site:%d|key_missing|%s", id, k.Profile), Event: "key_missing", Severity: "warning", SiteID: &id, Label: hostnames[k.AgentID]})
 	}
-	backupNotifyInfrastructure(work, opt, out, rows, add)
+	backupNotifyInfrastructure(ctx, opt, out, rows, add)
 	return out, nil
 }
 
@@ -254,6 +281,15 @@ func backupNotifyRun(r backupControlRun) (event, severity string) {
 // The controller answers at most this many alerts or profiles.
 const backupNotifyListLimit = 100
 
+// What one controller may make a pass do.
+const (
+	backupNotifyRuns    = 200
+	backupNotifyLookups = 20
+	backupNotifyOrigins = 8
+)
+
+var backupNotifySiteTime, backupNotifyProbeTime = 30 * time.Second, 30 * time.Second
+
 func (s *Server) backupNotifyLoadSite(ctx context.Context, row backupControlConnection, allowed map[string]bool, out *backupNotifySite, storage bool) {
 	client, err := s.backupControlClientFor(row)
 	if err != nil {
@@ -281,7 +317,8 @@ func (s *Server) backupNotifyLoadSite(ctx context.Context, row backupControlConn
 	}
 	out.allProfiles = len(profiles) < backupNotifyListLimit
 	out.known = len(alerts) < backupNotifyListLimit
-	for _, r := range runs {
+	alerts = alerts[:min(len(alerts), backupNotifyListLimit)]
+	for _, r := range runs[:min(len(runs), backupNotifyRuns)] {
 		if backupControlRunAllowed(r, allowed) {
 			out.runs = append(out.runs, r)
 		}
@@ -293,10 +330,11 @@ func (s *Server) backupNotifyLoadSite(ctx context.Context, row backupControlConn
 			out.profiles = append(out.profiles, p)
 		}
 	}
+	lookups := 0
 	for _, a := range alerts {
 		p, ok := own[a.ProfileID]
 		if !ok && !out.allProfiles && backupControlUUID.MatchString(a.ProfileID) {
-			if client.call(ctx, "GET", "/v1/profiles/"+a.ProfileID, "", nil, &p) != nil {
+			if lookups++; lookups > backupNotifyLookups || client.call(ctx, "GET", "/v1/profiles/"+a.ProfileID, "", nil, &p) != nil {
 				out.known = false
 				continue
 			}
@@ -326,7 +364,9 @@ func (s *Server) backupNotifyLoadSite(ctx context.Context, row backupControlConn
 		DataURL string `json:"data_url"`
 	}
 	urls := []string{}
-	if client.call(ctx, "GET", "/v1/health", "", nil, &health) == nil { // older controllers lack it
+	err = client.call(ctx, "GET", "/v1/health", "", nil, &health)
+	out.dataComplete = out.allProfiles && (err == nil || backupPlanStatus(err) == 404) // older controllers lack it
+	if err == nil {
 		if health.Storage != nil {
 			out.free, out.total = health.Storage.Free, health.Storage.Total
 		}
@@ -337,8 +377,21 @@ func (s *Server) backupNotifyLoadSite(ctx context.Context, row backupControlConn
 	}
 	for _, raw := range urls {
 		if origin, err := backupControlOrigin(raw); raw != "" && err == nil && !slices.Contains(out.dataURLs, origin) {
+			if len(out.dataURLs) == backupNotifyOrigins {
+				out.dataComplete = false
+				break
+			}
 			out.dataURLs = append(out.dataURLs, origin)
 		}
+	}
+	approved, err := backupControlDataOrigins(s.DB.WithContext(ctx), row)
+	if err != nil {
+		out.dataURLs, out.dataComplete = nil, false
+		return
+	}
+	out.dataApproved = map[string]bool{}
+	for _, origin := range out.dataURLs {
+		out.dataApproved[origin] = slices.Contains(approved, origin) || backupNotifyHost(origin) == backupNotifyHost(row.BaseURL)
 	}
 }
 
@@ -360,50 +413,148 @@ func backupNotifyInfrastructure(ctx context.Context, opt BackupNotifyOptions, ou
 			low("rmm_disk_low", "rmm_disk_low", "RMM-Server", 100-used)
 		}
 	}
-	ready := map[string]bool{}
+	probes := backupNotifyProbeAll(ctx, out, rows)
 	for _, row := range rows {
 		site, id := out.sites[row.SiteID], row.SiteID
 		if key := "storage_low|" + site.BaseURL; site.total > 0 && !out.checked[key] {
 			low(key, "storage_low", strings.TrimPrefix(site.BaseURL, "https://"), int(site.free*100/site.total))
 		}
+		site.dataProbed = map[string]bool{}
 		for _, origin := range site.dataURLs {
-			ok, known := ready[origin]
-			if !known {
-				ok = backupNotifyReady(ctx, site.client, origin)
-				ready[origin] = ok
-			}
+			state := probes[backupNotifyProbe{site.ca, origin, site.dataApproved[origin]}]
+			site.dataProbed[origin] = state != ""
 			// A problem of every site that uses it, so that client rules see theirs.
-			if !ok && ctx.Err() == nil {
-				add(backupNotifyProblem{Key: fmt.Sprintf("site:%d|data_unreachable|%s", id, origin), Event: "data_unreachable", Severity: "critical", SiteID: &id, Detail: strings.TrimPrefix(origin, "https://")})
+			if state == "down" {
+				add(backupNotifyProblem{Key: backupNotifyDataKey(id, origin), Event: "data_unreachable", Severity: "critical", SiteID: &id, Detail: strings.TrimPrefix(origin, "https://")})
 			}
 		}
 	}
 }
 
-func backupNotifyReady(ctx context.Context, client *http.Client, origin string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/readyz", nil)
+func backupNotifyDataKey(site int64, origin string) string {
+	return fmt.Sprintf("site:%d|data_unreachable|%s", site, origin)
+}
+
+func backupNotifyHost(origin string) string {
+	u, err := url.Parse(origin)
 	if err != nil {
-		return false
+		return ""
 	}
-	res, err := client.Do(req)
+	return strings.ToLower(u.Hostname())
+}
+
+// backupNotifyProbe: the same address may be trusted at one site and not at another.
+type backupNotifyProbe struct {
+	ca, origin string
+	approved   bool
+}
+
+// backupNotifyProbeAll asks every data server once, in a time of its own. A missing
+// answer means that there was no time for it.
+func backupNotifyProbeAll(ctx context.Context, out *backupNotifySnapshot, rows []backupControlConnection) map[backupNotifyProbe]string {
+	ctx, cancel := context.WithTimeout(ctx, backupNotifyProbeTime)
+	defer cancel()
+	states := map[backupNotifyProbe]string{}
+	seen := map[backupNotifyProbe]bool{}
+	var mu sync.Mutex
+	var wait sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	// The first address of every site comes before the second of any.
+	for n := range backupNotifyOrigins {
+		for _, row := range rows {
+			site := out.sites[row.SiteID]
+			if n >= len(site.dataURLs) || site.client == nil {
+				continue
+			}
+			probe := backupNotifyProbe{site.ca, site.dataURLs[n], site.dataApproved[site.dataURLs[n]]}
+			if seen[probe] {
+				continue
+			}
+			seen[probe] = true
+			wait.Add(1)
+			go func() {
+				defer wait.Done()
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				defer func() { <-slots }()
+				state := backupNotifyReady(ctx, site.client, probe)
+				mu.Lock()
+				defer mu.Unlock()
+				states[probe] = state
+			}()
+		}
+	}
+	wait.Wait()
+	return states
+}
+
+var errBackupNotifyPrivate = errors.New("address is not public")
+
+// backupNotifyReady answers up, down, private or nothing. Addresses a controller merely
+// names may not lead into the network of the RMM.
+func backupNotifyReady(parent context.Context, client *http.Client, probe backupNotifyProbe) string {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe.origin+"/readyz", nil)
 	if err != nil {
-		return false
+		return "down"
+	}
+	limited := *client
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		transport = transport.Clone()
+		transport.DisableKeepAlives = true
+		if !probe.approved {
+			transport.DialContext = (&net.Dialer{Control: func(network, address string, conn syscall.RawConn) error {
+				if urlActionDialControl(network, address, conn) != nil {
+					return errBackupNotifyPrivate
+				}
+				return nil
+			}}).DialContext
+		}
+		limited.Transport = transport
+	} else if !probe.approved {
+		return "private"
+	}
+	res, err := limited.Do(req)
+	switch {
+	case errors.Is(err, errBackupNotifyPrivate):
+		return "private"
+	case parent.Err() != nil:
+		return ""
+	case err != nil:
+		return "down"
 	}
 	res.Body.Close()
-	return res.StatusCode == 200
+	if res.StatusCode != 200 {
+		return "down"
+	}
+	return "up"
 }
 
 // covered reports whether this pass could have seen the incident; only then does its
-// absence mean that it ended.
+// absence mean that it ended. Keys are stored as hashes.
 func (p *backupNotifySnapshot) covered(key, event string, site *int64) bool {
+	id := int64(0)
+	if site != nil {
+		id = *site
+	}
+	if p.failed[id] != nil {
+		return false
+	}
 	if site == nil {
+		for checked := range p.checked {
+			if backupHash(checked) == key {
+				return true
+			}
+		}
 		used := event != "storage_low"
 		for _, s := range p.sites {
-			used = used || "storage_low|"+s.BaseURL == key
+			used = used || backupHash("storage_low|"+s.BaseURL) == key
 		}
-		return p.checked[key] || !used
+		return !used
 	}
 	s := p.sites[*site]
 	if s == nil { // no longer connected
@@ -415,7 +566,12 @@ func (p *backupNotifySnapshot) covered(key, event string, site *int64) bool {
 	case "token_failing":
 		return s.identity
 	case "data_unreachable":
-		return len(s.dataURLs) > 0
+		for _, origin := range s.dataURLs {
+			if backupHash(backupNotifyDataKey(*site, origin)) == key {
+				return s.dataProbed[origin]
+			}
+		}
+		return s.dataComplete // no longer in use
 	case "no_plan":
 		return s.allProfiles
 	case "key_missing":
@@ -584,8 +740,11 @@ func backupNotifyEvaluate(tx *gorm.DB, now time.Time, snapshot *backupNotifySnap
 	if err != nil {
 		return 0, err
 	}
-	// The narrowest rule speaks first; a recipient hears of an incident once.
-	order := []string{"site", "client", "global"}
+	if rules, err = backupNotifyAuthorized(tx, rules, nil); err != nil {
+		return 0, err
+	}
+	// The broadest rule speaks first; a recipient hears of an incident once.
+	order := []string{"global", "client", "site"}
 	slices.SortStableFunc(rules, func(a, b backupNotifyRule) int {
 		return cmp.Or(cmp.Compare(slices.Index(order, a.Scope), slices.Index(order, b.Scope)), cmp.Compare(a.ID, b.ID))
 	})
@@ -639,12 +798,40 @@ func backupNotifyEvaluate(tx *gorm.DB, now time.Time, snapshot *backupNotifySnap
 
 // backupNotifyIncidents stores the problems of this pass and ends the ones that are gone.
 func backupNotifyIncidents(tx *gorm.DB, now time.Time, snapshot *backupNotifySnapshot) ([]backupNotifyIncident, error) {
-	seen := map[string]bool{}
+	// Keys from before the hashes; one that stays the same is not a new problem.
+	if err := tx.Exec(`UPDATE qdt_backup_notify_incident i SET key=encode(sha256(convert_to(key,'UTF8')),'hex') WHERE key !~ '^[0-9a-f]{64}$'
+		AND NOT (resolved_at IS NULL AND EXISTS(SELECT 1 FROM qdt_backup_notify_incident h WHERE h.resolved_at IS NULL AND h.key=encode(sha256(convert_to(i.key,'UTF8')),'hex')))`).Error; err != nil {
+		return nil, err
+	}
+	seen, bySite, order := map[string]bool{}, map[int64][]backupNotifyProblem{}, []int64{}
 	for _, p := range snapshot.problems {
-		seen[p.Key] = true
-		if err := tx.Exec(`INSERT INTO qdt_backup_notify_incident(key,event,severity,site_id,label,detail,since,opened_at) VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(key) WHERE resolved_at IS NULL DO UPDATE SET severity=excluded.severity,label=excluded.label,detail=excluded.detail`, p.Key, p.Event, p.Severity, p.SiteID, p.Label, p.Detail, p.Since, now).Error; err != nil {
-			return nil, err
+		id := int64(0)
+		if p.SiteID != nil {
+			id = *p.SiteID
+		}
+		if bySite[id] == nil {
+			order = append(order, id)
+		}
+		bySite[id] = append(bySite[id], p)
+	}
+	for _, id := range order {
+		// What cannot be stored for one site must not end the pass for the others.
+		err := tx.Transaction(func(tx *gorm.DB) error {
+			for _, p := range bySite[id] {
+				key := backupHash(p.Key)
+				seen[key] = true
+				if err := tx.Exec(`INSERT INTO qdt_backup_notify_incident(key,event,severity,site_id,label,detail,since,opened_at) VALUES(?,?,?,?,?,?,?,?)
+					ON CONFLICT(key) WHERE resolved_at IS NULL DO UPDATE SET severity=excluded.severity,label=excluded.label,detail=excluded.detail`, key, p.Event, p.Severity, p.SiteID, p.Label, p.Detail, p.Since, now).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			if snapshot.failed == nil {
+				snapshot.failed = map[int64]error{}
+			}
+			snapshot.failed[id] = err
 		}
 	}
 	var incidents []backupNotifyIncident
@@ -695,7 +882,7 @@ func backupNotifyOpen(tx *gorm.DB, now time.Time, rules []backupNotifyRule, inci
 				switch {
 				case once && (known || i.Since.Before(r.CreatedAt)):
 					continue
-				case known && n.RuleID != r.ID, i.Event == "no_plan" && !plansDue:
+				case i.Event == "no_plan" && !plansDue: // no rule owns an incident and silences others
 					continue
 				case !known:
 					fresh = true
@@ -752,12 +939,18 @@ func backupNotifyEnded(tx *gorm.DB, now time.Time, rules []backupNotifyRule, inc
 			if key.incident != i.ID {
 				continue
 			}
-			r, ok := byRule[n.RuleID]
-			if ok = ok && i.Event != "no_plan" && !slices.Contains(backupNotifyOnce, i.Event) && slices.Contains(r.recipients(), key.recipient) && r.inScope(i); ok {
-				if r.quiet(now) {
+			tell := func(r backupNotifyRule) bool { return slices.Contains(r.recipients(), key.recipient) && r.inScope(i) }
+			if i.Event != "no_plan" && !slices.Contains(backupNotifyOnce, i.Event) && slices.ContainsFunc(rules, tell) {
+				// Preferably by the rule that told of the beginning, else by any that may.
+				awake := func(r backupNotifyRule) bool { return tell(r) && !r.quiet(now) }
+				at := slices.IndexFunc(rules, func(r backupNotifyRule) bool { return r.ID == n.RuleID && awake(r) })
+				if at < 0 {
+					at = slices.IndexFunc(rules, awake)
+				}
+				if at < 0 {
 					continue
 				}
-				g := group{n.RuleID, key.recipient}
+				g := group{rules[at].ID, key.recipient}
 				ended[g] = append(ended[g], i)
 			}
 			if err := tx.Exec("UPDATE qdt_backup_notify_notice SET resolved=true WHERE incident_id=? AND recipient=?", key.incident, key.recipient).Error; err != nil {

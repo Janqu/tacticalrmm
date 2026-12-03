@@ -243,6 +243,18 @@ func (s *Server) backupControlPlanUpdate(c fiber.Ctx) error {
 		if plan.Version != input.Version {
 			return backupControlProblem(409, "version_conflict", "Schutzplan wurde geändert; bitte neu laden.")
 		}
+		// Whoever applies the plan later need not be the one who wrote it.
+		sites := map[int64][]string{}
+		for _, m := range plan.Members {
+			if m.ProfileID != nil {
+				sites[m.SiteID] = append(sites[m.SiteID], *m.ProfileID)
+			}
+		}
+		for site, profiles := range sites {
+			if err = s.backupControlScriptGuard(c, tx, site, profiles...); err != nil {
+				return err
+			}
+		}
 		plan.Name, plan.Settings, plan.Version = input.Name, input.Settings, plan.Version+1
 		if tx.Exec("UPDATE qdt_backup_control_plan SET name=?,settings=?::jsonb,version=?,updated_at=now() WHERE id=?", plan.Name, raw, plan.Version, plan.ID).Error != nil {
 			return fiber.NewError(503, "Schutzplan konnte nicht gespeichert werden.")

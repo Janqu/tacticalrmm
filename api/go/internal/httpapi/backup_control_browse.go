@@ -209,7 +209,7 @@ func (s *Server) backupControlBrowse(c fiber.Ctx) error {
 		payload["path"], payload["cursor"], payload["source_location"] = input.Path, input.Cursor, input.SourceLocation
 	}
 	location := payload["source_location"]
-	client, source, err := s.backupControlRecoverySource(c, target, location)
+	client, _, source, err := s.backupControlRecoverySource(c, target, location)
 	if err != nil {
 		return err
 	}

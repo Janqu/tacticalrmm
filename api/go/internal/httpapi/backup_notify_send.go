@@ -104,7 +104,7 @@ func backupNotifyObsolete(db *gorm.DB, m backupNotifyMessage) (string, error) {
 	case time.Since(m.CreatedAt) > 24*time.Hour:
 		return "Nach 24 Stunden nicht mehr zugestellt.", nil
 	}
-	return "", nil
+	return backupNotifyBlocked(db, rules[0])
 }
 
 // backupNotifySend uses the mail server and the Matrix channels of the RMM.

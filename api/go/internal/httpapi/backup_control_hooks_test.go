@@ -32,11 +32,17 @@ func TestBackupControlHooksPostgres(t *testing.T) {
 	x := newBrowseTest(t)
 	profile := backupControlProfile{ID: "00000000-0000-0000-0000-000000000001", AgentID: "agent-one"}
 	claim := ""
-	var claimed map[string]any
+	var claimed, finished map[string]any
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/identity":
 			io.WriteString(w, `{"tenant":"t","role":"operator"}`)
+		case r.URL.Path == "/v1/profiles":
+			json.NewEncoder(w).Encode([]backupControlProfile{profile, {ID: "00000000-0000-0000-0000-000000000002", AgentID: "agent-one"}})
+		case strings.HasSuffix(r.URL.Path, "/finish"):
+			finished = nil
+			json.NewDecoder(r.Body).Decode(&finished)
+			io.WriteString(w, `{}`)
 		case strings.HasPrefix(r.URL.Path, "/v1/profiles/"):
 			json.NewEncoder(w).Encode(profile)
 		case strings.HasSuffix(r.URL.Path, "/claim"):

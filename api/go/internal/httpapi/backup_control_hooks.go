@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -66,6 +67,19 @@ func (h backupControlHookSettings) valid() bool {
 	return true
 }
 
+// audit names what was set up; arguments may hold secrets.
+func (h backupControlHookSettings) audit() map[string]any {
+	out := map[string]any{}
+	for phase, hook := range map[string]*backupControlHook{"pre": h.Pre, "post": h.Post} {
+		out[phase] = nil
+		if hook != nil {
+			args, _ := json.Marshal(hook.Args)
+			out[phase] = map[string]any{"script_id": hook.ScriptID, "timeout": hook.Timeout, "workdir": hook.WorkDir, "fail_backup": hook.FailBackup, "always": hook.Always, "args_sha256": backupHash(string(args))}
+		}
+	}
+	return out
+}
+
 // backupControlHooksFromRMM maps the scripts of a former plan of this server.
 func backupControlHooksFromRMM(raw json.RawMessage) (backupControlHookSettings, error) {
 	old, err := parseBackupHooks(raw)
@@ -118,18 +132,23 @@ func (s *Server) backupControlHookPayload(tx *gorm.DB, agent int64, h backupCont
 				return nil, errors.New("Skriptargumente konnten nicht aufgelöst werden.")
 			}
 		}
+		// cmd.exe parses the arguments of a batch file again.
+		if args, _ := script["args"].([]string); script["shell"] == "cmd" && slices.ContainsFunc(args, func(arg string) bool { return strings.ContainsAny(arg, "&|<>^%!\"\r\n") }) {
+			return nil, errors.New(`Argumente für Batch-Skripte dürfen & | < > ^ % ! " und Zeilenumbrüche nicht enthalten.`)
+		}
 	}
 	return out, nil
 }
 
 type backupControlHookRow struct {
-	SiteID                  int64
-	ProfileID, AgentID, Raw string
+	SiteID                                   int64
+	ProfileID, AgentID, BaseURL, Tenant, Raw string
+	Version                                  int64
 }
 
 func backupControlHookRows(db *gorm.DB, site int64, agent string) ([]backupControlHookRow, error) {
 	var rows []backupControlHookRow
-	err := db.Table("qdt_backup_control_hook").Select("site_id,profile_id,agent_id,settings::text AS raw").Where("site_id=? AND agent_id=?", site, agent).Find(&rows).Error
+	err := db.Table("qdt_backup_control_hook").Select("site_id,profile_id,agent_id,base_url,tenant,version,settings::text AS raw").Where("site_id=? AND agent_id=?", site, agent).Find(&rows).Error
 	return rows, err
 }
 
@@ -166,7 +185,7 @@ func (s *Server) registerBackupControlHooks(app *fiber.App, base string) {
 }
 
 // backupControlHookProfile admits only profiles of this site's devices.
-func (s *Server) backupControlHookProfile(c fiber.Ctx) (site int64, profile backupControlProfile, agent int64, err error) {
+func (s *Server) backupControlHookProfile(c fiber.Ctx, more ...func(*backupControlClient, backupControlProfile) error) (site int64, profile backupControlProfile, agent int64, err error) {
 	client, id, err := s.backupControlSiteProfile(c)
 	if err != nil {
 		return
@@ -181,6 +200,11 @@ func (s *Server) backupControlHookProfile(c fiber.Ctx) (site int64, profile back
 	if err = s.DB.WithContext(c.Context()).Table("agents_agent").Select("id").Where("site_id=? AND agent_id=?", site, profile.AgentID).Take(&agent).Error; err != nil {
 		err = fiber.ErrNotFound
 	}
+	for _, f := range more {
+		if err == nil {
+			err = f(client, profile)
+		}
+	}
 	return
 }
 
@@ -192,13 +216,16 @@ func (s *Server) backupControlHooksAnswer(c fiber.Ctx, site int64, profile backu
 	out := struct {
 		ProfileID string `json:"profile_id"`
 		backupControlHookSettings
-		CanEdit bool `json:"can_edit"`
+		// 0: none stored.
+		Version int64 `json:"version"`
+		CanEdit bool  `json:"can_edit"`
 	}{ProfileID: profile.ID, CanEdit: principal(c).Can("can_run_scripts") && principal(c).Can("can_manage_sites")}
 	for _, row := range rows {
 		if row.ProfileID == profile.ID {
 			if err = json.Unmarshal([]byte(row.Raw), &out.backupControlHookSettings); err != nil {
 				return err
 			}
+			out.Version = row.Version
 		}
 	}
 	// Arguments may hold secrets.
@@ -223,15 +250,38 @@ func (s *Server) backupControlHooksPut(c fiber.Ctx) error {
 		backupControlHookSettings
 		// Takes over the scripts of a former plan of this server for the same device.
 		RMMProfileID int64 `json:"rmm_profile_id"`
+		// Refuses to overwrite a change made meanwhile; missing from older interfaces.
+		Version *int64 `json:"version"`
 	}
 	if err := backupControlDecode(c, &input); err != nil {
 		return err
 	}
-	site, profile, agent, err := s.backupControlHookProfile(c)
+	db := s.attachmentDB(c)
+	var row backupControlConnection
+	site, profile, agent, err := s.backupControlHookProfile(c, func(client *backupControlClient, profile backupControlProfile) error {
+		var rows []backupControlProfile
+		id, err := s.backupControlSite(c)
+		if err != nil {
+			return err
+		}
+		if row, err = s.backupControlLoad(c, id); err != nil {
+			return err
+		}
+		if err = client.call(c.Context(), "GET", "/v1/profiles", "", nil, &rows); err != nil {
+			return err
+		}
+		// From now on this device runs only what is known here.
+		rows = slices.DeleteFunc(rows, func(p backupControlProfile) bool {
+			return p.AgentID != profile.AgentID || !backupControlUUID.MatchString(p.ID)
+		})
+		if backupControlKnow(db, row, append(rows, profile)...) != nil {
+			return fiber.NewError(503, "Die Einstellungen konnten nicht vermerkt werden.")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	db := s.attachmentDB(c)
 	if input.RMMProfileID != 0 {
 		if input.Pre != nil || input.Post != nil {
 			return fiber.ErrBadRequest
@@ -255,9 +305,14 @@ func (s *Server) backupControlHooksPut(c fiber.Ctx) error {
 	if !h.valid() {
 		return fiber.NewError(400, "Skript, Zeitlimit von 1 bis 180 Sekunden und ein absolutes Arbeitsverzeichnis angeben.")
 	}
+	c.Locals("backup_control_details", h.audit())
 	if h.Pre == nil && h.Post == nil {
-		if err = db.Exec("DELETE FROM qdt_backup_control_hook WHERE site_id=? AND profile_id=?", site, profile.ID).Error; err != nil {
+		gone := db.Exec("DELETE FROM qdt_backup_control_hook WHERE site_id=? AND profile_id=? AND (?::bigint IS NULL OR version=?)", site, profile.ID, input.Version, input.Version)
+		if gone.Error != nil {
 			return fiber.NewError(503, "Skripte konnten nicht gespeichert werden.")
+		}
+		if gone.RowsAffected == 0 && input.Version != nil && *input.Version != 0 {
+			return backupControlProblem(409, "version_conflict", "Die Skripte wurden inzwischen geändert; bitte neu laden.")
 		}
 		return s.backupControlHooksAnswer(c, site, profile)
 	}
@@ -275,9 +330,16 @@ func (s *Server) backupControlHooksPut(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err = db.Exec(`INSERT INTO qdt_backup_control_hook(site_id,profile_id,agent_id,settings,updated_by) VALUES(?,?,?,?::jsonb,?)
-		ON CONFLICT(site_id,profile_id) DO UPDATE SET agent_id=excluded.agent_id,settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`, site, profile.ID, profile.AgentID, string(raw), principal(c).User.Username).Error; err != nil {
+	saved := db.Exec(`INSERT INTO qdt_backup_control_hook(site_id,profile_id,agent_id,settings,updated_by,base_url,tenant) SELECT ?,?,?,?::jsonb,?,?,?
+		WHERE COALESCE(?::bigint,0)=0 OR EXISTS(SELECT 1 FROM qdt_backup_control_hook WHERE site_id=? AND profile_id=?)
+		ON CONFLICT(site_id,profile_id) DO UPDATE SET agent_id=excluded.agent_id,settings=excluded.settings,updated_by=excluded.updated_by,base_url=excluded.base_url,tenant=excluded.tenant,version=qdt_backup_control_hook.version+1,updated_at=now()
+		WHERE ?::bigint IS NULL OR qdt_backup_control_hook.version=? OR qdt_backup_control_hook.agent_id<>excluded.agent_id`, site, profile.ID, profile.AgentID, string(raw), principal(c).User.Username, row.BaseURL, row.Tenant,
+		input.Version, site, profile.ID, input.Version, input.Version)
+	if saved.Error != nil {
 		return fiber.NewError(503, "Skripte konnten nicht gespeichert werden.")
+	}
+	if saved.RowsAffected != 1 {
+		return backupControlProblem(409, "version_conflict", "Die Skripte wurden inzwischen geändert; bitte neu laden.")
 	}
 	return s.backupControlHooksAnswer(c, site, profile)
 }

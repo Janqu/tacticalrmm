@@ -93,7 +93,8 @@ type notifyTest struct {
 func newNotifyTest(t *testing.T) *notifyTest {
 	f := newBackupPlanFixture(t)
 	f.exec(`INSERT INTO accounts_role_can_view_clients(role_id,client_id) VALUES(8,1)`)
-	x := &notifyTest{backupPlanFixture: f, now: time.Now().UTC()}
+	f.exec(`INSERT INTO accounts_user(id,username,is_superuser,is_active) VALUES(901,'root',true,true)`)
+	x := &notifyTest{backupPlanFixture: f, now: time.Now().UTC().Add(-2 * time.Second)} // clocks differ a little
 	x.p = &accounts.Principal{User: accounts.User{ID: 1, Username: "root", IsSuperuser: true}}
 	rules := "/notify/"
 	f.app.Get(rules, backupNotifyPermission, f.s.backupNotifyList)
@@ -199,7 +200,7 @@ func TestBackupNotifyScopesPostgres(t *testing.T) {
 	body := func(scope string) string {
 		return `{"enabled":true,"scope":"` + scope + `,"events":["backup_failed"],"emails":["one@example.de"]}`
 	}
-	x.p = &accounts.Principal{User: accounts.User{ID: 10}, Role: &accounts.Role{ID: 8, CanManageSites: true}} // client 1
+	x.p = &accounts.Principal{User: accounts.User{ID: 10, Username: "ten"}, Role: &accounts.Role{ID: 8, CanManageSites: true}} // client 1
 	x.call("POST", "/notify/", body(`global"`), 403)
 	x.call("POST", "/notify/", body(`client","client_id":2`), 403)
 	x.call("POST", "/notify/", body(`site","site_id":2`), 403)
@@ -210,7 +211,7 @@ func TestBackupNotifyScopesPostgres(t *testing.T) {
 		}
 	}
 	x.call("DELETE", "/notify/1/", "", 404)
-	x.p = &accounts.Principal{User: accounts.User{ID: 9}, Role: &accounts.Role{ID: 7, CanManageSites: true, CanEditCoreSettings: true}} // site 1 only
+	x.p = &accounts.Principal{User: accounts.User{ID: 9, Username: "nine"}, Role: &accounts.Role{ID: 7, CanManageSites: true, CanEditCoreSettings: true}} // site 1 only
 	x.call("POST", "/notify/", body(`client","client_id":1`), 403)
 	x.call("POST", "/notify/", body(`global"`), 403)
 	x.call("POST", "/notify/", body(`site","site_id":1`), 201)

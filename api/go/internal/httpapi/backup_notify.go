@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -62,18 +64,22 @@ type backupNotifyQuiet struct {
 }
 
 type backupNotifyRule struct {
-	ID                   int64     `json:"id"`
-	Enabled              bool      `json:"enabled"`
-	Scope                string    `json:"scope"`
-	ClientID             *int64    `json:"client_id"`
-	SiteID               *int64    `json:"site_id"`
-	Version              int64     `json:"version"`
-	CreatedAt            time.Time `json:"created_at"`
-	Raw                  string    `json:"-"`
+	ID           int64     `json:"id"`
+	Enabled      bool      `json:"enabled"`
+	Scope        string    `json:"scope"`
+	ClientID     *int64    `json:"client_id"`
+	SiteID       *int64    `json:"site_id"`
+	Version      int64     `json:"version"`
+	CreatedAt    time.Time `json:"created_at"`
+	SiteClientID *int64    `json:"-"`
+	CreatedBy    string    `json:"-"`
+	Raw          string    `json:"-"`
+	// Why the rule sends nothing at present.
+	Blocked              string `json:"blocked,omitempty" gorm:"-"`
 	backupNotifySettings `gorm:"-"`
 }
 
-const backupNotifyRuleColumns = "id,enabled,scope,client_id,site_id,version,created_at,settings::text AS raw"
+const backupNotifyRuleColumns = "id,enabled,scope,client_id,site_id,version,created_at,site_client_id,created_by,settings::text AS raw"
 
 func (s *Server) registerBackupNotify(app *fiber.App) {
 	const rules = "/qdt_backup/control/notify/rules/"
@@ -96,27 +102,86 @@ func backupNotifyPermission(c fiber.Ctx) error {
 
 // backupNotifyAllowed: a rule reports everything in its scope, also what is added
 // later, so its author must see all of that.
-func backupNotifyAllowed(c fiber.Ctx, db *gorm.DB, scope string, client, site *int64) (bool, error) {
+func backupNotifyAllowed(p *accounts.Principal, db *gorm.DB, scope string, client, site *int64) (bool, error) {
 	switch {
 	case scope == "global" && client == nil && site == nil:
-		if !principal(c).Can("can_edit_core_settings") {
+		if !p.Can("can_edit_core_settings") {
 			return false, nil
 		}
-		return backupUnrestricted(c, db)
+		return backupUnrestricted(p, db)
 	case scope == "client" && client != nil && site == nil:
-		if !principal(c).Can("can_manage_sites") {
+		if !p.Can("can_manage_sites") {
 			return false, nil
 		}
-		return backupWholeClient(c, db, *client)
+		return backupWholeClient(p, db, *client)
 	case scope == "site" && site != nil && client == nil:
-		if !principal(c).Can("can_manage_sites") {
+		if !p.Can("can_manage_sites") {
 			return false, nil
 		}
 		var n int64
-		err := clientSiteScope(db.Session(&gorm.Session{NewDB: true}).Table("clients_site x"), c, false, false).Where("x.id=?", *site).Count(&n).Error
+		err := clientSiteScopeForPrincipal(db.Session(&gorm.Session{NewDB: true}).Table("clients_site x"), p, false, false).Where("x.id=?", *site).Count(&n).Error
 		return n == 1, err
 	}
 	return false, nil
+}
+
+// backupNotifyAuthor loads who wrote a rule, with the rights of today; nil without any.
+func backupNotifyAuthor(db *gorm.DB, username string) (*accounts.Principal, error) {
+	p := &accounts.Principal{}
+	err := db.Where("username=? AND is_active", username).Take(&p.User).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err == nil && p.User.RoleID != nil {
+		p.Role = &accounts.Role{}
+		err = db.Take(p.Role, *p.User.RoleID).Error
+	}
+	return p, err
+}
+
+// backupNotifyBlocked: a rule ends with the rights of its author, and with a site that
+// went to another customer.
+func backupNotifyBlocked(db *gorm.DB, r backupNotifyRule) (string, error) {
+	author, err := backupNotifyAuthor(db, r.CreatedBy)
+	if err != nil {
+		return "", err
+	}
+	ok := false
+	if author != nil {
+		if ok, err = backupNotifyAllowed(author, db, r.Scope, r.ClientID, r.SiteID); err != nil {
+			return "", err
+		}
+	}
+	if !ok {
+		return "Wer die Regel zuletzt gespeichert hat, darf diesen Bereich nicht mehr verwalten. Zum Fortsetzen neu speichern.", nil
+	}
+	if r.SiteID != nil {
+		var client []int64
+		if err = db.Table("clients_site").Where("id=?", *r.SiteID).Pluck("client_id", &client).Error; err != nil {
+			return "", err
+		}
+		if len(client) != 1 || r.SiteClientID == nil || *r.SiteClientID != client[0] {
+			return "Der Standort gehört inzwischen zu einem anderen Kunden. Zum Fortsetzen neu speichern.", nil
+		}
+	}
+	return "", nil
+}
+
+// backupNotifyAuthorized keeps the rules that may send.
+func backupNotifyAuthorized(db *gorm.DB, rules []backupNotifyRule, blocked func(backupNotifyRule)) ([]backupNotifyRule, error) {
+	out := []backupNotifyRule{}
+	for _, r := range rules {
+		var err error
+		if r.Blocked, err = backupNotifyBlocked(db, r); err != nil {
+			return nil, err
+		}
+		if r.Blocked == "" {
+			out = append(out, r)
+		} else if blocked != nil {
+			blocked(r)
+		}
+	}
+	return out, nil
 }
 
 func backupNotifyAddress(raw string) (string, bool) {
@@ -233,7 +298,10 @@ func (s *Server) backupNotifyList(c fiber.Ctx) error {
 	}
 	out := []backupNotifyRule{}
 	for _, row := range rows {
-		ok, err := backupNotifyAllowed(c, db, row.Scope, row.ClientID, row.SiteID)
+		ok, err := backupNotifyAllowed(principal(c), db, row.Scope, row.ClientID, row.SiteID)
+		if err == nil && ok {
+			row.Blocked, err = backupNotifyBlocked(db, row)
+		}
 		if err != nil {
 			return unavailable
 		}
@@ -246,12 +314,15 @@ func (s *Server) backupNotifyList(c fiber.Ctx) error {
 
 // backupNotifyChannels offers names only; tokens and rooms stay with the administrators.
 func (s *Server) backupNotifyChannels(c fiber.Ctx) error {
+	if !principal(c).Can("can_view_core_settings") && !principal(c).Can("can_edit_core_settings") {
+		return fiber.ErrForbidden
+	}
 	rows := []struct {
 		ID      int64  `json:"id"`
 		Name    string `json:"name"`
 		Enabled bool   `json:"enabled"`
 	}{}
-	if err := s.attachmentDB(c).Table("alerts_matrixchannel").Select("id,enabled").Order("name").Find(&rows).Error; err != nil {
+	if err := s.attachmentDB(c).Table("alerts_matrixchannel").Select("id,name,enabled").Order("name").Find(&rows).Error; err != nil {
 		return fiber.NewError(503, "Matrix-Kanäle nicht verfügbar.")
 	}
 	return c.JSON(rows)
@@ -269,7 +340,7 @@ func (s *Server) backupNotifyOne(c fiber.Ctx, db *gorm.DB) (backupNotifyRule, er
 	if len(rows) != 1 {
 		return backupNotifyRule{}, fiber.ErrNotFound
 	}
-	ok, err := backupNotifyAllowed(c, db, rows[0].Scope, rows[0].ClientID, rows[0].SiteID)
+	ok, err := backupNotifyAllowed(principal(c), db, rows[0].Scope, rows[0].ClientID, rows[0].SiteID)
 	if err != nil {
 		return backupNotifyRule{}, fiber.NewError(503, "Benachrichtigungen nicht verfügbar.")
 	}
@@ -293,12 +364,27 @@ func (s *Server) backupNotifySave(c fiber.Ctx) error {
 		return err
 	}
 	db := s.attachmentDB(c)
-	ok, err := backupNotifyAllowed(c, db, input.Scope, input.ClientID, input.SiteID)
+	ok, err := backupNotifyAllowed(principal(c), db, input.Scope, input.ClientID, input.SiteID)
 	if err != nil {
 		return fiber.NewError(503, "Berechtigung nicht prüfbar.")
 	}
 	if !ok {
 		return fiber.NewError(403, "Für diesen Geltungsbereich fehlt die Berechtigung.")
+	}
+	create := c.Method() == fiber.MethodPost
+	var before backupNotifyRule
+	if !create {
+		if before, err = s.backupNotifyOne(c, db); err != nil {
+			return err
+		}
+	}
+	// Channels lead out of the customer: only administrators connect them with a scope.
+	kept := before.MatrixChannels
+	if before.target() != backupNotifyTarget(input.Scope, input.ClientID, input.SiteID) {
+		kept = nil
+	}
+	if !principal(c).Can("can_edit_core_settings") && slices.ContainsFunc(input.MatrixChannels, func(id int64) bool { return !slices.Contains(kept, id) }) {
+		return backupControlProblem(403, "channel_permission", "Matrix-Kanäle darf nur die Administration hinzufügen.")
 	}
 	if err = input.normalize(db); err != nil {
 		return err
@@ -307,11 +393,13 @@ func (s *Server) backupNotifySave(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	create := c.Method() == fiber.MethodPost
 	var id int64
 	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := backupNotifyLimits(tx, before.ID, input.Scope, input.ClientID, input.SiteID, input.recipients()); err != nil {
+			return err
+		}
 		if create {
-			if err := tx.Raw(`INSERT INTO qdt_backup_notify_rule(enabled,scope,client_id,site_id,settings,created_by) VALUES(?,?,?,?,?::jsonb,?) RETURNING id`, input.Enabled, input.Scope, input.ClientID, input.SiteID, string(raw), principal(c).User.Username).Scan(&id).Error; err != nil {
+			if err := tx.Raw(`INSERT INTO qdt_backup_notify_rule(enabled,scope,client_id,site_id,settings,created_by,site_client_id) VALUES(?,?,?,?,?::jsonb,?,(SELECT client_id FROM clients_site WHERE id=?)) RETURNING id`, input.Enabled, input.Scope, input.ClientID, input.SiteID, string(raw), principal(c).User.Username, input.SiteID).Scan(&id).Error; err != nil {
 				return fiber.NewError(503, "Benachrichtigung konnte nicht gespeichert werden.")
 			}
 			return nil
@@ -321,7 +409,7 @@ func (s *Server) backupNotifySave(c fiber.Ctx) error {
 			return err
 		}
 		id = old.ID
-		changed := tx.Exec(`UPDATE qdt_backup_notify_rule SET enabled=?,scope=?,client_id=?,site_id=?,settings=?::jsonb,version=version+1 WHERE id=? AND version=?`, input.Enabled, input.Scope, input.ClientID, input.SiteID, string(raw), id, input.Version)
+		changed := tx.Exec(`UPDATE qdt_backup_notify_rule SET enabled=?,scope=?,client_id=?,site_id=?,settings=?::jsonb,created_by=?,site_client_id=(SELECT client_id FROM clients_site WHERE id=?),version=version+1 WHERE id=? AND version=?`, input.Enabled, input.Scope, input.ClientID, input.SiteID, string(raw), principal(c).User.Username, input.SiteID, id, input.Version)
 		if changed.Error != nil {
 			return fiber.NewError(503, "Benachrichtigung konnte nicht gespeichert werden.")
 		}
@@ -341,6 +429,56 @@ func (s *Server) backupNotifySave(c fiber.Ctx) error {
 		c.Status(201)
 	}
 	return c.JSON(rows[0])
+}
+
+const (
+	backupNotifyRuleLimit      = 20 // per scope
+	backupNotifyRuleTotal      = 500
+	backupNotifyRecipientLimit = 50 // per scope
+	backupNotifyTestLimit      = 10 // per user and hour
+)
+
+func backupNotifyTarget(scope string, client, site *int64) string {
+	for _, id := range []*int64{client, site} {
+		if id != nil {
+			scope += ":" + strconv.FormatInt(*id, 10)
+		}
+	}
+	return scope
+}
+
+func (r backupNotifyRule) target() string { return backupNotifyTarget(r.Scope, r.ClientID, r.SiteID) }
+
+// backupNotifyLimits counts all rules, also those the user does not see.
+func backupNotifyLimits(tx *gorm.DB, own int64, scope string, client, site *int64, recipients []string) error {
+	unavailable := fiber.NewError(503, "Benachrichtigungen nicht verfügbar.")
+	if tx.Exec("SELECT pg_advisory_xact_lock(hashtext('qdt_backup_notify_rules'))").Error != nil {
+		return unavailable
+	}
+	rules, err := backupNotifyLoad(tx, "id<>?", own)
+	if err != nil {
+		return unavailable
+	}
+	n := 0
+	all := map[string]bool{}
+	for _, r := range rules {
+		if r.target() == backupNotifyTarget(scope, client, site) {
+			n++
+			for _, recipient := range r.recipients() {
+				all[recipient] = true
+			}
+		}
+	}
+	for _, recipient := range recipients {
+		all[recipient] = true
+	}
+	if n >= backupNotifyRuleLimit || len(rules) >= backupNotifyRuleTotal {
+		return backupControlProblem(409, "rule_limit", fmt.Sprintf("Höchstens %d Benachrichtigungen je Bereich und %d insgesamt.", backupNotifyRuleLimit, backupNotifyRuleTotal))
+	}
+	if len(all) > backupNotifyRecipientLimit {
+		return backupControlProblem(409, "recipient_limit", fmt.Sprintf("Höchstens %d verschiedene Empfänger je Bereich.", backupNotifyRecipientLimit))
+	}
+	return nil
 }
 
 func (s *Server) backupNotifyDelete(c fiber.Ctx) error {
@@ -393,9 +531,15 @@ func (s *Server) backupNotifyTest(c fiber.Ctx) error {
 		if recent > 0 {
 			return backupControlProblem(429, "busy", "Bitte 30 Sekunden bis zum nächsten Test warten.")
 		}
+		if err := tx.Table("qdt_backup_notify_outbox").Where("kind='test' AND requested_by=? AND created_at>now()-interval '1 hour'", principal(c).User.Username).Count(&recent).Error; err != nil {
+			return err
+		}
+		if recent >= backupNotifyTestLimit {
+			return backupControlProblem(429, "busy", fmt.Sprintf("Höchstens %d Tests je Stunde.", backupNotifyTestLimit))
+		}
 		// Never taken up by the sender: a test is repeated by its author.
-		return tx.Raw(`INSERT INTO qdt_backup_notify_outbox(rule_id,scope,client_id,site_id,kind,recipient,subject,body,state,attempts,transaction_id,last_error) VALUES(?,?,?,?,'test',?,?,?,'failed',1,?::uuid,'Versand wurde nicht abgeschlossen.') RETURNING id`,
-			m.RuleID, m.Scope, m.ClientID, m.SiteID, m.Recipient, m.Subject, m.Body, m.TransactionID).Scan(&m.ID).Error
+		return tx.Raw(`INSERT INTO qdt_backup_notify_outbox(rule_id,scope,client_id,site_id,kind,recipient,subject,body,state,attempts,transaction_id,last_error,requested_by) VALUES(?,?,?,?,'test',?,?,?,'failed',1,?::uuid,'Versand wurde nicht abgeschlossen.',?) RETURNING id`,
+			m.RuleID, m.Scope, m.ClientID, m.SiteID, m.Recipient, m.Subject, m.Body, m.TransactionID, principal(c).User.Username).Scan(&m.ID).Error
 	})
 	if err != nil {
 		var known *fiber.Error
@@ -486,7 +630,7 @@ func (s *Server) backupNotifyHistory(c fiber.Ctx) error {
 			ok, known := allowed[key]
 			if !known {
 				var err error
-				if ok, err = backupNotifyAllowed(c, db, row.Scope, row.ClientID, row.SiteID); err != nil {
+				if ok, err = backupNotifyAllowed(principal(c), db, row.Scope, row.ClientID, row.SiteID); err != nil {
 					return fiber.NewError(503, "Verlauf nicht verfügbar.")
 				}
 				allowed[key] = ok
@@ -503,12 +647,27 @@ func (s *Server) backupNotifyHistory(c fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// backupNotifyText keeps stored names from adding lines or headers to a message.
+var backupNotifyRoom = regexp.MustCompile(`(?i)@room`)
+
+// backupNotifyText keeps stored names from adding lines or headers to a message, from
+// hiding or turning text, and from calling a whole Matrix room.
 func backupNotifyText(text string) string {
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
+			return -1
+		case unicode.IsControl(r):
 			return ' '
 		}
 		return r
-	}, strings.ToValidUTF8(text, "?")))
+	}, strings.ToValidUTF8(text, "?"))
+	return strings.TrimSpace(backupNotifyRoom.ReplaceAllStringFunc(text, func(m string) string { return "@ " + m[1:] }))
+}
+
+// backupNotifyStored also bounds what a controller may put into our tables.
+func backupNotifyStored(text string) string {
+	if runes := []rune(backupNotifyText(text)); len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return backupNotifyText(text)
 }

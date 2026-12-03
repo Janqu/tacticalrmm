@@ -87,6 +87,10 @@ type browseTest struct {
 	token     string
 	run       backupControlRun
 	recovered []map[string]any
+	claim     backupControlRun
+	finished  map[string]any
+	// What a controller makes of an order.
+	recoveredAs func(*backupControlRecoveryTask)
 }
 
 func (x *browseTest) set(change func()) { x.mu.Lock(); defer x.mu.Unlock(); change() }
@@ -94,7 +98,7 @@ func (x *browseTest) set(change func()) { x.mu.Lock(); defer x.mu.Unlock(); chan
 func newBrowseTest(t *testing.T) *browseTest {
 	t.Helper()
 	db := scheduledJobsDB(t)
-	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "098_backup_control_notify.sql"} {
+	for _, name := range []string{"094_backup_control.sql", "097_backup_control_admin.sql", "098_backup_control_notify.sql", "099_backup_control_approval.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -122,6 +126,18 @@ func newBrowseTest(t *testing.T) *browseTest {
 		switch r.URL.Path {
 		case "/v1/identity":
 			io.WriteString(w, `{"tenant":"t","role":"operator"}`)
+		case "/v1/operator/agents/agent-one/claim":
+			json.NewEncoder(w).Encode(x.claim)
+		case "/v1/operator/agents/agent-one/runs/9/finish":
+			x.finished = map[string]any{}
+			json.NewDecoder(r.Body).Decode(&x.finished)
+			io.WriteString(w, `{}`)
+		case "/v1/runs/9":
+			json.NewEncoder(w).Encode(x.claim)
+		case "/v1/runs/9/cancel":
+			run := x.claim
+			run.Status = "canceled"
+			json.NewEncoder(w).Encode(run)
 		case "/v1/runs/7":
 			json.NewEncoder(w).Encode(x.run)
 		case "/v1/runs/8":
@@ -147,9 +163,14 @@ func newBrowseTest(t *testing.T) *browseTest {
 			json.NewDecoder(r.Body).Decode(&in)
 			x.recovered = append(x.recovered, in)
 			task := backupControlRecoveryTask{Kind: "restore", SourceRunID: 7, SourceAgentID: "agent-one", SourceLocation: "online"}
+			raw, _ := json.Marshal(in)
+			json.Unmarshal(raw, &task)
+			if x.recoveredAs != nil {
+				x.recoveredAs(&task)
+			}
 			task.Target, _ = in["target"].(string)
 			task.Conflict, _ = in["conflict"].(string)
-			json.NewEncoder(w).Encode(backupControlRun{ID: 9, AgentID: "agent-one", Status: "running", ProfileSnapshot: backupControlProfile{AgentID: "agent-one"}, Task: &task})
+			json.NewEncoder(w).Encode(backupControlRun{ID: 9, AgentID: "agent-one", RepoID: x.run.RepoID, Status: "running", ProfileSnapshot: x.run.ProfileSnapshot, Task: &task})
 		case "/v1/runs/7/log":
 			if x.grant != 200 {
 				http.Error(w, "x", x.grant)
