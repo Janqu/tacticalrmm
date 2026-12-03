@@ -59,6 +59,7 @@ func TestBackupProfileMutationsPostgres(t *testing.T) {
 			}
 			exec(`INSERT INTO qdt_backup_storage(id,name) VALUES(1,'Test')`)
 			exec(`INSERT INTO qdt_backup_profile(id,agent_id,repo_id,storage_id) VALUES(1,1,'00000000-0000-0000-0000-000000000001',` + storage + `)`)
+			exec("ALTER SEQUENCE qdt_backup_profile_id_seq RESTART WITH 100")
 			exec(`INSERT INTO qdt_backup_run(profile_id,agent_id) VALUES(1,1)`)
 			s := &Server{DB: tx, NATS: &agentbus.Client{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
@@ -67,6 +68,7 @@ func TestBackupProfileMutationsPostgres(t *testing.T) {
 				return c.Next()
 			})
 			app.Patch("/:pk/", s.backupWriteProfile)
+			app.Post("/profiles/", s.backupWriteProfile)
 			app.Post("/:pk/start/", s.backupStart)
 			app.Delete("/:pk/", s.backupDeleteProfile)
 			call := func(method, path, body string, want int) {
@@ -84,6 +86,17 @@ func TestBackupProfileMutationsPostgres(t *testing.T) {
 				}
 			}
 			call("PATCH", "/1/", `{"name":"Updated"}`, 200)
+			// New profiles start paused; enabling needs a secured key, running ones stay enabled.
+			call("POST", "/profiles/", `{"agent":"backup-test-agent","name":"New","paths":["/data"],"enabled":true}`, 201)
+			var created backupProfile
+			if err := tx.Table("qdt_backup_profile").Where("name='New'").Take(&created).Error; err != nil || created.Enabled {
+				t.Fatalf("new profile not paused: %+v, %v", created, err)
+			}
+			path := fmt.Sprintf("/%d/", created.ID)
+			call("PATCH", path, `{"enabled":true}`, 409)
+			call("PATCH", path, `{"name":"Still paused"}`, 200)
+			exec(fmt.Sprintf("UPDATE qdt_backup_profile SET recovery_package='sealed' WHERE id=%d", created.ID))
+			call("PATCH", path, `{"enabled":true}`, 200)
 			call("POST", "/1/start/", "", 409)
 			call("DELETE", "/1/", "", 409)
 			exec("DELETE FROM qdt_backup_run")

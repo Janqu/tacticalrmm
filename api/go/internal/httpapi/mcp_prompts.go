@@ -54,6 +54,13 @@ func registerMCPPrompts(server *mcp.Server) {
 					prefix += " at: " + a["site_hint"]
 				}
 				prefix += "."
+			case "plan_backup":
+				prefix = fmt.Sprintf("Plan a backup for the device '%s' in QDT RMM.", a["hostname"])
+			case "recover_backup":
+				prefix = fmt.Sprintf("Recover data of the device '%s' from its QDT RMM backup.", a["hostname"])
+				if a["what"] != "" {
+					prefix += " Wanted: " + a["what"] + "."
+				}
 			case "fleet_health":
 				prefix = "Summarise what needs attention across all clients in QDT RMM."
 				if a["client_name"] != "" {

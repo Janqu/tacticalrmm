@@ -162,7 +162,7 @@ func TestMCPPromptsLegacyParity(t *testing.T) {
 		return response
 	}
 	listed := rpc("prompts/list", map[string]any{}, false)["result"].(map[string]any)["prompts"].([]any)
-	if len(listed) != 4 {
+	if len(listed) != 6 {
 		t.Fatalf("prompt count: %d", len(listed))
 	}
 	for _, tc := range []struct {
@@ -173,7 +173,7 @@ func TestMCPPromptsLegacyParity(t *testing.T) {
 		{"triage_device", map[string]string{"hostname": "server01"}, []string{"'server01' in QDT RMM", "get_agent_history", "without asking first"}},
 		{"register_snmp_device", map[string]string{"ip": "192.0.2.1", "site_hint": "Office"}, []string{"192.0.2.1", "Office", "-1, -2 or -3", "confirm before"}},
 		{"find_management_cards", map[string]string{"cidr": "192.0.2.0/24", "site_hint": "Office"}, []string{"over 192.0.2.0/24 at: Office", "max /22", "without confirmation"}},
-		{"fleet_health", map[string]string{}, []string{"across all clients", "Read only: do not change anything"}},
+		{"fleet_health", map[string]string{}, []string{"across all clients", "Read only: do not change anything"}}, {"plan_backup", map[string]string{"hostname": "server01"}, []string{"device 'server01'", "explicit confirmation", "Never ask for the password"}}, {"recover_backup", map[string]string{"hostname": "server01", "what": "invoices"}, []string{"Wanted: invoices.", "check_backup_recovery", "explicit confirmation"}},
 		{"fleet_health", map[string]string{"client_name": "QDT"}, []string{"client 'QDT'", "Start with list_clients"}},
 	} {
 		result := rpc("prompts/get", map[string]any{"name": tc.name, "arguments": tc.args}, false)

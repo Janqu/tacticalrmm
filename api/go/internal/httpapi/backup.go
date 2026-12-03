@@ -444,6 +444,7 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 	var output backupProfile
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		merged := map[string]any{"name": "Default", "enabled": true, "repo_id": uuid.New(), "paths": json.RawMessage("[]"), "excludes": json.RawMessage("[]"), "schedule": "", "retention_days": 30, "chunk_bytes": 1024 * 1024}
+		wasEnabled, recoveryReady := false, false
 		if id != 0 {
 			var current backupProfile
 			err := s.backupProfileQueryDB(tx, c).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "p"}}).Where("p.id = ?", id).Take(&current).Error
@@ -459,6 +460,7 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			if current.ArchivedAt != nil {
 				return fiber.NewError(409, "Archivierte Profile bleiben schreibgeschützt. Wiederherstellung ist weiterhin möglich.")
 			}
+			wasEnabled, recoveryReady = current.Enabled, current.RecoveryReady
 			merged["retention_mode"], merged["retention_versions"] = current.RetentionMode, current.RetentionVersions
 			merged["repo_id"] = current.RepoID
 			merged["hooks"] = current.Hooks
@@ -515,6 +517,13 @@ func (s *Server) backupWriteProfile(c fiber.Ctx) error {
 			if count == 0 {
 				return validationError{"storage": {"Invalid storage target."}}
 			}
+		}
+		// Without a secured key a lost device makes its backups unreadable.
+		// Profiles already running without one keep running.
+		if id == 0 {
+			merged["enabled"] = false
+		} else if merged["enabled"] == true && !wasEnabled && !recoveryReady {
+			return fiber.NewError(409, "Zuerst den Wiederherstellungsschlüssel sichern, dann aktivieren.")
 		}
 		if id == 0 {
 			if err := tx.Table("qdt_backup_profile").Create(merged).Error; err != nil {

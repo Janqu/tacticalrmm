@@ -21,6 +21,12 @@ func executeMCPBackup(name string, a map[string]any, call mcpAPICall) (any, erro
 	get := func(path string, q url.Values) (any, error) { return call("GET", base+path, q, nil) }
 	post := func(path string, data any) (any, error) { return call("POST", base+path, nil, data) }
 	switch name {
+	case "get_backup_overview":
+		return mcpBackupOverview(a, call)
+	case "check_backup_recovery":
+		return mcpBackupRecovery(a, call)
+	case "get_backup_plan_options":
+		return mcpBackupPlanOptions(a, call)
 	case "list_backup_profiles":
 		return get("profiles/", query(map[string]string{"agent_id": "agent"}))
 	case "list_backup_runs":
@@ -51,7 +57,7 @@ func executeMCPBackup(name string, a map[string]any, call mcpAPICall) (any, erro
 	case "list_backup_recovery_agents":
 		return get("recovery-agents/", query(map[string]string{"profile_id": "profile"}))
 	case "list_backup_restores":
-		return get("runs/"+id("run_id")+"/restores/", nil)
+		return get("runs/"+id("run_id")+"/restores/", query(map[string]string{"operation": "operation", "source": "source"}))
 	case "list_backup_sources":
 		return post("agents/"+id("agent_id")+"/sources/", map[string]any{})
 	case "browse_backup_source":
