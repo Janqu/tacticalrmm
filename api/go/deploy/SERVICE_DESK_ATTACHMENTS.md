@@ -351,3 +351,76 @@ a split chunk, size limits, timeouts). `TRMM_SERVICE_DESK_TEST_DSN=<disposable
 PostgreSQL> go test -race ./internal/httpapi -run '^TestService|Attachment|Upload'`
 covers uploads, permissions (contact, other company, device A/B), limits,
 blocked types, the scan gate, EICAR, the worker and messenger media.
+
+## Technician attachments, contact details, related tickets (migration 104)
+
+Branch `feat/rmm-ticketplus`. Additive; no existing response field changes.
+
+- `POST /service_desk/tickets/<id>/attachments/?name=<file>` (raw body, `Idempotency-Key`):
+  technician upload, same pipeline as the portal route (ClamAV first, `uploading`
+  reservation, encrypted S3 via `attachcrypt` or PostgreSQL fallback, 25 MiB per file,
+  50 files / 100 MiB per ticket shared with portal files). Permission: as commenting
+  (`ticketWritePermission`). The row is `staff=true, internal=true` and announces nothing
+  in the ticket (no comment, no version bump); an infected file gets an internal virus note.
+- `DELETE /service_desk/tickets/<id>/attachments/<file>/`: removes the caller's own file
+  while it has not been sent (`comment_id IS NULL`).
+- `attachment_ids` on `POST …/comments/` and `POST …/reply/` link the caller's unsent,
+  non-infected files to the new comment in the same transaction and set
+  `internal = NOT comment.public`. Only portal replies may carry files; e-mail and
+  messenger replies refuse them with 400 (they do not deliver files yet).
+- Visibility: portal and Hilfe app (both set `service_contact`) list and download only
+  `NOT internal` rows. The check `NOT staff OR internal OR comment_id IS NOT NULL` keeps an
+  unsent technician file internal even if code forgets the flag.
+- `PATCH /service_desk/contacts/<id>/` `{phone?, note?}` (`inventoryWritePermission`, site
+  scope), last write wins, audited (phone before/after, note only `note_changed`).
+  `GET /service_desk/contacts/` adds `phone`, `note`, `can_edit_contacts`. Portal `/me/`
+  and all portal/Hilfe responses keep using `serviceContact` without these columns.
+- `GET /service_desk/tickets/<id>/related/?before=<id>`: other tickets of the same
+  requester or device in every site the caller may see, `id DESC`, 20 per page,
+  `has_more`. Indexes `go_service_record_requester` / `go_service_record_agent`.
+- Ticket detail: `device.status` (`online`/`offline`/`overdue`, the RMM's `agentStatus`)
+  and `device.last_seen`, only where `device` is returned today (agent permission).
+- Staff display names: `assignee_display_name` on records, `author_display_name` on staff
+  comments and time entries, `display_name` on watchers, assignee choices, assignment users
+  and the assignment test. "Vorname Nachname", username when both are empty. Portal
+  projections are unchanged.
+
+Deploy order
+
+1. Backup. Apply `104_service_ticket_plus.sql` as `postgres` (table owner). One
+   transaction; the two `CREATE INDEX` take a short SHARE lock on `go_service_record`
+   (small table). Checks are `NOT VALID` (no table scan).
+2. Grants (column-level UPDATE does not cover new columns; table INSERT/SELECT does):
+   ```
+   GRANT UPDATE (phone, note) ON go_service_contact TO cetvwjar;
+   GRANT UPDATE (comment_id, internal) ON go_service_portal_screenshot TO cetvwjar;
+   ```
+   (`DELETE` on `go_service_portal_screenshot` exists since 103.)
+3. Restart **both** `service-desk` and `api` right after the migration, together: the
+   new code inserts the new columns (needs 104), and old processes may answer one request
+   per pooled connection with "cached plan must not change result type" for `SELECT p.*`
+   on `go_service_contact` until restarted. Both binaries serve the portal routes; an old
+   binary would list internal staff files to customers, so no technician upload may happen
+   while an old binary still serves `/service_desk/portal/`.
+4. nginx (below), then the web build (`feat/web-ticketplus`).
+
+nginx: the staff upload needs the same large-body location as the portal route. Add on
+the host that proxies the technician API (`api.q-dt.de`), to the same upstream as its
+existing `/service_desk/` location (`127.0.0.1:18085` for the service-desk binary):
+```
+location ~ ^/service_desk/tickets/[0-9]+/attachments/$ {
+    proxy_pass http://127.0.0.1:18085;
+    client_max_body_size 26m;
+    client_body_timeout 120s;
+    proxy_read_timeout 120s;
+    proxy_request_buffering off;
+    # plus the usual proxy_set_header lines of the /service_desk/ location
+}
+```
+The regex also matches GET on the listing, which is harmless. Without it uploads above
+the default body limit fail with 413 from nginx.
+
+Rollback: old binaries ignore the new columns but list every row to the portal,
+including internal technician files. Before rolling back:
+`DELETE FROM go_service_portal_screenshot WHERE internal` (after a backup) or keep the
+new binaries.

@@ -230,12 +230,17 @@ func (s *Server) serviceAutomaticReply(c fiber.Ctx) error {
 	}
 	var input struct {
 		serviceWorkInput
-		Body          string `json:"body"`
-		RequestID     string `json:"request_id"`
-		ExpectedRoute string `json:"expected_route"`
+		Body          string  `json:"body"`
+		RequestID     string  `json:"request_id"`
+		ExpectedRoute string  `json:"expected_route"`
+		AttachmentIDs []int64 `json:"attachment_ids"`
 	}
 	if len(c.Body()) > 50000 || json.Unmarshal(c.Body(), &input) != nil || len(input.ExpectedRoute) != 64 || len(input.RequestID) != 36 {
 		return fiber.NewError(400, "Antwort und Antwortkanal prüfen.")
+	}
+	attachments, err := attachmentIDs(input.AttachmentIDs)
+	if err != nil {
+		return err
 	}
 	if err := input.serviceWorkInput.validate(); err != nil {
 		return err
@@ -250,6 +255,10 @@ func (s *Server) serviceAutomaticReply(c fiber.Ctx) error {
 	}
 	if err := checkServiceReply(s.DB.WithContext(c.Context()), r, cfg, input.ExpectedRoute, route.Channel); err != nil {
 		return err
+	}
+	// Only portal replies carry files: e-mail and messenger delivery do not send them yet.
+	if len(attachments) > 0 && route.Channel != "portal" {
+		return fiber.NewError(400, "Anhänge werden nur mit Antworten im Kundenportal gesendet. Bitte als interne Notiz anhängen.")
 	}
 	if route.Channel == "meta" || route.Channel == "telegram" || route.Channel == "twilio" {
 		c.Locals("automatic_reply_channel", route.Channel)
@@ -290,13 +299,16 @@ func (s *Server) serviceAutomaticReply(c fiber.Ctx) error {
 		if err := serviceInsertChannelReply(tx, &out); err != nil {
 			return err
 		}
+		if err := linkStaffAttachments(tx, r.ID, out.CommentID, out.Actor, attachments, out.Channel == "portal"); err != nil {
+			return err
+		}
 		if err := tx.Table("go_service_record").Where("id=?", r.ID).Updates(updates).Error; err != nil {
 			return err
 		}
 		if err := serviceStatusEvent(tx, r.ID, out.Actor, current.Status, input.Status); err != nil {
 			return err
 		}
-		return audit.Write(tx, audit.Entry{Username: out.Actor, ObjectType: "service_desk", Action: "add", Message: "Customer reply routed to original channel", AfterValue: map[string]any{"id": r.ID, "reply_id": out.ID, "channel": out.Channel, "minutes": out.Minutes, "status": out.Status}})
+		return audit.Write(tx, audit.Entry{Username: out.Actor, ObjectType: "service_desk", Action: "add", Message: "Customer reply routed to original channel", AfterValue: map[string]any{"id": r.ID, "reply_id": out.ID, "channel": out.Channel, "minutes": out.Minutes, "status": out.Status, "attachment_ids": attachments}})
 	})
 	if err != nil {
 		return err
@@ -330,6 +342,7 @@ func serviceInsertChannelReply(tx *gorm.DB, out *serviceChannelReply) error {
 	if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
 		return err
 	}
+	out.CommentID = comment.ID
 	return serviceWatchEvent(tx, out.RecordID, out.Actor, "Antwort an den Kunden von "+out.Actor)
 }
 
@@ -339,6 +352,7 @@ type serviceChannelReply struct {
 	ID, RecordID, SourceID                                              int64
 	Channel, RoutingKey, Target, Mailbox, Body, RequestID, Actor, State string
 	CreatedAt                                                           time.Time
+	CommentID                                                           int64 `gorm:"-"` // set by serviceInsertChannelReply
 }
 
 func (s *Server) deliverServiceChannelMail(ctx context.Context) (bool, error) {

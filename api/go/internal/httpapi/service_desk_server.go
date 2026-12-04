@@ -34,7 +34,7 @@ func NewServiceDesk(db *gorm.DB, logger *slog.Logger, origins []string, configs 
 		return c.Next()
 	})
 	if len(origins) > 0 {
-		app.Use(cors.New(cors.Config{AllowOrigins: origins, AllowCredentials: true, AllowHeaders: []string{"Authorization", "Content-Type", "X-API-KEY", "X-Portal-Request"}, AllowMethods: []string{"GET", "POST", "PUT", "OPTIONS"}, MaxAge: 600}))
+		app.Use(cors.New(cors.Config{AllowOrigins: origins, AllowCredentials: true, AllowHeaders: []string{"Authorization", "Content-Type", "X-API-KEY", "X-Portal-Request", "Idempotency-Key"}, AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, MaxAge: 600}))
 	}
 	app.Use(func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), 25*time.Second)

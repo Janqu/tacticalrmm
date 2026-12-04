@@ -234,9 +234,10 @@ func (s *Server) serviceAssignmentRules(c fiber.Ctx) error {
 		return err
 	}
 	type option struct {
-		ID       int64  `json:"id"`
-		Name     string `json:"name"`
-		ClientID int64  `json:"client_id,omitempty"`
+		ID          int64  `json:"id"`
+		Name        string `json:"name"`
+		ClientID    int64  `json:"client_id,omitempty"`
+		DisplayName string `json:"display_name,omitempty"` // users only
 	}
 	clients, sites, users := []option{}, []option{}, []option{}
 	if err := db.Table("clients_client").Select("id,name").Order("name,id").Find(&clients).Error; err != nil {
@@ -245,7 +246,7 @@ func (s *Server) serviceAssignmentRules(c fiber.Ctx) error {
 	if err := db.Table("clients_site").Select("id,name,client_id").Order("name,id").Find(&sites).Error; err != nil {
 		return err
 	}
-	if err := db.Table("accounts_user").Select("id,username AS name").Where("is_active AND NOT is_installer_user AND agent_id IS NULL").Order("username,id").Find(&users).Error; err != nil {
+	if err := db.Table("accounts_user u").Select("id,username AS name," + staffDisplaySQL + " AS display_name").Where("is_active AND NOT is_installer_user AND agent_id IS NULL").Order("username,id").Find(&users).Error; err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"rules": rules, "clients": clients, "sites": sites, "users": users})
@@ -327,7 +328,7 @@ func (s *Server) serviceAssignmentTest(c fiber.Ctx) error {
 		result["team"] = rule.Team
 	}
 	if user != nil {
-		result["assignee"] = fiber.Map{"id": user.ID, "username": user.Username}
+		result["assignee"] = fiber.Map{"id": user.ID, "username": user.Username, "display_name": staffDisplayName(user.FirstName, user.LastName, user.Username)}
 	}
 	return c.JSON(result)
 }
