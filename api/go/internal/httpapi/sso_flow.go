@@ -416,7 +416,8 @@ type ssoIdentity struct {
 	Subject       string
 	Email         string
 	EmailVerified bool
-	Claims        map[string]any
+	Claims        map[string]any // userinfo
+	IDClaims      map[string]any // verified ID token (tid, acct, idp, upn live here)
 	Raw           json.RawMessage
 }
 
@@ -454,6 +455,9 @@ func ssoExchange(ctx context.Context, config *oauth2.Config, discovery *ssoDisco
 		return nil, errors.New("userinfo subject mismatch")
 	}
 	identity := &ssoIdentity{Subject: info.Subject, Email: info.Email, EmailVerified: info.EmailVerified}
+	if err := idToken.Claims(&identity.IDClaims); err != nil {
+		return nil, err
+	}
 	if err := info.Claims(&identity.Raw); err != nil {
 		return nil, err
 	}
@@ -569,6 +573,13 @@ func (h *ssoHandlers) oidcCallback(c fiber.Ctx) error {
 // A non-empty code is a headless error redirect; the transaction still
 // commits what allauth would have saved before failing.
 func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identity *ssoIdentity, now time.Time) (*accounts.User, string, error) {
+	// Before any lookup: a guest or foreign address must neither sign up nor
+	// log in to, or be auto-connected with, an existing account.
+	if reason := ssoIdentityRefusal(app, identity, h.allowedDomains); reason != "" {
+		return nil, "permission_denied", audit.Write(tx, audit.Entry{Username: truncateRunes(strings.ToLower(identity.Email), 255),
+			ObjectType: "user", Action: "failed_login", Message: "SSO login refused: " + reason,
+			DebugInfo: map[string]any{"provider": app.ProviderID, "uid": identity.Subject, "ip": loginIP(c)}})
+	}
 	// TacticalSocialAdapter.populate_user queues a MeshCentral sync on every login.
 	if err := mesh.Enqueue(tx); err != nil {
 		return nil, "", err
@@ -607,6 +618,9 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, matches[0]).Error; err != nil {
 				return nil, "", err
 			}
+			if !dashboardLoginAllowed(&user) {
+				return nil, "unknown", nil
+			}
 			// An IdP that issues the admin's address must not become an admin login:
 			// privileged accounts are only linked from inside an authenticated session.
 			if privileged, err := ssoPrivilegedUser(tx, &user); err != nil || privileged {
@@ -633,7 +647,7 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 			return nil, "", err
 		}
 	}
-	if !user.IsActive {
+	if !user.IsActive || !dashboardLoginAllowed(&user) {
 		return nil, "unknown", nil // perform_login stops at the inactive-account stage
 	}
 	return &user, "", nil
@@ -791,6 +805,11 @@ func (h *ssoHandlers) ssoSignup(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identity 
 	if !valid {
 		return "permission_denied", nil // is_open_for_signup raises PermissionDenied
 	}
+	// A roleless account could never log in to the dashboard: do not create it.
+	role, ok := ssoProviderRole(tx, app)
+	if !ok {
+		return "permission_denied", nil
+	}
 	if email != "" {
 		existing, err := ssoUsersByEmail(tx, email, false)
 		if err != nil {
@@ -838,9 +857,7 @@ func (h *ssoHandlers) ssoSignup(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identity 
 		"dash_info_color": "info", "dash_positive_color": "positive", "dash_negative_color": "negative",
 		"dash_warning_color": "warning", "clear_search_when_switching": true, "is_installer_user": false,
 		"totp_key": base32.StdEncoding.EncodeToString(secret[:]), // pyotp.random_base32(): not used for SSO
-	}
-	if role, ok := ssoProviderRole(tx, app); ok {
-		row["role_id"] = role
+		"role_id":  role,
 	}
 	if err := tx.Table("accounts_user").Create(row).Error; err != nil {
 		return "", err
@@ -925,8 +942,8 @@ func (h *ssoHandlers) ssoToken(c fiber.Ctx) error {
 			method, _ = methods[0].(map[string]any)
 		}
 		provider, _ := method["provider"].(string)
-		// Go also refuses dashboard-blocked accounts, which Django lets through.
-		if !core.SSOEnabled || provider == "" || user.BlockDashboardLogin {
+		// Go also refuses non-staff accounts, which Django lets through.
+		if !core.SSOEnabled || provider == "" || !dashboardLoginAllowed(user) {
 			status, response = 403, "No pending login session found"
 			return tx.Where("session_key = ?", cookie).Delete(&accounts.Session{}).Error
 		}
