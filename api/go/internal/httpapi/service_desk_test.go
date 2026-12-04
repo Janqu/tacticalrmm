@@ -483,6 +483,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	call("POST", "/desk/articles/", body, "ticket-manager", 403)
 	// Last, because its rows shift ids that earlier tests compare as substrings.
 	testDocumentationMediaPostgres(t, tx)
+	testMCPArticleMediaPostgres(t, tx, role)
 }
 
 func TestIsolatedServiceDeskRoutes(t *testing.T) {

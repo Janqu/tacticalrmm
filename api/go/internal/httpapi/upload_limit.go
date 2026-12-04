@@ -4,7 +4,7 @@ import "strings"
 
 func largeUpload(method, path string) bool {
 	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) || portalAttachmentUpload(method, path) ||
-		docVideoPartUpload(method, path) || method == "POST" && path == "/reporting/assets/upload/"
+		docVideoPartUpload(method, path) || method == "POST" && (path == "/reporting/assets/upload/" || path == "/mcp" || path == "/mcp/")
 }
 
 // portalAttachmentUpload matches POST /service_desk/portal/tickets/<id>/attachments/.

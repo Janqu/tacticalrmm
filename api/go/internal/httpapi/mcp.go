@@ -93,7 +93,7 @@ func (s *Server) registerMCP(app *fiber.App, origins []string) {
 	accountRate := s.mcpLimitRate("protocol-owner", 240, time.Minute, mcpRateOwner)
 	for _, path := range []string{"/mcp", "/mcp/"} {
 		app.All(path, ipRate, func(c fiber.Ctx) error {
-			if len(c.Body()) > 64*1024 {
+			if n := len(c.Body()); n > 64*1024 && (n > mcpUploadMaxBody || !mcpUploadCall(c.Body())) {
 				return fiber.ErrRequestEntityTooLarge
 			}
 			return c.Next()
@@ -202,7 +202,7 @@ func newMCPHandler(api http.Handler, authorize func(context.Context, string, str
 					if definition.Name == "schedule_flow_run" {
 						break
 					}
-					if err := check(ctx, mcpCredential(req.Extra.Header), definition.Name, args); err != nil {
+					if err := check(ctx, mcpCredential(req.Extra.Header), definition.Name, mcpReviewArgs(args)); err != nil {
 						return mcpFailure(err.Error()), nil
 					}
 				}
@@ -233,7 +233,9 @@ func newMCPHandler(api http.Handler, authorize func(context.Context, string, str
 	}
 	// Explicit Host/Origin allowlists above replace the SDK localhost default,
 	// since production accepts its public hostname through a loopback reverse proxy.
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true,
+		// The /mcp route admits more than 64 KiB only for the upload tools (mcpUploadCall).
+		MaxRequestBodyBytes: mcpUploadMaxBody})
 }
 
 func mcpFailure(message string) *mcp.CallToolResult {
@@ -242,12 +244,22 @@ func mcpFailure(message string) *mcp.CallToolResult {
 
 type mcpAPICall func(string, string, url.Values, any) (any, error)
 
+// mcpRawBody is sent as-is instead of JSON (video parts, SVG files).
+type mcpRawBody struct {
+	Type, Name string
+	Data       []byte
+}
+
 func mcpAPI(ctx context.Context, api http.Handler, key, method, path string, query url.Values, data any) (any, error) {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#") {
 		return nil, fmt.Errorf("Invalid internal API path")
 	}
-	body, err := json.Marshal(data)
-	if err != nil {
+	contentType, name := "application/json", ""
+	var body []byte
+	var err error
+	if raw, ok := data.(mcpRawBody); ok {
+		body, contentType, name = raw.Data, raw.Type, raw.Name
+	} else if body, err = json.Marshal(data); err != nil {
 		return nil, err
 	}
 	u, err := url.Parse("http://localhost" + path)
@@ -268,12 +280,15 @@ func mcpAPI(ctx context.Context, api http.Handler, key, method, path string, que
 	if !strings.HasPrefix(key, "Bearer ") {
 		req.Header.Set("X-API-KEY", key)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
+	if name != "" {
+		req.Header.Set("X-File-Name", url.PathEscape(name))
+	}
 	out := httptest.NewRecorder()
 	api.ServeHTTP(out, req)
 	if out.Code >= 400 {
 		// Never echo arbitrary API bodies (scripts, secrets, internal SQL/errors).
-		return nil, fmt.Errorf("API %s %s returned %d%s", method, path, out.Code, mcpBackupDetail(method, path, out.Code, out.Body.Bytes()))
+		return nil, fmt.Errorf("API %s %s returned %d%s%s", method, path, out.Code, mcpBackupDetail(method, path, out.Code, out.Body.Bytes()), mcpMediaDetail(method, path, out.Code, out.Body.Bytes()))
 	}
 	if out.Body.Len() == 0 {
 		return map[string]bool{"ok": true}, nil

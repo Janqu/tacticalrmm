@@ -32,13 +32,14 @@ import (
 // fixed-size parts (S3 multipart) so no request holds more than one part in memory, and
 // they are played through HTTP Range requests that decrypt only the covering chunks.
 const (
-	articleMediaTable  = "go_service_article_media"
-	docVideoPartSize   = 8 << 20 // whole 64 KiB chunks; S3 needs ≥ 5 MiB per part
-	docVideoPerArticle = 20
-	docSVGPerArticle   = 50
-	docMediaGrace      = 24 * time.Hour // detached media and stale uploads
-	docStreamTTL       = 30 * time.Minute
-	docStreamWindow    = 8 << 20 // largest answer to an open-ended Range request
+	articleMediaTable   = "go_service_article_media"
+	docVideoPartSize    = 8 << 20 // whole 64 KiB chunks; S3 needs ≥ 5 MiB per part
+	docVideoMinPartSize = 5 << 20 // MCP uploads: smallest S3 part, keeps one tool call small
+	docVideoPerArticle  = 20
+	docSVGPerArticle    = 50
+	docMediaGrace       = 24 * time.Hour // detached media and stale uploads
+	docStreamTTL        = 30 * time.Minute
+	docStreamWindow     = 8 << 20 // largest answer to an open-ended Range request
 )
 
 // docVideoParts bounds concurrent part uploads (each holds one plain and one encrypted part).
@@ -176,12 +177,15 @@ func (s *Server) registerDocumentationMedia(app *fiber.App) {
 	base := "/service_desk/:kind/:pk<regex(^[0-9]+$)>/"
 	video := base + "videos/:media<regex(^[0-9]+$)>/"
 	app.Get(base+"media/", s.authenticate, serviceRecordReadPermission, s.articleMediaList)
-	app.Post(base+"videos/", s.authenticate, serviceRecordWritePermission, s.articleVideoCreate)
+	// Per user, across browser and MCP: new videos and SVG uploads or replacements.
+	uploads := limiter.New(limiter.Config{Max: 60, Expiration: 10 * time.Minute, KeyGenerator: func(c fiber.Ctx) string { return strconv.FormatInt(principal(c).User.ID, 10) }})
+	app.Post(base+"videos/", s.authenticate, serviceRecordWritePermission, uploads, s.articleVideoCreate)
 	app.Put(video+"parts/:part<regex(^[0-9]+$)>/", s.authenticate, serviceRecordWritePermission, s.articleVideoPart)
 	app.Post(video+"complete/", s.authenticate, serviceRecordWritePermission, s.articleVideoComplete)
 	app.Put(video+"edit/", s.authenticate, serviceRecordWritePermission, s.articleVideoEdit)
 	app.Delete(video, s.authenticate, serviceRecordWritePermission, s.articleMediaDelete)
-	app.Post(base+"svgs/", s.authenticate, serviceRecordWritePermission, s.articleSVGUpload)
+	app.Post(base+"svgs/", s.authenticate, serviceRecordWritePermission, uploads, s.articleSVGUpload)
+	app.Put(base+"svgs/:media<regex(^[0-9]+$)>/", s.authenticate, serviceRecordWritePermission, uploads, s.articleSVGReplace)
 	app.Delete(base+"svgs/:media<regex(^[0-9]+$)>/", s.authenticate, serviceRecordWritePermission, s.articleMediaDelete)
 	app.Get(base+"svgs/:media<regex(^[0-9]+$)>/", s.authenticate, serviceRecordReadPermission, s.articleSVGServe)
 	portal := "/service_desk/portal/articles/:pk<regex(^[0-9]+$)>/"
@@ -303,11 +307,19 @@ func (s *Server) articleVideoCreate(c fiber.Ctx) error {
 		return err
 	}
 	var input struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
+		Name     string `json:"name"`
+		Size     int64  `json:"size"`
+		PartSize int64  `json:"part_size"` // optional: smaller parts for MCP clients
 	}
 	if json.Unmarshal(c.Body(), &input) != nil {
 		return fiber.ErrBadRequest
+	}
+	if input.PartSize == 0 {
+		input.PartSize = docVideoPartSize
+	}
+	// Whole encryption chunks, and S3 needs at least 5 MiB for every part but the last.
+	if input.PartSize < docVideoMinPartSize || input.PartSize > docVideoPartSize || input.PartSize%attachcrypt.ChunkSize != 0 {
+		return fiber.NewError(400, "Ungültige Teilgröße.")
 	}
 	name, err := cleanMediaName(input.Name)
 	if err != nil {
@@ -342,7 +354,7 @@ func (s *Server) articleVideoCreate(c fiber.Ctx) error {
 	}
 	now := time.Now().UTC()
 	m := articleMedia{ID: id, RecordID: recordID, Kind: "video", Name: name, Size: input.Size, Storage: "uploading", ObjectKey: key, KeyID: keyID, EncKey: wrapped, EncHeader: header,
-		UploadID: &uploadID, PartSize: docVideoPartSize, Etags: json.RawMessage("[]"), ScanStatus: avscan.Pending, CreatedBy: principal(c).User.Username, CreatedAt: now, DetachedAt: &now}
+		UploadID: &uploadID, PartSize: input.PartSize, Etags: json.RawMessage("[]"), ScanStatus: avscan.Pending, CreatedBy: principal(c).User.Username, CreatedAt: now, DetachedAt: &now}
 	// New media count as detached until an article save references them.
 	if err := db.Table(articleMediaTable).Omit("edit_list").Create(&m).Error; err != nil {
 		_ = s.Attachments.AbortMultipart(context.WithoutCancel(c.Context()), key, uploadID)
@@ -498,21 +510,26 @@ type editList struct {
 }
 
 func validEditList(raw []byte) (json.RawMessage, error) {
-	invalid := fiber.NewError(400, "Ungültige Schnittliste.")
+	invalid := func(why string) error { return fiber.NewError(400, "Ungültige Schnittliste: "+why) }
 	if len(raw) > 32<<10 {
-		return nil, invalid
+		return nil, invalid("höchstens 32 KiB.")
 	}
 	var list editList
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&list) != nil || list.Version != 1 || !finite(list.Duration) || list.Duration <= 0 || list.Duration > 24*3600 ||
-		len(list.Segments) == 0 || len(list.Segments) > 200 || len(list.Chapters) > 100 {
-		return nil, invalid
+	if dec.Decode(&list) != nil || list.Version != 1 {
+		return nil, invalid("erwartet {version:1, duration, segments, chapters, poster}.")
+	}
+	if !finite(list.Duration) || list.Duration <= 0 || list.Duration > 24*3600 {
+		return nil, invalid("die Videolänge muss zwischen 0 und 24 Stunden liegen.")
+	}
+	if len(list.Segments) == 0 || len(list.Segments) > 200 || len(list.Chapters) > 100 {
+		return nil, invalid("1 bis 200 Abschnitte und höchstens 100 Kapitel.")
 	}
 	previous := -1.0
 	for _, seg := range list.Segments {
 		if !finite(seg.Start) || !finite(seg.End) || seg.Start < 0 || seg.End > list.Duration+0.5 || seg.End-seg.Start < 0.05 || seg.Start < previous {
-			return nil, invalid
+			return nil, invalid("Abschnitte müssen aufsteigend sortiert sein, dürfen sich nicht überlappen, sind mindestens 0,05 s lang und liegen innerhalb der Videolänge.")
 		}
 		previous = seg.End
 	}
@@ -527,12 +544,15 @@ func validEditList(raw []byte) (json.RawMessage, error) {
 	for i := range list.Chapters {
 		ch := &list.Chapters[i]
 		ch.Title = strings.TrimSpace(ch.Title)
-		if !finite(ch.Time) || !kept(ch.Time) || ch.Title == "" || utf8.RuneCountInString(ch.Title) > 120 || strings.IndexFunc(ch.Title, unicode.IsControl) >= 0 {
-			return nil, invalid
+		if !finite(ch.Time) || !kept(ch.Time) {
+			return nil, invalid("jedes Kapitel muss in einem behaltenen Abschnitt beginnen.")
+		}
+		if ch.Title == "" || utf8.RuneCountInString(ch.Title) > 120 || strings.IndexFunc(ch.Title, unicode.IsControl) >= 0 {
+			return nil, invalid("Kapiteltitel brauchen 1 bis 120 Zeichen ohne Steuerzeichen.")
 		}
 	}
 	if list.Poster != nil && (!finite(*list.Poster) || *list.Poster < 0 || *list.Poster > list.Duration+0.5) {
-		return nil, invalid
+		return nil, invalid("das Vorschaubild muss innerhalb der Videolänge liegen.")
 	}
 	clean, err := json.Marshal(list)
 	return clean, err
@@ -560,6 +580,10 @@ func (s *Server) articleVideoEdit(c fiber.Ctx) error {
 		value = string(clean)
 	}
 	if err := s.DB.WithContext(c.Context()).Table(articleMediaTable).Where("id=?", m.ID).Update("edit_list", value).Error; err != nil {
+		return err
+	}
+	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Article video edit list saved",
+		AfterValue: map[string]any{"id": recordID, "kind": "articles", "media_id": m.ID, "edit_list": value}}); err != nil {
 		return err
 	}
 	m.EditList = clean
@@ -596,6 +620,56 @@ func (s *Server) articleMediaDelete(c fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
+// svgUploadView reports what the sanitizer removed, so the author can fix the source.
+type svgUploadView struct {
+	articleMediaView
+	Removed []string `json:"removed"`
+}
+
+// sealSVG sanitizes, scans, encrypts and stores an SVG under a new object key for media
+// id. The returned row carries the storage and scan fields only.
+func (s *Server) sealSVG(c fiber.Ctx, id int64, body []byte) (articleMedia, []string, error) {
+	var m articleMedia
+	if len(body) > svgMaxBytes {
+		return m, nil, fiber.NewError(413, "SVG-Animationen dürfen höchstens 2 MiB groß sein.")
+	}
+	clean, removed, err := sanitizeSVGReport(body)
+	if err != nil {
+		return m, nil, fiber.NewError(422, "Die SVG-Datei ist ungültig oder enthält nicht erlaubte Inhalte (DOCTYPE, Entitäten, Verarbeitungsanweisungen, unsicheres CSS in <style> oder fehlerhaftes XML).")
+	}
+	verdict := s.Scanner.Scan(c.Context(), clean)
+	if verdict.Status == avscan.Infected {
+		return m, nil, fiber.NewError(422, "Virus gefunden: "+verdict.Signature)
+	}
+	key, err := s.Attachments.newMediaKey()
+	if err != nil {
+		return m, nil, err
+	}
+	st, keyID, wrapped, header, err := s.Attachments.Keys.NewStream(mediaContext(key, id), int64(len(clean)))
+	if err != nil {
+		return m, nil, err
+	}
+	object, err := st.SealChunks(header, 0, clean)
+	if err != nil {
+		return m, nil, err
+	}
+	res, err := s.Attachments.do(c.Context(), "PUT", key, nil, object)
+	if err != nil {
+		return m, nil, fiber.NewError(502, "Der Medienspeicher ist nicht erreichbar.")
+	}
+	res.Body.Close()
+	now := time.Now().UTC()
+	m = articleMedia{ID: id, Size: int64(len(clean)), ObjectKey: key, KeyID: keyID, EncKey: wrapped, EncHeader: header,
+		ScanStatus: verdict.Status, ScanSignature: verdict.Signature, CompletedAt: &now}
+	if verdict.Status == avscan.Clean {
+		m.ScanScope = "full"
+	}
+	if verdict.Status != avscan.Pending {
+		m.ScannedAt = &now
+	}
+	return m, removed, nil
+}
+
 func (s *Server) articleSVGUpload(c fiber.Ctx) error {
 	if err := s.requireMediaStore(); err != nil {
 		return err
@@ -603,13 +677,6 @@ func (s *Server) articleSVGUpload(c fiber.Ctx) error {
 	recordID, _, err := s.mediaArticle(c, false)
 	if err != nil {
 		return err
-	}
-	if len(c.Body()) > svgMaxBytes {
-		return fiber.NewError(413, "SVG-Animationen dürfen höchstens 2 MiB groß sein.")
-	}
-	clean, err := sanitizeSVG(c.Body())
-	if err != nil {
-		return fiber.NewError(422, "Die SVG-Datei ist ungültig oder enthält nicht erlaubte Inhalte (DOCTYPE, Entitäten oder fehlerhaftes XML).")
 	}
 	// Browsers only send Latin-1 header values, so the client percent-encodes the name.
 	name, decodeErr := url.PathUnescape(c.Get("X-File-Name", "animation.svg"))
@@ -627,47 +694,65 @@ func (s *Server) articleSVGUpload(c fiber.Ctx) error {
 	if count >= docSVGPerArticle {
 		return fiber.NewError(409, "Zu viele Animationen in diesem Artikel.")
 	}
-	verdict := s.Scanner.Scan(c.Context(), clean)
-	if verdict.Status == avscan.Infected {
-		return fiber.NewError(422, "Virus gefunden: "+verdict.Signature)
-	}
 	id, err := newMediaRow(db)
 	if err != nil {
 		return err
 	}
-	key, err := s.Attachments.newMediaKey()
+	m, removed, err := s.sealSVG(c, id, c.Body())
 	if err != nil {
 		return err
 	}
-	st, keyID, wrapped, header, err := s.Attachments.Keys.NewStream(mediaContext(key, id), int64(len(clean)))
-	if err != nil {
-		return err
-	}
-	object, err := st.SealChunks(header, 0, clean)
-	if err != nil {
-		return err
-	}
-	res, err := s.Attachments.do(c.Context(), "PUT", key, nil, object)
-	if err != nil {
-		return fiber.NewError(502, "Der Medienspeicher ist nicht erreichbar.")
-	}
-	res.Body.Close()
-	now := time.Now().UTC()
-	scope := ""
-	if verdict.Status == avscan.Clean {
-		scope = "full"
-	}
-	m := articleMedia{ID: id, RecordID: recordID, Kind: "svg", Name: name, MIME: "image/svg+xml", Size: int64(len(clean)), Storage: "s3", ObjectKey: key, KeyID: keyID, EncKey: wrapped, EncHeader: header,
-		Etags: json.RawMessage("[]"), ScanStatus: verdict.Status, ScanScope: scope, ScanSignature: verdict.Signature, CreatedBy: principal(c).User.Username, CreatedAt: now, CompletedAt: &now, DetachedAt: &now}
-	if verdict.Status != avscan.Pending {
-		m.ScannedAt = &now
-	}
+	m.RecordID, m.Kind, m.Name, m.MIME, m.Storage, m.Etags = recordID, "svg", name, "image/svg+xml", "s3", json.RawMessage("[]")
+	m.CreatedBy, m.CreatedAt, m.DetachedAt = principal(c).User.Username, *m.CompletedAt, m.CompletedAt
 	if err := db.Table(articleMediaTable).Omit("edit_list").Create(&m).Error; err != nil {
-		_ = s.Attachments.Delete(context.WithoutCancel(c.Context()), key)
+		_ = s.Attachments.Delete(context.WithoutCancel(c.Context()), m.ObjectKey)
+		return err
+	}
+	if err := audit.Write(db, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "add", Message: "Article SVG uploaded",
+		AfterValue: map[string]any{"id": recordID, "kind": "articles", "media_id": m.ID, "size": m.Size, "removed": removed}}); err != nil {
 		return err
 	}
 	c.Status(201)
-	return c.JSON(s.mediaView(m, false))
+	return c.JSON(svgUploadView{s.mediaView(m, false), removed})
+}
+
+// articleSVGReplace stores a new version of an SVG under the same id, so the article
+// body keeps referring to it. The old object is deleted (or left to the janitor).
+func (s *Server) articleSVGReplace(c fiber.Ctx) error {
+	if err := s.requireMediaStore(); err != nil {
+		return err
+	}
+	recordID, _, err := s.mediaArticle(c, false)
+	if err != nil {
+		return err
+	}
+	old, err := s.loadMedia(c, recordID, "svg")
+	if err != nil {
+		return err
+	}
+	m, removed, err := s.sealSVG(c, old.ID, c.Body())
+	if err != nil {
+		return err
+	}
+	db := s.DB.WithContext(c.Context())
+	result := db.Table(articleMediaTable).Where("id=? AND object_key=?", old.ID, old.ObjectKey).Updates(map[string]any{
+		"object_key": m.ObjectKey, "key_id": m.KeyID, "enc_key": m.EncKey, "enc_header": m.EncHeader, "size": m.Size, "completed_at": m.CompletedAt,
+		"scan_status": m.ScanStatus, "scan_scope": m.ScanScope, "scan_signature": m.ScanSignature, "scanned_at": m.ScannedAt, "scan_attempts": 0})
+	if result.Error != nil || result.RowsAffected != 1 {
+		_ = s.Attachments.Delete(context.WithoutCancel(c.Context()), m.ObjectKey)
+		if result.Error != nil {
+			return result.Error
+		}
+		return fiber.NewError(409, "Die Animation wurde inzwischen geändert. Bitte neu laden.")
+	}
+	_ = s.Attachments.Delete(context.WithoutCancel(c.Context()), old.ObjectKey) // best effort; the janitor removes orphans
+	if err := audit.Write(db, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Article SVG replaced",
+		BeforeValue: map[string]any{"size": old.Size}, AfterValue: map[string]any{"id": recordID, "kind": "articles", "media_id": old.ID, "size": m.Size, "removed": removed}}); err != nil {
+		return err
+	}
+	old.ObjectKey, old.KeyID, old.EncKey, old.EncHeader, old.Size, old.CompletedAt = m.ObjectKey, m.KeyID, m.EncKey, m.EncHeader, m.Size, m.CompletedAt
+	old.ScanStatus, old.ScanScope, old.ScanSignature, old.ScannedAt = m.ScanStatus, m.ScanScope, m.ScanSignature, m.ScannedAt
+	return c.JSON(svgUploadView{s.mediaView(old, false), removed})
 }
 
 // articleSVGServe sends the sanitized SVG with headers that keep it inert even when it

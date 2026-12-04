@@ -48,6 +48,47 @@ Branch `feat/rmm-docvideo` (backend), `feat/web-docvideo` (web). Migration
   `?category=X&subfolders=true` includes subfolders, `sort=manual` uses
   `article_position`, set via `PUT /service_desk/articles/order/`.
 
+## MCP
+
+The MCP tools call the same REST routes as the editor (role, site scope,
+`can_manage_sites` for writes, sanitizer, magic bytes, encryption, virus scan,
+upload rate limit, audit). Blocks are inserted, moved and removed by saving the
+article body with its current version (new revision, detached media updated).
+Media inherit the article's audience; drafts stay internal. No tool returns
+media bytes or stream tokens. Media blocks need a rich-text article
+(`body_format: tiptap`).
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `list_article_media` | read | id, kind, size, status, scan state/scope, duration, edit list, caption, block position |
+| `add_article_svg` | write | upload SVG, insert block; returns `removed` (what the sanitizer dropped) |
+| `update_article_svg` | write | replace SVG content (same id), optional caption |
+| `start_video_upload` | write | open upload; returns `upload_id` (`<article>:<video>`), `part_size` 5 MiB |
+| `upload_video_part` | write | one part, base64, strictly in order, exact size |
+| `complete_video_upload` | write | assemble, insert block (scan follows) |
+| `abort_video_upload` | write | discard an unfinished upload |
+| `set_video_edits` | write | segments, chapters, poster (validated like the editor) |
+| `move_article_media_block` | write | move block to a top-level index |
+| `delete_article_media` | write | remove block; janitor deletes the file after 24 h |
+
+Enable the write tools for MCP by adding them to the server's
+`QDT_MCP_ALLOWED_WRITE_TOOLS` (production: the `mcp-policy` drop-in), for example:
+
+```text
+add_article_svg,update_article_svg,start_video_upload,upload_video_part,complete_video_upload,abort_video_upload,set_video_edits,move_article_media_block,delete_article_media
+```
+
+MCP video parts are 5 MiB (the smallest S3 part; 4 MiB parts would need
+server-side buffering across calls). A part is about 7 MiB as JSON, so `/mcp`
+accepts bodies up to 8 MiB for `upload_video_part`, `add_article_svg` and
+`update_article_svg` only; every other MCP call keeps the 64 KiB limit. nginx
+needs `client_max_body_size 8m;` in the `/mcp` location. With phone approval,
+the reviewer sees size and SHA-256 instead of the part data (SVGs: the first
+4000 characters); the trust window covers the following parts.
+
+Uploads (new video, SVG upload or replacement) are limited to 60 per user in 10
+minutes, for the browser and MCP alike.
+
 ## ClamAV
 
 Production clamd: `StreamMaxLength 26M`, `MaxFileSize 26M`, `QDT_CLAMD_MAX_BYTES`
@@ -91,8 +132,8 @@ location ~ ^/service_desk/articles/[0-9]+/videos/[0-9]+/parts/[0-9]+/$ {
     proxy_request_buffering off;
     # plus the usual proxy_set_header lines
 }
-# SVG upload (2 MiB).
-location ~ ^/service_desk/articles/[0-9]+/svgs/$ {
+# SVG upload and replacement (2 MiB).
+location ~ ^/service_desk/articles/[0-9]+/svgs/([0-9]+/)?$ {
     proxy_pass http://127.0.0.1:18085;
     client_max_body_size 3m;
 }
@@ -121,9 +162,11 @@ and storing its row).
 
 1. Backup of the database; master key already backed up (attachments).
 2. Migration 108 as owner, grants above.
-3. nginx locations above, `nginx -t`, reload.
+3. nginx locations above plus `client_max_body_size 8m;` in the `/mcp`
+   location, `nginx -t`, reload.
 4. Binaries `service-desk` and `api` (same environment as for attachments).
 5. Web build (`feat/web-docvideo`), service-desk app.
+   For MCP: extend `QDT_MCP_ALLOWED_WRITE_TOOLS` (see "MCP"), restart `api`.
 6. Check: upload a small video in an article, play, seek, cut; upload an SVG;
    publish the article and open it in the portal.
 
