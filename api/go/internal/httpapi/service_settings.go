@@ -78,6 +78,9 @@ func (d *serviceDeskDocument) normalize() error {
 	if d.MailProvider == "" {
 		d.MailProvider = "microsoft"
 	}
+	if d.MailProvider == "microsoft_oauth" && d.TenantID == "" && strings.Contains(d.Mailbox, "@") {
+		d.TenantID = d.Mailbox[strings.LastIndex(d.Mailbox, "@")+1:]
+	}
 	if d.MailProvider != "microsoft" && d.MailProvider != "microsoft_oauth" && d.MailProvider != "imap" {
 		return fiber.NewError(400, "Mailanbieter prüfen.")
 	}
