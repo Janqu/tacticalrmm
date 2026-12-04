@@ -334,7 +334,11 @@ func (s *Server) portalMe(c fiber.Ctx) error {
 	if contact.AgentID != nil {
 		mode = "device"
 	}
-	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name})
+	articles, err := portalArticlesEnabled(s.DB.WithContext(c.Context()), contact.ClientID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles})
 }
 func (s *Server) portalList(c fiber.Ctx) error {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)

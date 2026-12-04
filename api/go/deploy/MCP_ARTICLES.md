@@ -16,10 +16,11 @@ create_article,update_article
 ```
 
 `create_article` needs a visible `site_id`, `title` and `body`. Articles are
-private by default. Customer release requires `portal_visible: true` and
-`portal_client_ids` containing only customers in the user's scope. An optional
-`article_software_name` further limits portal access to customers whose
-inventory contains that exact software name.
+internal by default. Publication requires `portal_visible: true` and at least
+one target in `portal_client_ids` (whole customers), `portal_site_ids` or
+`portal_agent_ids` (devices, QDT Hilfe app only), each within the user's scope;
+see `DOCUMENTATION_AUDIENCE.md`. An optional `article_software_name` further
+limits access to targets whose inventory contains that exact software name.
 
 Before `update_article`, call `get_article` and use its `record.version` as
 `expected_version`. The tool retains fields absent from `changes`, including

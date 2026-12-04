@@ -38,6 +38,8 @@ type serviceRecord struct {
 	OwnerID             *int64          `json:"owner_id"`
 	PortalVisible       bool            `json:"portal_visible"`
 	PortalClientIDs     json.RawMessage `json:"portal_client_ids" gorm:"type:jsonb;default:'[]'"`
+	PortalSiteIDs       json.RawMessage `json:"portal_site_ids" gorm:"type:jsonb;default:'[]'"`
+	PortalAgentIDs      json.RawMessage `json:"portal_agent_ids" gorm:"type:jsonb;default:'[]'"`
 	ArticleSoftwareName string          `json:"article_software_name"`
 	RequesterID         *int64          `json:"requester_id"`
 	PortalClientID      *int64          `json:"-"`
@@ -101,6 +103,9 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	app.Put("/service_desk/assignment-rules/", s.authenticate, serviceDeskAdminPermission, s.serviceAssignmentRules)
 	app.Post("/service_desk/assignment-rules/test/", s.authenticate, serviceDeskAdminPermission, s.serviceAssignmentTest)
 	app.Post("/service_desk/articles/preview/", s.authenticate, serviceReadPermission, s.serviceArticlePreview)
+	app.Get("/service_desk/portal-articles/", s.authenticate, serviceReadPermission, s.portalArticleCustomer)
+	app.Put("/service_desk/portal-articles/", s.authenticate, inventoryWritePermission, s.portalArticleCustomerSwitch)
+	app.Post("/service_desk/portal-articles/targets/", s.authenticate, inventoryWritePermission, s.portalArticleTarget)
 	app.Get(base, s.authenticate, serviceRecordReadPermission, s.serviceList)
 	app.Post(base, s.authenticate, serviceRecordWritePermission, s.serviceSave)
 	app.Get(base+":pk<regex(^[0-9]+$)>/", s.authenticate, serviceRecordReadPermission, s.serviceDetail)
@@ -199,6 +204,15 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		if e != nil {
 			return e
 		}
+		switch c.Query("audience") {
+		case "":
+		case "internal":
+			q = q.Where("NOT portal_visible")
+		case "public":
+			q = q.Where("portal_visible")
+		default:
+			return fiber.NewError(400, "Ungültige Sichtbarkeit.")
+		}
 		if e = q.Session(&gorm.Session{}).Select("category AS name,count(*) AS count").Group("category").Order("lower(category),category").Scan(&categories).Error; e != nil {
 			return e
 		}
@@ -264,7 +278,7 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		}
 	}
 	rows := []serviceRecord{}
-	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,portal_client_ids,article_software_name,template_public,owner_id,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
+	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,portal_client_ids,portal_site_ids,portal_agent_ids,article_software_name,template_public,owner_id,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
 	if k == "tickets" {
 		columns += "," + serviceSLAColumns
 	}
@@ -332,6 +346,10 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 		minutes += booked
 	}
 	r.SLA = serviceSLAFor(r, time.Now().UTC())
+	portalAgents, err := servicePortalAgents(db, c, r)
+	if err != nil {
+		return err
+	}
 	watchers := []serviceWatcher{}
 	var rating *serviceRating
 	if r.Kind == "tickets" {
@@ -342,7 +360,7 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 			return err
 		}
 	}
-	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "csat": rating})
+	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "csat": rating, "portal_agents": portalAgents})
 }
 func validateServiceRecord(r *serviceRecord) error {
 	r.Title = strings.TrimSpace(r.Title)
@@ -373,29 +391,21 @@ func validateServiceRecord(r *serviceRecord) error {
 		r.RequesterID = nil
 	}
 	if r.Kind != "articles" {
-		r.PortalClientIDs = json.RawMessage(`[]`)
+		for _, field := range r.targetFields() {
+			*field = json.RawMessage(`[]`)
+		}
 		r.ArticleSoftwareName = ""
 	} else {
 		r.ArticleSoftwareName = strings.TrimSpace(r.ArticleSoftwareName)
 		if utf8.RuneCountInString(r.ArticleSoftwareName) > 160 || strings.ContainsRune(r.ArticleSoftwareName, 0) {
 			return fiber.NewError(400, "Der Softwarename darf höchstens 160 Zeichen enthalten.")
 		}
-		if len(r.PortalClientIDs) == 0 {
-			r.PortalClientIDs = json.RawMessage(`[]`)
+		targets, err := parseArticleTargets(r)
+		if err != nil {
+			return err
 		}
-		var clients []int64
-		if err := json.Unmarshal(r.PortalClientIDs, &clients); err != nil || len(clients) > 100 {
-			return fiber.NewError(400, "Bitte gültige Kunden für den Artikel auswählen.")
-		}
-		seen := map[int64]bool{}
-		for _, id := range clients {
-			if id < 1 || seen[id] {
-				return fiber.NewError(400, "Bitte eindeutige Kunden für den Artikel auswählen.")
-			}
-			seen[id] = true
-		}
-		if r.PortalVisible && len(clients) == 0 {
-			return fiber.NewError(400, "Für die Kundenfreigabe muss mindestens ein Kunde ausgewählt sein.")
+		if r.PortalVisible && targets.empty() {
+			return fiber.NewError(400, "Für die Veröffentlichung mindestens einen Kunden, Standort oder ein Gerät auswählen.")
 		}
 	}
 	if r.Kind != "templates" {
@@ -428,10 +438,14 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 		return fiber.NewError(400, "Invalid document.")
 	}
 	r.Kind = kind
+	// Clients written before site/device releases existed omit these arrays; an
+	// update then keeps the stored values instead of clearing them.
+	keepSites, keepAgents := r.PortalSiteIDs == nil, r.PortalAgentIDs == nil
 	if e = validateServiceRecord(&r); e != nil {
 		return e
 	}
 	e = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		var previousTargets articleTargets
 		var previousAgentID *int64
 		previousStatus := r.Status
 		r.ID = 0
@@ -453,6 +467,17 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 				return fiber.NewError(400, "Der Standort eines bestehenden Eintrags kann nicht geändert werden.")
 			}
 			previousAgentID = old.AgentID
+			if kind == "articles" {
+				if keepSites {
+					r.PortalSiteIDs = old.PortalSiteIDs
+				}
+				if keepAgents {
+					r.PortalAgentIDs = old.PortalAgentIDs
+				}
+				if previousTargets, e = parseArticleTargets(&old); e != nil {
+					return e
+				}
+			}
 			r.OwnerID = old.OwnerID
 			previousStatus = old.Status
 			if e := saveArticleRevision(tx, old, ""); e != nil {
@@ -492,16 +517,15 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 			return fiber.NewError(400, "Die Firmenzuordnung dieses Tickets muss vor einer Portalfreigabe geprüft werden.")
 		}
 		if kind == "articles" {
-			var ids []int64
-			_ = json.Unmarshal(r.PortalClientIDs, &ids)
-			if len(ids) > 0 {
-				var visible []int64
-				if e := clientSiteScope(tx.Table("clients_site x"), c, false, false).Where("x.client_id IN ?", ids).Distinct("x.client_id").Pluck("x.client_id", &visible).Error; e != nil {
-					return e
-				}
-				if len(visible) != len(ids) {
-					return fiber.NewError(403, "Mindestens ein ausgewählter Kunde ist nicht freigegeben.")
-				}
+			targets, e := parseArticleTargets(&r)
+			if e != nil {
+				return e
+			}
+			if r.PortalVisible && targets.empty() {
+				return fiber.NewError(400, "Für die Veröffentlichung mindestens einen Kunden, Standort oder ein Gerät auswählen.")
+			}
+			if e := checkArticleTargetChanges(tx, c, previousTargets, targets); e != nil {
+				return e
 			}
 		}
 		agentChanged := (r.AgentID == nil) != (previousAgentID == nil) || r.AgentID != nil && previousAgentID != nil && *r.AgentID != *previousAgentID
@@ -547,7 +571,7 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 				}
 			}
 		} else {
-			if e := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"title": r.Title, "body": r.Body, "body_format": r.BodyFormat, "body_text": r.BodyText, "agent_id": r.AgentID, "status": r.Status, "priority": r.Priority, "category": r.Category, "version": r.Version, "updated_at": r.UpdatedAt, "portal_visible": r.PortalVisible, "portal_client_ids": string(r.PortalClientIDs), "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "portal_client_id": r.PortalClientID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "tags": string(r.Tags), "due_at": r.DueAt}).Error; e != nil {
+			if e := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"title": r.Title, "body": r.Body, "body_format": r.BodyFormat, "body_text": r.BodyText, "agent_id": r.AgentID, "status": r.Status, "priority": r.Priority, "category": r.Category, "version": r.Version, "updated_at": r.UpdatedAt, "portal_visible": r.PortalVisible, "portal_client_ids": string(r.PortalClientIDs), "portal_site_ids": string(r.PortalSiteIDs), "portal_agent_ids": string(r.PortalAgentIDs), "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "portal_client_id": r.PortalClientID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "tags": string(r.Tags), "due_at": r.DueAt}).Error; e != nil {
 				return e
 			}
 		}
@@ -565,7 +589,7 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 			r.FirstResponseAt, r.ResponseDueAt, r.ResolutionDueAt, r.SLAPausedAt = sla.FirstResponseAt, sla.ResponseDueAt, sla.ResolutionDueAt, sla.SLAPausedAt
 			r.SLA = serviceSLAFor(sla, time.Now().UTC())
 		}
-		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: action, Message: "Service desk record saved", AfterValue: map[string]any{"id": r.ID, "kind": kind, "version": r.Version, "portal_visible": r.PortalVisible, "portal_client_ids": r.PortalClientIDs, "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "due_at": r.DueAt}})
+		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: action, Message: "Service desk record saved", AfterValue: map[string]any{"id": r.ID, "kind": kind, "version": r.Version, "portal_visible": r.PortalVisible, "portal_client_ids": r.PortalClientIDs, "portal_site_ids": r.PortalSiteIDs, "portal_agent_ids": r.PortalAgentIDs, "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "due_at": r.DueAt}})
 	})
 	if e != nil {
 		return e

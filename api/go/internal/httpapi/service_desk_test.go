@@ -34,7 +34,7 @@ func TestServiceRoutesRequireAuthentication(t *testing.T) {
 	s := &Server{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	s.registerServiceDesk(app)
-	for _, route := range [][2]string{{"GET", "/service_desk/registration-domains/"}, {"POST", "/service_desk/registration-domains/"}, {"PUT", "/service_desk/registration-domains/1/"}, {"GET", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/test/apply/"}, {"POST", "/service_desk/microsoft/setup/test/cancel/"}, {"GET", "/service_desk/tickets/1/screenshots/"}, {"GET", "/service_desk/tickets/1/screenshots/1/"}, {"GET", "/service_desk/tickets/1/reply-channel/"}, {"POST", "/service_desk/tickets/1/reply/"}, {"POST", "/service_desk/channels/telegram/tickets/1/files/"}, {"GET", "/service_desk/channels/telegram/messages/1/media/0/"}, {"GET", "/service_desk/channels/meta/templates/"}, {"GET", "/service_desk/channels/telegram/settings/"}, {"GET", "/service_desk/channels/twilio/settings/"}, {"POST", "/service_desk/channels/telegram/register/"}, {"GET", "/service_desk/channels/twilio/tickets/1/"}, {"POST", "/service_desk/channels/telegram/tickets/1/reply/"}, {"GET", "/service_desk/settings/"}, {"PUT", "/service_desk/settings/"}, {"GET", "/service_desk/context/?site=1"}, {"GET", "/service_desk/assignees/?site=1"}, {"GET", "/service_desk/options/"}, {"GET", "/service_desk/devices/?site=1"}, {"GET", "/service_desk/templates/"}, {"POST", "/service_desk/templates/"}, {"GET", "/service_desk/tickets/"}, {"POST", "/service_desk/articles/"}, {"GET", "/service_desk/articles/1/revisions/"}, {"GET", "/service_desk/articles/1/revisions/1/"}, {"GET", "/service_desk/tickets/1/"}, {"PUT", "/service_desk/tickets/1/"}, {"POST", "/service_desk/tickets/1/comments/"}, {"GET", "/service_desk/sla/"}, {"PUT", "/service_desk/sla/"}, {"GET", "/service_desk/tickets/1/links/"}, {"POST", "/service_desk/tickets/1/links/"}, {"DELETE", "/service_desk/tickets/1/links/1/"}, {"POST", "/service_desk/tickets/1/merge/"}, {"GET", "/service_desk/assignment-rules/"}, {"PUT", "/service_desk/assignment-rules/"}, {"POST", "/service_desk/assignment-rules/test/"}, {"POST", "/service_desk/tickets/1/watchers/"}, {"DELETE", "/service_desk/tickets/1/watchers/1/"}, {"GET", "/service_desk/csat/"}, {"PUT", "/service_desk/csat/"}, {"GET", "/service_desk/macros/"}, {"POST", "/service_desk/macros/"}, {"PUT", "/service_desk/macros/1/"}, {"DELETE", "/service_desk/macros/1/"}, {"POST", "/service_desk/tickets/1/macro/"}, {"POST", "/service_desk/tickets/1/render/"}, {"GET", "/service_desk/recurrences/"}, {"POST", "/service_desk/recurrences/1/run/"}} {
+	for _, route := range [][2]string{{"GET", "/service_desk/registration-domains/"}, {"POST", "/service_desk/registration-domains/"}, {"PUT", "/service_desk/registration-domains/1/"}, {"GET", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/"}, {"POST", "/service_desk/microsoft/setup/test/apply/"}, {"POST", "/service_desk/microsoft/setup/test/cancel/"}, {"GET", "/service_desk/tickets/1/screenshots/"}, {"GET", "/service_desk/tickets/1/screenshots/1/"}, {"GET", "/service_desk/tickets/1/reply-channel/"}, {"POST", "/service_desk/tickets/1/reply/"}, {"POST", "/service_desk/channels/telegram/tickets/1/files/"}, {"GET", "/service_desk/channels/telegram/messages/1/media/0/"}, {"GET", "/service_desk/channels/meta/templates/"}, {"GET", "/service_desk/channels/telegram/settings/"}, {"GET", "/service_desk/channels/twilio/settings/"}, {"POST", "/service_desk/channels/telegram/register/"}, {"GET", "/service_desk/channels/twilio/tickets/1/"}, {"POST", "/service_desk/channels/telegram/tickets/1/reply/"}, {"GET", "/service_desk/settings/"}, {"PUT", "/service_desk/settings/"}, {"GET", "/service_desk/context/?site=1"}, {"GET", "/service_desk/assignees/?site=1"}, {"GET", "/service_desk/options/"}, {"GET", "/service_desk/devices/?site=1"}, {"GET", "/service_desk/templates/"}, {"POST", "/service_desk/templates/"}, {"GET", "/service_desk/tickets/"}, {"POST", "/service_desk/articles/"}, {"GET", "/service_desk/portal-articles/?client=1"}, {"PUT", "/service_desk/portal-articles/?client=1"}, {"POST", "/service_desk/portal-articles/targets/"}, {"GET", "/service_desk/articles/1/revisions/"}, {"GET", "/service_desk/articles/1/revisions/1/"}, {"GET", "/service_desk/tickets/1/"}, {"PUT", "/service_desk/tickets/1/"}, {"POST", "/service_desk/tickets/1/comments/"}, {"GET", "/service_desk/sla/"}, {"PUT", "/service_desk/sla/"}, {"GET", "/service_desk/tickets/1/links/"}, {"POST", "/service_desk/tickets/1/links/"}, {"DELETE", "/service_desk/tickets/1/links/1/"}, {"POST", "/service_desk/tickets/1/merge/"}, {"GET", "/service_desk/assignment-rules/"}, {"PUT", "/service_desk/assignment-rules/"}, {"POST", "/service_desk/assignment-rules/test/"}, {"POST", "/service_desk/tickets/1/watchers/"}, {"DELETE", "/service_desk/tickets/1/watchers/1/"}, {"GET", "/service_desk/csat/"}, {"PUT", "/service_desk/csat/"}, {"GET", "/service_desk/macros/"}, {"POST", "/service_desk/macros/"}, {"PUT", "/service_desk/macros/1/"}, {"DELETE", "/service_desk/macros/1/"}, {"POST", "/service_desk/tickets/1/macro/"}, {"POST", "/service_desk/tickets/1/render/"}, {"GET", "/service_desk/recurrences/"}, {"POST", "/service_desk/recurrences/1/run/"}} {
 		res, e := app.Test(httptest.NewRequest(route[0], route[1], nil))
 		if e != nil {
 			t.Fatal(e)
@@ -199,7 +199,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	}
 	exec(string(watchMigration))
 	exec(string(watchMigration))
-	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql"} {
+	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql"} {
 		m, e := os.ReadFile("../../migrations/" + file)
 		if e != nil {
 			t.Fatal(e)
@@ -250,6 +250,9 @@ func TestServiceDeskPostgres(t *testing.T) {
 		c.Locals("principal", p)
 		return c.Next()
 	})
+	app.Get("/desk/portal-articles/", serviceReadPermission, s.portalArticleCustomer)
+	app.Put("/desk/portal-articles/", inventoryWritePermission, s.portalArticleCustomerSwitch)
+	app.Post("/desk/portal-articles/targets/", inventoryWritePermission, s.portalArticleTarget)
 	base := "/desk/:kind/"
 	app.Get(base, serviceRecordReadPermission, s.serviceList)
 	app.Post(base, serviceRecordWritePermission, s.serviceSave)
@@ -449,6 +452,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	testRichArticle(t, call)
 	testArticlePreview(t, s, app, call)
 	testServicePortalPostgres(t, tx)
+	testDocumentationAudiencePostgres(t, tx, call)
 	testServicePortalRegistrationPostgres(t, tx)
 	testServiceWorkflowPostgres(t, tx)
 	testServiceRMMContextPostgres(t, tx)
