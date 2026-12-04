@@ -199,7 +199,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	}
 	exec(string(watchMigration))
 	exec(string(watchMigration))
-	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql"} {
+	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql", "105_ai_provider_hetzner.sql", "107_ticket_ai.sql"} {
 		m, e := os.ReadFile("../../migrations/" + file)
 		if e != nil {
 			t.Fatal(e)
@@ -472,6 +472,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	testServiceMacrosPostgres(t, tx)
 	testServiceBulkPostgres(t, tx)
 	testServiceReportsPostgres(t, tx)
+	testServiceTicketAIPostgres(t, tx)
 	var managed serviceRecord
 	json.Unmarshal(call("POST", "/desk/tickets/", body, "ticket-manager", 201), &managed)
 	managedPath := fmt.Sprintf("/desk/tickets/%d/", managed.ID)

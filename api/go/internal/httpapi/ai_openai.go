@@ -74,7 +74,12 @@ func (p aiProvider) chatBody(body map[string]any) map[string]any {
 // post sends one OpenAI-compatible chat completion request. err is only a
 // transport failure; its text never contains the key or request body.
 func (p aiProvider) post(ctx context.Context, messages any, temperature float64, timeout time.Duration) (int, []byte, error) {
-	raw, err := json.Marshal(p.chatBody(map[string]any{"messages": messages, "model": p.model, "temperature": temperature, "max_tokens": 4000}))
+	return p.postWith(ctx, messages, temperature, timeout, 4000)
+}
+
+// postWith is post with a smaller completion budget for short structured answers.
+func (p aiProvider) postWith(ctx context.Context, messages any, temperature float64, timeout time.Duration, maxTokens int) (int, []byte, error) {
+	raw, err := json.Marshal(p.chatBody(map[string]any{"messages": messages, "model": p.model, "temperature": temperature, "max_tokens": maxTokens}))
 	if err != nil {
 		return 0, nil, err
 	}
