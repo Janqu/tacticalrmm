@@ -94,6 +94,7 @@ var migrations = []string{
 	"105_ai_provider_hetzner.sql",
 	"106_device_messages.sql",
 	"107_ticket_ai.sql",
+	"108_documentation_video.sql",
 	"109_device_message_permission.sql",
 }
 

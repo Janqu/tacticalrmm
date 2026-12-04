@@ -61,6 +61,9 @@ func mcpRows(value any) []map[string]any {
 }
 
 func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error) {
+	if mcpArticleMediaTools[name] {
+		return executeMCPArticleMedia(name, a, call)
+	}
 	if strings.Contains(name, "backup") {
 		return executeMCPBackup(name, a, call)
 	}

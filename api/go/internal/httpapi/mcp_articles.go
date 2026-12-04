@@ -31,7 +31,7 @@ func executeMCPArticle(name string, a map[string]any, call mcpAPICall) (any, err
 	case "get_article_revision":
 		return call("GET", article+"revisions/"+url.PathEscape(fmt.Sprint(a["revision"]))+"/", nil, nil)
 	case "create_article":
-		body := mcpFields(a, "site_id title body body_format category tags portal_visible portal_client_ids portal_site_ids portal_agent_ids article_software_name")
+		body := mcpFields(a, "site_id title body body_format category tags portal_visible portal_client_ids portal_site_ids portal_agent_ids article_software_name article_draft")
 		body["status"], body["priority"] = "open", "normal"
 		return call("POST", collection, nil, body)
 	case "update_article":
@@ -47,12 +47,7 @@ func executeMCPArticle(name string, a map[string]any, call mcpAPICall) (any, err
 		if !ok {
 			return nil, fmt.Errorf("Invalid article response")
 		}
-		body := mcpFields(record, "site_id title body body_format category tags portal_visible portal_client_ids portal_site_ids portal_agent_ids article_software_name status priority")
-		for key, value := range a["changes"].(map[string]any) {
-			body[key] = value
-		}
-		body["expected_version"] = a["expected_version"]
-		return call("PUT", article, nil, body)
+		return mcpArticlePut(call, article, record, a["changes"].(map[string]any), a["expected_version"])
 	default:
 		return nil, fmt.Errorf("Unknown MCP article tool")
 	}

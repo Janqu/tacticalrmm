@@ -15,6 +15,13 @@ the server's `QDT_MCP_ALLOWED_WRITE_TOOLS` list:
 create_article,update_article
 ```
 
+`article_draft: true` keeps an article out of the portal and the QDT Hilfe app even
+when it is released; `update_article` keeps the current draft state unless
+`changes` sets it.
+
+Videos and animated SVGs inside articles have their own tools, see
+`DOCUMENTATION_MEDIA.md` ("MCP").
+
 `create_article` needs a visible `site_id`, `title` and `body`. Articles are
 internal by default. Publication requires `portal_visible: true` and at least
 one target in `portal_client_ids` (whole customers), `portal_site_ids` or

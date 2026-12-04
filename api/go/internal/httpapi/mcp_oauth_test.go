@@ -84,6 +84,14 @@ func TestMCPOAuthInternalBoundary(t *testing.T) {
 			t.Fatal("credential leaked across requests")
 		}
 	}
+	// The bridge's own transport header cannot be supplied from outside.
+	spoof := httptest.NewRequest("GET", "/probe", nil)
+	spoof.Header.Set("X-Qdt-Mcp-Internal-Credential", "Bearer spoofed")
+	bridged := httptest.NewRecorder()
+	api.ServeHTTP(bridged, spoof)
+	if strings.Contains(bridged.Body.String(), "spoofed") || bridged.Code != 200 {
+		t.Fatalf("bridge accepted a supplied credential: %d %s", bridged.Code, bridged.Body.String())
+	}
 	req := httptest.NewRequest("GET", "/probe", nil)
 	req.Header.Set("Authorization", "Bearer external-token")
 	req.Header.Set("mcpInternalCredentialKey", "Bearer spoofed")

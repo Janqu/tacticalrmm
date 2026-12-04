@@ -29,6 +29,8 @@ func TestMCPNativeRouteContract(t *testing.T) {
 				"kind": "check", "command": "whoami", "code": "whoami", "script_body": "whoami", "shell": "cmd", "action": "start", "service_name": "Spooler", "log_type": "System", "days": float64(1),
 				"data": map[string]any{"name": "test", "policy": float64(1), "check_type": "cpuload", "task_type": "scheduled"}, "changes": map[string]any{"notes": "test"},
 				"graph": map[string]any{"schema_version": 1, "nodes": []any{}, "edges": []any{}}, "layout": map[string]any{}, "agent_ids": []any{agent}, "node_id": "task", "outcome": "success",
+				"media_id": float64(1), "svg": "<svg/>", "upload_id": "1:1", "part_number": float64(1), "data_base64": "AAAA", "segments": []any{map[string]any{"start": 0.0, "end": 1.0}}, "duration": 1.0,
+				"filename": "a.mp4", "size": float64(1), "mime": "video/mp4", "position": float64(0),
 			}
 			calls := 0
 			call := func(method, path string, query url.Values, body any) (any, error) {
@@ -53,7 +55,14 @@ func TestMCPNativeRouteContract(t *testing.T) {
 					return map[string]any{"agent_id": agent}, nil
 				}
 				if (path == "/service_desk/articles/1/" || path == "/service_desk/tickets/1/") && method == "GET" {
-					return map[string]any{"record": map[string]any{"site_id": float64(11), "title": "test", "body": "test", "status": "open", "priority": "normal"}}, nil
+					return map[string]any{"record": map[string]any{"site_id": float64(11), "title": "test", "body": `{"type":"doc","content":[]}`, "body_format": "tiptap", "status": "open", "priority": "normal"}}, nil
+				}
+				if path == "/service_desk/articles/1/media/" {
+					status := "ready"
+					if definition.Name == "abort_video_upload" {
+						status = "uploading"
+					}
+					return map[string]any{"videos": []any{map[string]any{"id": float64(1), "kind": "video", "status": status}}, "svgs": []any{}}, nil
 				}
 				if path == "/qdt_inventory/plans/1/" && method == "GET" {
 					rooms := []any{}

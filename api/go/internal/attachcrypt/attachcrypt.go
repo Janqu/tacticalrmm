@@ -273,3 +273,146 @@ func (r *reader) next() error {
 	r.index++
 	return nil
 }
+
+// ChunkSize is the plaintext size of every chunk except the last.
+const ChunkSize = chunkSize
+
+// HeaderSize is the length of the object header that precedes the first chunk.
+const HeaderSize = headerSize
+
+// Stream encrypts or decrypts single chunks of one object whose plaintext size is known in
+// advance. It writes exactly the format of Seal, so Open reads a Stream object and a Stream
+// can read a sealed one. Large objects use it to upload parts one by one and to answer
+// HTTP Range requests by decrypting only the chunks that cover the range.
+type Stream struct {
+	aead   cipher.AEAD
+	header []byte
+	aad    []byte
+	chunks int64
+	size   int64
+}
+
+func chunkCount(size int64) int64 {
+	if size <= 0 {
+		return 1
+	}
+	return (size + chunkSize - 1) / chunkSize
+}
+
+// NewStream creates a data key and header for an object of size plaintext bytes.
+func (k *Keyring) NewStream(context []byte, size int64) (st *Stream, keyID string, wrapped, header []byte, err error) {
+	if size < 1 || chunkCount(size) > int64(^uint32(0)) {
+		return nil, "", nil, nil, errors.New("invalid object size")
+	}
+	dataKey := make([]byte, 32)
+	header = make([]byte, headerSize)
+	nonce := make([]byte, 12)
+	for _, b := range [][]byte{dataKey, header[9:], nonce} {
+		if _, err := rand.Read(b); err != nil {
+			return nil, "", nil, nil, err
+		}
+	}
+	copy(header, "QDTA")
+	header[4] = version
+	binary.BigEndian.PutUint32(header[5:9], chunkSize)
+	wrapped = gcm(k.keys[k.active]).Seal(nonce, nonce, dataKey, wrapAAD(k.active, context))
+	return newStream(dataKey, header, context, size), k.active, wrapped, header, nil
+}
+
+// ResumeStream unwraps the data key of an existing object and checks its header.
+func (k *Keyring) ResumeStream(keyID string, wrapped, header, context []byte, size int64) (*Stream, error) {
+	master, ok := k.keys[keyID]
+	if !ok {
+		return nil, fmt.Errorf("attachment key %q is not configured", keyID)
+	}
+	if len(wrapped) < 12+tagSize || len(header) != headerSize || size < 1 {
+		return nil, ErrAuth
+	}
+	if string(header[:4]) != "QDTA" || header[4] != version || binary.BigEndian.Uint32(header[5:9]) != chunkSize {
+		return nil, ErrAuth
+	}
+	dataKey, err := gcm(master).Open(nil, wrapped[:12], wrapped[12:], wrapAAD(keyID, context))
+	if err != nil {
+		return nil, ErrAuth
+	}
+	return newStream(dataKey, header, context, size), nil
+}
+
+func newStream(dataKey, header, context []byte, size int64) *Stream {
+	return &Stream{aead: gcm(dataKey), header: bytes.Clone(header), aad: append(bytes.Clone(header), context...), chunks: chunkCount(size), size: size}
+}
+
+// Header returns the 16 bytes that start the object.
+func (s *Stream) Header() []byte { return bytes.Clone(s.header) }
+
+// CipherSize is the length of the whole encrypted object.
+func (s *Stream) CipherSize() int64 { return headerSize + s.size + s.chunks*tagSize }
+
+// SealChunks encrypts plain as consecutive chunks starting at chunk first. plain must hold
+// whole chunks, except that the object's final chunk may be shorter.
+func (s *Stream) SealChunks(dst []byte, first int64, plain []byte) ([]byte, error) {
+	for len(plain) > 0 {
+		if first >= s.chunks {
+			return nil, errors.New("chunk beyond end of object")
+		}
+		want := s.chunkLen(first)
+		if int64(len(plain)) < want {
+			return nil, errors.New("plaintext not aligned to chunks")
+		}
+		dst = s.aead.Seal(dst, chunkNonce(s.header, uint32(first), first == s.chunks-1), plain[:want], s.aad)
+		plain = plain[want:]
+		first++
+	}
+	return dst, nil
+}
+
+func (s *Stream) chunkLen(i int64) int64 {
+	if i == s.chunks-1 {
+		return s.size - i*chunkSize
+	}
+	return chunkSize
+}
+
+// CipherRange maps the plaintext bytes [start, end] (inclusive) to the ciphertext bytes
+// [cStart, cEnd] (inclusive) that hold the covering chunks, and the first chunk's index.
+func (s *Stream) CipherRange(start, end int64) (cStart, cEnd, first int64, err error) {
+	if start < 0 || end < start || end >= s.size {
+		return 0, 0, 0, errors.New("range outside object")
+	}
+	first, last := start/chunkSize, end/chunkSize
+	cStart = headerSize + first*(chunkSize+tagSize)
+	cEnd = headerSize + last*(chunkSize+tagSize) + s.chunkLen(last) + tagSize - 1
+	return cStart, cEnd, first, nil
+}
+
+// OpenChunks verifies and decrypts consecutive ciphertext chunks starting at chunk first.
+// Any change, truncation or reordering yields ErrAuth; nothing unverified is returned.
+func (s *Stream) OpenChunks(dst []byte, first int64, ciphertext []byte) ([]byte, error) {
+	for len(ciphertext) > 0 {
+		if first >= s.chunks {
+			return nil, ErrAuth
+		}
+		n := s.chunkLen(first) + tagSize
+		if int64(len(ciphertext)) < n {
+			return nil, ErrAuth
+		}
+		var err error
+		dst, err = s.aead.Open(dst, chunkNonce(s.header, uint32(first), first == s.chunks-1), ciphertext[:n], s.aad)
+		if err != nil {
+			return nil, ErrAuth
+		}
+		ciphertext = ciphertext[n:]
+		first++
+	}
+	return dst, nil
+}
+
+// MAC derives a purpose-bound key from the active master key and authenticates msg.
+// Rotating the master key invalidates every MAC, which suits short-lived tokens.
+func (k *Keyring) MAC(purpose string, msg []byte) []byte {
+	derive := hmac.New(sha256.New, k.keys[k.active])
+	derive.Write([]byte("qdt-mac\x00" + purpose))
+	mac := hmac.New(sha256.New, derive.Sum(nil))
+	mac.Write(msg)
+	return mac.Sum(nil)
+}

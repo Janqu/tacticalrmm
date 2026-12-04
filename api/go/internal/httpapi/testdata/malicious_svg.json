@@ -1,0 +1,146 @@
+[
+ {
+  "name": "script element",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><script>alert(1)</script></svg>"
+ },
+ {
+  "name": "script with CDATA",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><script><![CDATA[alert(1)]]></script></svg>"
+ },
+ {
+  "name": "onload on root",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\" onload=\"alert(1)\"><rect width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "onclick on child",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><rect width=\"1\" height=\"1\" onclick=\"alert(1)\"/></svg>"
+ },
+ {
+  "name": "onmouseover single quotes",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><g onmouseover='alert(1)'><rect width='1' height='1'/></g></svg>"
+ },
+ {
+  "name": "javascript href",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><a href=\"javascript:alert(1)\"><rect width=\"1\" height=\"1\"/></a></svg>"
+ },
+ {
+  "name": "javascript href on image",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"javascript:alert(1)\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "javascript href entity encoded",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"&#106;avascript:alert(1)\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "javascript href with tab entity",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"java&#x09;script:alert(1)\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "xlink:href external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image xlink:href=\"https://evil.example/x.png\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "use href external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><use href=\"https://evil.example/sprite.svg#icon\"/></svg>"
+ },
+ {
+  "name": "use xlink:href external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><use xlink:href=\"//evil.example/sprite.svg#icon\"/></svg>"
+ },
+ {
+  "name": "protocol-relative image",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"//evil.example/x.png\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "foreignObject",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><foreignObject width=\"10\" height=\"10\"><div xmlns=\"http://www.w3.org/1999/xhtml\">x</div></foreignObject></svg>"
+ },
+ {
+  "name": "style @import",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><style>@import url(https://evil.example/x.css);</style></svg>"
+ },
+ {
+  "name": "style @import CSS escaped",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><style>@\\69mport 'https://evil.example/x.css';</style></svg>"
+ },
+ {
+  "name": "style url external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><style>rect{fill:url(https://evil.example/x.svg#p)}</style></svg>"
+ },
+ {
+  "name": "style url quoted external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><style>rect{background:url('https://evil.example/t.png')}</style></svg>"
+ },
+ {
+  "name": "style attribute url external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><rect width=\"1\" height=\"1\" style=\"fill:url(http://evil.example/p.svg#a)\"/></svg>"
+ },
+ {
+  "name": "fill attribute url external",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><rect width=\"1\" height=\"1\" fill=\"url(https://evil.example/p.svg#a)\"/></svg>"
+ },
+ {
+  "name": "DOCTYPE with entity",
+  "svg": "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY x \"y\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>&x;</text></svg>"
+ },
+ {
+  "name": "external entity",
+  "svg": "<!DOCTYPE svg [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>&xxe;</text></svg>"
+ },
+ {
+  "name": "billion laughs",
+  "svg": "<?xml version=\"1.0\"?><!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;\"><!ENTITY lol3 \"&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>&lol3;</text></svg>"
+ },
+ {
+  "name": "animate href to javascript",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><a><animate attributeName=\"href\" values=\"javascript:alert(1)\"/><rect width=\"1\" height=\"1\"/></a></svg>"
+ },
+ {
+  "name": "animate xlink:href",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image width=\"1\" height=\"1\"><animate attributeName=\"xlink:href\" values=\"#a;#b\" dur=\"1s\"/></image></svg>"
+ },
+ {
+  "name": "set to javascript",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><a><set attributeName=\"href\" to=\"javascript:alert(1)\"/><rect width=\"1\" height=\"1\"/></a></svg>"
+ },
+ {
+  "name": "set onclick",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><rect width=\"1\" height=\"1\"><set attributeName=\"onclick\" to=\"alert(1)\"/></rect></svg>"
+ },
+ {
+  "name": "data:text/html href",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "data:image/svg+xml href",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><image href=\"data:image/svg+xml;base64,PHN2Zy8+\" width=\"1\" height=\"1\"/></svg>"
+ },
+ {
+  "name": "iframe",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><iframe src=\"https://evil.example\"></iframe></svg>"
+ },
+ {
+  "name": "embed",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><embed src=\"https://evil.example/x.swf\"/></svg>"
+ },
+ {
+  "name": "object",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><object data=\"https://evil.example/x\"></object></svg>"
+ },
+ {
+  "name": "HTML img breakout",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><img src=\"x\" onerror=\"alert(1)\"/></svg>"
+ },
+ {
+  "name": "comment parser differential",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><!-- --!><img src=x onerror=alert(1)> --></svg>"
+ },
+ {
+  "name": "xml-stylesheet processing instruction",
+  "svg": "<?xml-stylesheet href=\"https://evil.example/x.css\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+ },
+ {
+  "name": "not an svg document",
+  "svg": "<html><body><script>alert(1)</script></body></html>"
+ }
+]

@@ -451,13 +451,25 @@ func mcpCredential(header http.Header) string {
 
 // Only this in-process adapter can mark a REST request as originating from MCP.
 func mcpInternalAPI(app *fiber.App) http.Handler {
+	// One bridge with the API's body limit (video parts), not Fiber's 4 MiB default. The
+	// adaptor drops the request context, so the credential travels in a header that is
+	// always reset here and removed before the API sees the request.
+	const header = "X-Qdt-Mcp-Internal-Credential"
+	inner := fiber.New(fiber.Config{BodyLimit: app.Config().BodyLimit})
+	inner.Use(func(c fiber.Ctx) error {
+		if credential := c.Get(header); credential != "" {
+			c.RequestCtx().SetUserValue(mcpInternalCredentialKey{}, credential)
+		}
+		c.Request().Header.Del(header)
+		app.Handler()(c.RequestCtx())
+		return nil
+	})
+	bridge := adaptor.FiberApp(inner)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		adaptor.FiberHandler(func(c fiber.Ctx) error {
-			if credential, ok := r.Context().Value(mcpInternalCredentialKey{}).(string); ok {
-				c.RequestCtx().SetUserValue(mcpInternalCredentialKey{}, credential)
-			}
-			app.Handler()(c.RequestCtx())
-			return nil
-		}).ServeHTTP(w, r)
+		r.Header.Del(header)
+		if credential, ok := r.Context().Value(mcpInternalCredentialKey{}).(string); ok {
+			r.Header.Set(header, credential)
+		}
+		bridge.ServeHTTP(w, r)
 	})
 }

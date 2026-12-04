@@ -13,12 +13,12 @@ import (
 // Every portal article read uses this predicate, including search and direct ID
 // access. The contact comes from the portal session or, in the QDT Hilfe app,
 // from the device session, so the device is never taken from the request.
-// An article is shown when it is public, the customer has not switched the
+// An article is shown when it is public and not a draft, the customer has not switched the
 // article area off, and it targets the customer, the contact's site or (device
 // sessions only) the device. A software condition checks the device itself in
 // a device session and any device of the customer otherwise.
 func portalArticleVisible(db *gorm.DB, contact serviceContact) *gorm.DB {
-	return db.Table("go_service_record r").Where("r.kind='articles' AND r.portal_visible").
+	return db.Table("go_service_record r").Where("r.kind='articles' AND r.portal_visible AND NOT r.article_draft").
 		Where("NOT EXISTS (SELECT 1 FROM go_service_portal_client pc WHERE pc.client_id=? AND NOT pc.articles_enabled)", contact.ClientID).
 		Where(`(r.portal_client_ids @> jsonb_build_array(?::bigint) OR r.portal_site_ids @> jsonb_build_array(?::bigint)
 			OR (?::bigint IS NOT NULL AND r.portal_agent_ids @> jsonb_build_array(?::bigint)))`, contact.ClientID, contact.SiteID, contact.AgentID, contact.AgentID).

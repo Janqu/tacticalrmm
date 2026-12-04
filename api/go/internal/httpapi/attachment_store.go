@@ -163,7 +163,12 @@ type attachmentObject struct {
 
 // List returns one page (up to 1000) of objects below the attachment directory.
 func (s *AttachmentStore) List(ctx context.Context, token string) ([]attachmentObject, string, error) {
-	query := url.Values{"list-type": {"2"}, "prefix": {s.objectDir()}, "max-keys": {"1000"}}
+	return s.listDir(ctx, s.objectDir(), token)
+}
+
+// listDir returns one page (up to 1000) of objects below dir.
+func (s *AttachmentStore) listDir(ctx context.Context, dir, token string) ([]attachmentObject, string, error) {
+	query := url.Values{"list-type": {"2"}, "prefix": {dir}, "max-keys": {"1000"}}
 	if token != "" {
 		query.Set("continuation-token", token)
 	}
@@ -189,6 +194,11 @@ func (s *AttachmentStore) List(ctx context.Context, token string) ([]attachmentO
 // do sends one SigV4-signed request; non-2xx answers become errors without the body
 // (S3 error bodies can echo request details). 404 on DELETE is success.
 func (s *AttachmentStore) do(ctx context.Context, method, key string, query url.Values, body []byte) (*http.Response, error) {
+	return s.doWith(ctx, method, key, query, body, nil)
+}
+
+// doWith is do with extra unsigned request headers (Range).
+func (s *AttachmentStore) doWith(ctx context.Context, method, key string, query url.Values, body []byte, extra map[string]string) (*http.Response, error) {
 	endpoint, err := url.Parse(s.Endpoint)
 	if err != nil {
 		return nil, errors.New("invalid attachment S3 endpoint")
@@ -209,9 +219,13 @@ func (s *AttachmentStore) do(ctx context.Context, method, key string, query url.
 		return nil, err
 	}
 	headers := map[string]string{"x-amz-content-sha256": payloadHash, "x-amz-date": now.Format("20060102T150405Z")}
-	if method == http.MethodPut {
+	for name, value := range extra {
+		req.Header.Set(name, value)
+	}
+	// SSE is requested when an object (or a multipart upload) is created, never per part.
+	if creates := (method == http.MethodPut && !query.Has("partNumber")) || (method == http.MethodPost && query.Has("uploads")); creates || method == http.MethodPut {
 		req.Header.Set("Content-Type", "application/octet-stream")
-		if s.SSE != "" {
+		if s.SSE != "" && creates {
 			headers["x-amz-server-side-encryption"] = s.SSE
 		}
 	}
