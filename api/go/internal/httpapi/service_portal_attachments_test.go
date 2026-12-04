@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/avscan"
@@ -200,4 +202,110 @@ func testPortalAttachmentAccess(t *testing.T, db *gorm.DB, s *Server, call func(
 	db.Exec("INSERT INTO go_service_portal_screenshot(record_id,actor,name,mime,data,kind,scan_status) SELECT ?,'x','f.txt','text/plain','x','file','clean' FROM generate_series(1,?)", ticket.ID, attachmentTicketFiles)
 	s.Scanner = nil
 	upload(path, alice, "file", "one-more.txt", key(5), []byte("x"), 429)
+
+	// S3: the same flow stores encrypted objects; PostgreSQL keeps only the wrapped key.
+	fake, store := newFakeS3(t, false)
+	s.Attachments, s.Scanner = store, fakeClamd(t)
+	defer func() { s.Attachments = nil }()
+	var s3Ticket struct{ ID int64 }
+	db.Raw(`INSERT INTO go_service_record(kind,site_id,title,body,body_text,category,author,status,priority,portal_visible,portal_client_id,article_software_name)
+		SELECT 'tickets',site_id,'S3 test','Files','Files','','alice','closed','normal',true,client_id,'' FROM go_service_contact WHERE email='alice@example.test' RETURNING id`).Scan(&s3Ticket)
+	s3Path := fmt.Sprintf("tickets/%d/attachments/", s3Ticket.ID)
+	secret := []byte("%PDF-1.4 vertraulicher Inhalt")
+	var s3Row portalScreenshotFile
+	stored := upload(s3Path, alice, "file", "vertrag.pdf", key(10), secret, 201)
+	db.Table(portalScreenshotTable).Where("id=?", stored["id"]).Take(&s3Row)
+	if s3Row.Storage != "s3" || s3Row.Data != nil || s3Row.ObjectKey == nil || s3Row.KeyID == nil || len(s3Row.EncKey) == 0 || s3Row.Size != int64(len(secret)) {
+		t.Fatalf("s3 row: %+v", row)
+	}
+	if strings.Contains(*s3Row.ObjectKey, "vertrag") || bytes.Contains(fake.get(*s3Row.ObjectKey), []byte("vertraulich")) || fake.count() != 1 {
+		t.Fatal("object key or body leaks plaintext")
+	}
+	if got, _ := call("GET", fmt.Sprintf("%s%v/", s3Path, stored["id"]), "", alice, true, 200); !bytes.Equal(got, secret) {
+		t.Fatalf("s3 download: %q", got)
+	}
+	if listing, _ := call("GET", s3Path, "", alice, true, 200); !strings.Contains(string(listing), fmt.Sprintf(`"size":%d`, len(secret))) {
+		t.Fatalf("s3 listing size: %s", listing)
+	}
+	if again := upload(s3Path, alice, "file", "vertrag.pdf", key(10), secret, 201); again["id"] != stored["id"] || fake.count() != 1 {
+		t.Fatal("s3 retry stored a second object")
+	}
+	upload(s3Path, alice, "file", "vertrag.pdf", key(10), []byte("anderer Inhalt"), 409)
+	var reopened serviceRecord
+	db.Table("go_service_record").Where("id=?", s3Ticket.ID).Take(&reopened)
+	if reopened.Status != "open" {
+		t.Fatal("s3 upload did not reopen the ticket")
+	}
+	// Infected files are never uploaded.
+	if bad := upload(s3Path, alice, "file", "eicar.txt", key(11), testEICAR(), 201); bad["scan_status"] != avscan.Infected || fake.count() != 1 {
+		t.Fatalf("infected file reached S3: %v", bad)
+	}
+	// A swapped wrapped key (row binding) is refused, not served.
+	db.Exec("UPDATE go_service_portal_screenshot SET enc_key=(SELECT enc_key FROM go_service_portal_screenshot WHERE id=?) WHERE id=?", stored["id"], stored["id"])
+	second := upload(s3Path, alice, "file", "zweite.txt", key(12), []byte("zweite Datei"), 201)
+	db.Exec("UPDATE go_service_portal_screenshot SET enc_key=(SELECT enc_key FROM go_service_portal_screenshot WHERE id=?) WHERE id=?", stored["id"], second["id"])
+	call("GET", fmt.Sprintf("%s%v/", s3Path, second["id"]), "", alice, true, 502)
+	// The background scanner decrypts S3 rows for rescans.
+	db.Exec("UPDATE go_service_portal_screenshot SET scan_status='unscanned' WHERE id=?", stored["id"])
+	if err := s.scanPortalAttachment(context.Background(), int64(stored["id"].(float64))); err != nil {
+		t.Fatal(err)
+	}
+	db.Table(portalScreenshotTable).Where("id=?", stored["id"]).Take(&s3Row)
+	if s3Row.ScanStatus != avscan.Clean {
+		t.Fatalf("rescan of s3 row: %s", s3Row.ScanStatus)
+	}
+	// S3 failure: no row, no object, 503.
+	store.Endpoint = "http://127.0.0.1:1"
+	upload(s3Path, alice, "file", "offline.txt", key(13), []byte("x"), 503)
+	store.Endpoint = fake.endpoint
+	var reserved int64
+	db.Table(portalScreenshotTable).Where("storage='uploading'").Count(&reserved)
+	if reserved != 0 {
+		t.Fatal("failed upload left a reservation")
+	}
+	// Janitor: stale reservations and objects without a row (deleted attachment or ticket) go.
+	db.Exec("DELETE FROM go_service_portal_screenshot WHERE id=?", second["id"])
+	stale, _ := store.newObjectKey()
+	db.Exec(`INSERT INTO go_service_portal_screenshot(record_id,actor,name,mime,kind,scan_status,storage,object_key,size,created_at) VALUES(?,'x','s.txt','text/plain','file','clean','uploading',?,1,now()-interval '2 hours')`, s3Ticket.ID, stale)
+	store.Put(context.Background(), stale, 0, []byte("x"))
+	foreign := "qdt/test/attachments/not-ours.txt"
+	fake.mu.Lock()
+	fake.objects[foreign], fake.modified[foreign] = []byte("x"), time.Now()
+	fake.mu.Unlock()
+	if err := s.sweepAttachmentObjects(context.Background()); err != nil || fake.count() != 3 { // the stale reservation goes at once
+		t.Fatalf("young orphans must survive the grace period: %v %d", err, fake.count())
+	}
+	fake.age(2 * time.Hour)
+	if err := s.sweepAttachmentObjects(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fake.count() != 2 || fake.get(*s3Row.ObjectKey) == nil || fake.get(foreign) == nil {
+		t.Fatalf("janitor removed the wrong objects: %d", fake.count())
+	}
+	db.Table(portalScreenshotTable).Where("storage='uploading'").Count(&reserved)
+	if reserved != 0 {
+		t.Fatal("stale reservation not removed")
+	}
+	// Move: existing PostgreSQL rows go to S3, infected ones stay, rerun is a no-op.
+	var inDB int64
+	db.Table(portalScreenshotTable).Where("storage='db' AND scan_status<>'infected'").Count(&inDB)
+	var log strings.Builder
+	if err := s.MoveAttachmentsToS3(context.Background(), true, 0, &log); err != nil || fake.count() != 2 {
+		t.Fatalf("dry run changed something: %v", err)
+	}
+	if err := s.MoveAttachmentsToS3(context.Background(), false, 0, &log); err != nil {
+		t.Fatal(err)
+	}
+	var left, infectedLeft int64
+	db.Table(portalScreenshotTable).Where("storage='db' AND scan_status<>'infected'").Count(&left)
+	db.Table(portalScreenshotTable).Where("storage='db' AND scan_status='infected'").Count(&infectedLeft)
+	if inDB == 0 || left != 0 || infectedLeft == 0 || int64(fake.count()) != 2+inDB {
+		t.Fatalf("move: %d before, %d left, %d objects: %s", inDB, left, fake.count(), log.String())
+	}
+	if body := staffGet(staffFile+"?unscanned=1", 200); body != "hello" {
+		t.Fatalf("moved attachment differs: %q", body)
+	}
+	if err := s.MoveAttachmentsToS3(context.Background(), false, 0, &log); err != nil || int64(fake.count()) != 2+inDB {
+		t.Fatal("second move run must be a no-op")
+	}
 }

@@ -139,6 +139,10 @@ func run(logger *slog.Logger) error {
 	if scriptConfig.Scanner, err = avscan.FromEnv(); err != nil {
 		return errConfiguration
 	}
+	if scriptConfig.Attachments, err = httpapi.LoadAttachmentStore(os.Getenv); err != nil {
+		logger.Error("ticket attachment storage misconfigured", "reason", err.Error())
+		return errConfiguration
+	}
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus
 	scriptConfig.LatestAgentVersion = os.Getenv("LATEST_AGENT_VER")
 	scriptConfig.WindowsSetupFile = os.Getenv("WINDOWS_SETUP_FILE")
@@ -331,7 +335,7 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	if workersEnabled {
-		scanner := &httpapi.Server{DB: db, Logger: logger, Scanner: scriptConfig.Scanner}
+		scanner := &httpapi.Server{DB: db, Logger: logger, Scanner: scriptConfig.Scanner, Attachments: scriptConfig.Attachments}
 		go func() { _ = scanner.RunAttachmentScanner(ctx) }()
 	}
 	if workersEnabled && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {

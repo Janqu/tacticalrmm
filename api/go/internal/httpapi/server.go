@@ -56,7 +56,8 @@ type Server struct {
 	TOTPIssuer                 string
 	Login                      LoginConfig
 	ServiceDesk                ServiceDeskConfig
-	Scanner                    *avscan.Scanner // nil: attachments stay unscanned
+	Scanner                    *avscan.Scanner  // nil: attachments stay unscanned
+	Attachments                *AttachmentStore // nil: ticket attachments stay in PostgreSQL
 	passwordExchange           *servicePasswordExchange
 	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
@@ -73,6 +74,7 @@ type Config struct {
 	AutomationFlowsEnabled     bool
 	ServiceDesk                ServiceDeskConfig
 	Scanner                    *avscan.Scanner
+	Attachments                *AttachmentStore
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -112,6 +114,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.tickets = newServerState()
 	s.ServiceDesk = config.ServiceDesk
 	s.Scanner = config.Scanner
+	s.Attachments = config.Attachments
 	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
 	s.WindowsSetupFile = config.WindowsSetupFile
 	s.WindowsSetupSHA256 = config.WindowsSetupSHA256

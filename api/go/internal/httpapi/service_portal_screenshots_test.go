@@ -46,7 +46,7 @@ func TestValidatePortalScreenshot(t *testing.T) {
 
 func testPortalScreenshotAccess(t *testing.T, db *gorm.DB, call func(string, string, string, string, bool, int) ([]byte, *http.Response), sessions ...string) {
 	t.Helper()
-	for _, name := range []string{"067_service_portal_screenshots.sql", "102_service_attachments.sql"} {
+	for _, name := range []string{"067_service_portal_screenshots.sql", "102_service_attachments.sql", "103_service_attachment_s3.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

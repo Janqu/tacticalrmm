@@ -54,8 +54,12 @@ type portalScreenshotFile struct {
 	Kind          string     `json:"kind"`
 	Name          string     `json:"name"`
 	MIME          string     `json:"mime"`
-	Size          int64      `json:"size" gorm:"->"`
+	Size          int64      `json:"size"`
 	Data          []byte     `json:"-"`
+	Storage       string     `json:"-"` // db, uploading or s3 (migration 103)
+	ObjectKey     *string    `json:"-"`
+	KeyID         *string    `json:"-"`
+	EncKey        []byte     `json:"-"`
 	ScanStatus    string     `json:"scan_status"`
 	ScanSignature string     `json:"scan_signature,omitempty"`
 	ScanAttempts  int        `json:"-"`
@@ -181,6 +185,9 @@ func (s *Server) portalAttachmentUpload(c fiber.Ctx) error {
 	return s.savePortalAttachment(c, requestID, file)
 }
 
+// savePortalAttachment scans first, then stores. With S3 the row is reserved as 'uploading'
+// (hidden) before the encrypted upload and announced only after it, so a crash leaves at
+// most a reservation and an object that RunAttachmentScanner's janitor removes.
 func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portalScreenshotFile) error {
 	contact := portalContact(c)
 	now := time.Now().UTC()
@@ -191,6 +198,17 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 	if verdict.Status == avscan.Unscanned && s.Scanner.Configured() {
 		file.ScanAttempts = 1
 	}
+	plain := file.Data
+	file.Size, file.Storage = int64(len(plain)), "db"
+	// Infected files are never uploaded; they stay blocked in PostgreSQL as before.
+	if s.Attachments != nil && verdict.Status != avscan.Infected {
+		key, err := s.Attachments.newObjectKey()
+		if err != nil {
+			return err
+		}
+		file.Storage, file.ObjectKey, file.Data = "uploading", &key, nil
+	}
+	created := false
 	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		record, err := s.portalLoad(tx, c, true)
 		if err != nil {
@@ -199,11 +217,21 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 		var existing portalScreenshotFile
 		err = tx.Table(portalScreenshotTable).Where("request_id=?", requestID).Take(&existing).Error
 		if err == nil {
-			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != contact.Email || !bytes.Equal(existing.Data, file.Data) {
+			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != contact.Email {
+				return fiber.NewError(409, "Diese Upload-Kennung wurde bereits für eine andere Datei verwendet.")
+			}
+			if existing.Storage == "uploading" {
+				return fiber.NewError(409, "Upload wird bereits verarbeitet. Bitte erneut versuchen.")
+			}
+			data, err := s.attachmentData(c.Context(), existing)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(data, plain) {
 				return fiber.NewError(409, "Diese Upload-Kennung wurde bereits für eine andere Datei verwendet.")
 			}
 			file = existing
-			file.Size = int64(len(existing.Data))
+			file.Size = int64(len(data))
 			return nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -211,14 +239,14 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 		}
 		var usage struct{ Count, Bytes int64 }
 		screenshot := file.Kind == "screenshot"
-		if err := tx.Table(portalScreenshotTable).Select("count(*) AS count, coalesce(sum(octet_length(data)),0) AS bytes").
+		if err := tx.Table(portalScreenshotTable).Select("count(*) AS count, coalesce(sum(coalesce(octet_length(data),size)),0) AS bytes").
 			Where("record_id=? AND (kind='screenshot')=?", record.ID, screenshot).Scan(&usage).Error; err != nil {
 			return err
 		}
 		if screenshot && usage.Count >= 20 {
 			return fiber.NewError(429, "Pro Ticket sind bis zu 20 Screenshots möglich.")
 		}
-		if !screenshot && (usage.Count >= attachmentTicketFiles || usage.Bytes+int64(len(file.Data)) > attachmentTicketBytes) {
+		if !screenshot && (usage.Count >= attachmentTicketFiles || usage.Bytes+file.Size > attachmentTicketBytes) {
 			return fiber.NewError(429, "Pro Ticket sind bis zu 50 Dateien mit zusammen 100 MiB möglich.")
 		}
 		file.RecordID = &record.ID
@@ -229,47 +257,117 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 		if result.RowsAffected != 1 {
 			return fiber.NewError(409, "Upload wird bereits verarbeitet. Bitte erneut versuchen.")
 		}
-		file.Size = int64(len(file.Data))
-		if file.ScanStatus == avscan.Infected {
-			if err := recordInfectedAttachment(tx, file); err != nil {
-				return err
-			}
-		} else {
-			label := map[string]string{"screenshot": "Screenshot gesendet", "file": "Datei angehängt", "diagnosis": "Gerätediagnose angehängt"}[file.Kind]
-			comment := serviceComment{Source: "portal", RecordID: record.ID, Body: fmt.Sprintf("%s: %s", label, file.Name), Author: contact.Email, Public: true, CreatedAt: now}
-			if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
-				return err
-			}
+		created = true
+		if file.Storage == "uploading" {
+			return nil
 		}
-		status := record.Status
-		if status == "closed" {
-			status = "open"
-		}
-		if err := tx.Table("go_service_record").Where("id=?", record.ID).Updates(map[string]any{"version": record.Version + 1, "updated_at": now, "status": status}).Error; err != nil {
-			return err
-		}
-		return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "add", Message: "Customer portal attachment added",
-			AfterValue: map[string]any{"id": record.ID, "file_id": file.ID, "kind": file.Kind, "size": len(file.Data)}})
+		return announcePortalAttachment(tx, contact.Email, record, file, now)
 	})
+	if err == nil && created && file.Storage == "uploading" {
+		err = s.finishAttachmentUpload(c.Context(), &file, plain, now)
+	}
 	if err != nil {
 		return err
 	}
 	return c.Status(201).JSON(file)
 }
 
+// finishAttachmentUpload encrypts and uploads a reserved row, then announces it in the ticket.
+// On failure it removes object and reservation, so the client can simply retry.
+func (s *Server) finishAttachmentUpload(ctx context.Context, file *portalScreenshotFile, plain []byte, now time.Time) error {
+	keyID, wrapped, err := s.Attachments.Put(ctx, *file.ObjectKey, file.ID, plain)
+	if err == nil {
+		err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var record serviceRecord
+			if err := tx.Table("go_service_record").Where("id=?", *file.RecordID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&record).Error; err != nil {
+				return err
+			}
+			result := tx.Table(portalScreenshotTable).Where("id=? AND storage='uploading'", file.ID).Updates(map[string]any{"storage": "s3", "key_id": keyID, "enc_key": wrapped})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("attachment reservation expired")
+			}
+			file.Storage, file.KeyID, file.EncKey = "s3", &keyID, wrapped
+			return announcePortalAttachment(tx, file.Actor, record, *file, now)
+		})
+	}
+	if err == nil {
+		return nil
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_ = s.Attachments.Delete(cleanup, *file.ObjectKey)
+	_ = s.DB.WithContext(cleanup).Table(portalScreenshotTable).Where("id=? AND storage='uploading'", file.ID).Delete(&portalScreenshotFile{}).Error
+	if s.Logger != nil {
+		s.Logger.Warn("ticket attachment upload to S3 failed", "file_id", file.ID, "reason", err.Error())
+	}
+	return fiber.NewError(503, "Die Datei konnte nicht gespeichert werden. Bitte erneut versuchen.")
+}
+
+// announcePortalAttachment writes the ticket comment (or virus note), reopens and audits.
+func announcePortalAttachment(tx *gorm.DB, actor string, record serviceRecord, file portalScreenshotFile, now time.Time) error {
+	if file.ScanStatus == avscan.Infected {
+		if err := recordInfectedAttachment(tx, file); err != nil {
+			return err
+		}
+	} else {
+		label := map[string]string{"screenshot": "Screenshot gesendet", "file": "Datei angehängt", "diagnosis": "Gerätediagnose angehängt"}[file.Kind]
+		comment := serviceComment{Source: "portal", RecordID: record.ID, Body: fmt.Sprintf("%s: %s", label, file.Name), Author: actor, Public: true, CreatedAt: now}
+		if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
+			return err
+		}
+	}
+	status := record.Status
+	if status == "closed" {
+		status = "open"
+	}
+	if err := tx.Table("go_service_record").Where("id=?", record.ID).Updates(map[string]any{"version": record.Version + 1, "updated_at": now, "status": status}).Error; err != nil {
+		return err
+	}
+	return audit.Write(tx, audit.Entry{Username: actor, ObjectType: "service_desk", Action: "add", Message: "Customer portal attachment added",
+		AfterValue: map[string]any{"id": record.ID, "file_id": file.ID, "kind": file.Kind, "size": file.Size}})
+}
+
+// attachmentData returns the plaintext of a row: from PostgreSQL, or fetched from S3,
+// decrypted and verified. Rows still uploading have no content yet.
+func (s *Server) attachmentData(ctx context.Context, file portalScreenshotFile) ([]byte, error) {
+	switch {
+	case file.Storage == "" || file.Storage == "db":
+		return file.Data, nil
+	case file.Storage != "s3" || file.ObjectKey == nil || file.KeyID == nil:
+		return nil, fiber.ErrNotFound
+	case s.Attachments == nil:
+		return nil, fiber.NewError(503, "Der Anhangspeicher (S3) ist nicht konfiguriert.")
+	}
+	data, err := s.Attachments.Get(ctx, *file.ObjectKey, file.ID, *file.KeyID, file.EncKey, attachmentMaxBytes)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Error("ticket attachment could not be read from S3", "file_id", file.ID, "reason", err.Error())
+		}
+		return nil, fiber.NewError(502, "Die Datei konnte nicht aus dem Anhangspeicher geladen werden.")
+	}
+	return data, nil
+}
+
 // scanPortalAttachment records a verdict for one queued attachment; concurrent workers skip locked rows.
 func (s *Server) scanPortalAttachment(ctx context.Context, id int64) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var file portalScreenshotFile
-		err := tx.Table(portalScreenshotTable).Select("id,record_id,name,kind,data,scan_status,scan_attempts").
-			Where("id=? AND scan_status IN ('pending','unscanned')", id).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&file).Error
+		err := tx.Table(portalScreenshotTable).Select("id,record_id,name,kind,data,storage,object_key,key_id,enc_key,scan_status,scan_attempts").
+			Where("id=? AND scan_status IN ('pending','unscanned') AND storage<>'uploading'", id).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&file).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		result := s.Scanner.Scan(ctx, file.Data)
+		data, err := s.attachmentData(ctx, file)
+		if err != nil {
+			return err
+		}
+		result := s.Scanner.Scan(ctx, data)
 		updates := map[string]any{"scan_status": result.Status, "scan_signature": result.Signature, "scanned_at": time.Now().UTC()}
 		if result.Status == avscan.Unscanned && s.Scanner.Configured() {
 			updates["scan_attempts"] = file.ScanAttempts + 1
@@ -296,14 +394,22 @@ func recordInfectedAttachment(tx *gorm.DB, file portalScreenshotFile) error {
 		AfterValue: map[string]any{"id": *file.RecordID, "file_id": file.ID, "kind": file.Kind, "name": file.Name, "signature": file.ScanSignature}})
 }
 
-// RunAttachmentScanner scans queued attachments and retries scanner failures with backoff.
+// RunAttachmentScanner scans queued attachments, retries scanner failures with backoff and,
+// with S3 storage, removes orphaned objects and stale upload reservations every 15 minutes.
 func (s *Server) RunAttachmentScanner(ctx context.Context) error {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	var swept time.Time
 	for {
+		if s.Attachments != nil && time.Since(swept) > 15*time.Minute {
+			swept = time.Now()
+			if err := s.sweepAttachmentObjects(ctx); err != nil && ctx.Err() == nil && s.Logger != nil {
+				s.Logger.Warn("ticket attachment janitor failed", "reason", err.Error())
+			}
+		}
 		var ids []int64
-		err := s.DB.WithContext(ctx).Table(portalScreenshotTable).Where(`scan_status='pending' OR (? AND scan_status='unscanned' AND scan_attempts<6
-			AND (scanned_at IS NULL OR scanned_at < now() - make_interval(mins => power(2, scan_attempts)::int)))`, s.Scanner.Configured()).
+		err := s.DB.WithContext(ctx).Table(portalScreenshotTable).Where(`storage<>'uploading' AND (scan_status='pending' OR (? AND scan_status='unscanned' AND scan_attempts<6
+			AND (scanned_at IS NULL OR scanned_at < now() - make_interval(mins => power(2, scan_attempts)::int))))`, s.Scanner.Configured()).
 			Order("id").Limit(20).Pluck("id", &ids).Error
 		if err == nil {
 			for _, id := range ids {
@@ -341,7 +447,7 @@ func (s *Server) portalScreenshots(c fiber.Ctx) error {
 		return err
 	}
 	q := s.DB.WithContext(c.Context()).Table(portalScreenshotTable).
-		Select("id,kind,name,mime,octet_length(data) AS size,scan_status,scan_signature,scanned_at,created_at").Where("record_id=?", record.ID)
+		Select("id,kind,name,mime,coalesce(octet_length(data),size) AS size,scan_status,scan_signature,scanned_at,created_at").Where("record_id=? AND storage<>'uploading'", record.ID)
 	limit := attachmentTicketFiles + 20
 	if screenshotsOnly(c) {
 		q, limit = q.Where("kind='screenshot'"), 20
@@ -385,7 +491,7 @@ func (s *Server) portalScreenshotDownload(c fiber.Ctx) error {
 	if err != nil || id < 1 {
 		return fiber.ErrNotFound
 	}
-	q := s.DB.WithContext(c.Context()).Table(portalScreenshotTable).Where("id=? AND record_id=?", id, record.ID)
+	q := s.DB.WithContext(c.Context()).Table(portalScreenshotTable).Where("id=? AND record_id=? AND storage<>'uploading'", id, record.ID)
 	if screenshotsOnly(c) {
 		q = q.Where("kind='screenshot'")
 	}
@@ -406,6 +512,10 @@ func (s *Server) portalScreenshotDownload(c fiber.Ctx) error {
 			return err
 		}
 	}
+	data, err := s.attachmentData(c.Context(), file)
+	if err != nil {
+		return err
+	}
 	c.Set("X-QDT-Scan", file.ScanStatus)
-	return sendServiceFile(c, serviceChannelFile{Name: file.Name, MIME: file.MIME, Data: file.Data})
+	return sendServiceFile(c, serviceChannelFile{Name: file.Name, MIME: file.MIME, Data: data})
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -14,10 +15,12 @@ import (
 )
 
 // NewServiceDesk exposes only the service-desk API, without agent routes or workers.
-// The attachment scanner comes from QDT_CLAMD_ADDR; callers validate it with avscan.FromEnv first.
+// The attachment scanner comes from QDT_CLAMD_ADDR and the S3 attachment store from
+// QDT_ATTACHMENT_*; callers validate them with avscan.FromEnv and LoadAttachmentStore first.
 func NewServiceDesk(db *gorm.DB, logger *slog.Logger, origins []string, configs ...ServiceDeskConfig) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}}
 	s.Scanner, _ = avscan.FromEnv()
+	s.Attachments, _ = LoadAttachmentStore(os.Getenv) // validated by the caller
 	if len(configs) > 0 {
 		s.ServiceDesk = configs[0]
 	}
