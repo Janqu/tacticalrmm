@@ -199,7 +199,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	}
 	exec(string(watchMigration))
 	exec(string(watchMigration))
-	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql"} {
+	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql", "108_documentation_video.sql"} {
 		m, e := os.ReadFile("../../migrations/" + file)
 		if e != nil {
 			t.Fatal(e)
@@ -481,6 +481,8 @@ func TestServiceDeskPostgres(t *testing.T) {
 	call("PUT", managedPath, assignment, "ticket-manager", 200)
 	call("GET", "/desk/articles/", "", "ticket-manager", 403)
 	call("POST", "/desk/articles/", body, "ticket-manager", 403)
+	// Last, because its rows shift ids that earlier tests compare as substrings.
+	testDocumentationMediaPostgres(t, tx)
 }
 
 func TestIsolatedServiceDeskRoutes(t *testing.T) {

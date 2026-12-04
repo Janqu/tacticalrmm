@@ -406,6 +406,9 @@ func (s *Server) RunAttachmentScanner(ctx context.Context) error {
 			if err := s.sweepAttachmentObjects(ctx); err != nil && ctx.Err() == nil && s.Logger != nil {
 				s.Logger.Warn("ticket attachment janitor failed", "reason", err.Error())
 			}
+			s.runArticleMediaWork(ctx, true)
+		} else {
+			s.runArticleMediaWork(ctx, false)
 		}
 		var ids []int64
 		err := s.DB.WithContext(ctx).Table(portalScreenshotTable).Where(`storage<>'uploading' AND (scan_status='pending' OR (? AND scan_status='unscanned' AND scan_attempts<6

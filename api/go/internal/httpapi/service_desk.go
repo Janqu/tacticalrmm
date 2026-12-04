@@ -56,6 +56,9 @@ type serviceRecord struct {
 	SLAPausedSeconds    int             `json:"-" gorm:"column:sla_paused_seconds;->;-:migration"`
 	SLA                 *serviceSLA     `json:"sla" gorm:"-"`
 	MergedIntoID        *int64          `json:"merged_into_id" gorm:"->;-:migration"`
+	ArticleDraft        bool            `json:"article_draft"`
+	ArticlePosition     int             `json:"article_position" gorm:"->;-:migration"`
+	mediaRefs           []int64         // media embedded in the body (validateArticleContent)
 }
 type serviceComment struct {
 	Minutes   int       `json:"minutes,omitempty"`
@@ -86,6 +89,8 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceBulk(app)
 	s.registerServiceRecurrences(app)
 	s.registerServiceReports(app)
+	s.registerDocumentationMedia(app)
+	app.Put("/service_desk/:kind/order/", s.authenticate, serviceRecordWritePermission, s.articleOrder)
 	base := "/service_desk/:kind/"
 	app.Get("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
 	app.Put("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
@@ -207,9 +212,11 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		switch c.Query("audience") {
 		case "":
 		case "internal":
-			q = q.Where("NOT portal_visible")
+			q = q.Where("NOT portal_visible AND NOT article_draft")
 		case "public":
-			q = q.Where("portal_visible")
+			q = q.Where("portal_visible AND NOT article_draft")
+		case "draft":
+			q = q.Where("article_draft")
 		default:
 			return fiber.NewError(400, "Ungültige Sichtbarkeit.")
 		}
@@ -218,7 +225,12 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		}
 	}
 	if category := c.Query("category"); category != "" {
-		q = q.Where("category=?", category)
+		if k == "articles" && c.Query("subfolders") == "true" {
+			// Categories form a folder tree with "/" as separator ("Netzwerk/VPN").
+			q = q.Where("(category=? OR left(category, ?)=?)", category, utf8.RuneCountInString(category)+1, category+"/")
+		} else {
+			q = q.Where("category=?", category)
+		}
 	}
 	if k == "articles" && c.Query("uncategorized") == "true" {
 		q = q.Where("category='' OR category IS NULL")
@@ -263,6 +275,8 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 			q = q.Order("lower(title),id")
 		case "oldest":
 			q = q.Order("updated_at,id")
+		case "manual":
+			q = q.Order("article_position,lower(title),id")
 		default:
 			return fiber.NewError(400, "Ungültige Sortierung.")
 		}
@@ -278,7 +292,7 @@ func (s *Server) serviceList(c fiber.Ctx) error {
 		}
 	}
 	rows := []serviceRecord{}
-	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,portal_client_ids,portal_site_ids,portal_agent_ids,article_software_name,template_public,owner_id,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
+	columns := "id,kind,site_id,agent_id,title,status,priority,category,version,author,created_at,updated_at,portal_visible,article_draft,article_position,portal_client_ids,portal_site_ids,portal_agent_ids,article_software_name,template_public,owner_id,requester_id,assignee_id,team,ticket_type,tags,due_at," + serviceAssigneeName
 	if k == "tickets" {
 		columns += "," + serviceSLAColumns
 	}
@@ -410,6 +424,9 @@ func validateServiceRecord(r *serviceRecord) error {
 	}
 	if r.Kind != "templates" {
 		r.TemplatePublic = false
+	}
+	if r.Kind != "articles" {
+		r.ArticleDraft = false
 	}
 	if r.Kind == "templates" {
 		if err := validateServiceComment(r.Body); err != nil {
@@ -571,11 +588,14 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 				}
 			}
 		} else {
-			if e := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"title": r.Title, "body": r.Body, "body_format": r.BodyFormat, "body_text": r.BodyText, "agent_id": r.AgentID, "status": r.Status, "priority": r.Priority, "category": r.Category, "version": r.Version, "updated_at": r.UpdatedAt, "portal_visible": r.PortalVisible, "portal_client_ids": string(r.PortalClientIDs), "portal_site_ids": string(r.PortalSiteIDs), "portal_agent_ids": string(r.PortalAgentIDs), "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "portal_client_id": r.PortalClientID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "tags": string(r.Tags), "due_at": r.DueAt}).Error; e != nil {
+			if e := tx.Table("go_service_record").Where("id=?", r.ID).Updates(map[string]any{"title": r.Title, "body": r.Body, "body_format": r.BodyFormat, "body_text": r.BodyText, "agent_id": r.AgentID, "status": r.Status, "priority": r.Priority, "category": r.Category, "version": r.Version, "updated_at": r.UpdatedAt, "portal_visible": r.PortalVisible, "portal_client_ids": string(r.PortalClientIDs), "portal_site_ids": string(r.PortalSiteIDs), "portal_agent_ids": string(r.PortalAgentIDs), "article_software_name": r.ArticleSoftwareName, "template_public": r.TemplatePublic, "requester_id": r.RequesterID, "portal_client_id": r.PortalClientID, "assignee_id": r.AssigneeID, "team": r.Team, "ticket_type": r.TicketType, "tags": string(r.Tags), "due_at": r.DueAt, "article_draft": r.ArticleDraft}).Error; e != nil {
 				return e
 			}
 		}
 		if e := saveArticleRevision(tx, r, principal(c).User.Username); e != nil {
+			return e
+		}
+		if e := markArticleMedia(tx, r); e != nil {
 			return e
 		}
 		if kind == "tickets" {

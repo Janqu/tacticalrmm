@@ -56,7 +56,7 @@ func validateArticleContent(r *serviceRecord) error {
 	if json.Unmarshal([]byte(r.Body), &root) != nil || root.Type != "doc" {
 		return invalid()
 	}
-	count, images := 0, 0
+	count, images, media := 0, 0, 0
 	var text strings.Builder
 	var walk func(*articleNode, int) bool
 	walk = func(n *articleNode, depth int) bool {
@@ -75,6 +75,10 @@ func validateArticleContent(r *serviceRecord) error {
 		for _, parent := range []string{"doc", "listItem", "blockquote", "tableCell", "tableHeader"} {
 			allowed[parent] += " pageBreak"
 		}
+		// Embedded media (migration 108) and callout boxes.
+		allowed["doc"] += " articleVideo articleSvg callout"
+		allowed["articleVideo"], allowed["articleSvg"] = "", ""
+		allowed["callout"] = "paragraph bulletList orderedList codeBlock"
 		children, ok := allowed[n.Type]
 		if !ok || (depth > 0 && n.Type == "doc") {
 			return false
@@ -189,6 +193,23 @@ func validateArticleContent(r *serviceRecord) error {
 					return false
 				}
 				images++
+			case "videoId", "svgId":
+				if (key == "videoId") != (n.Type == "articleVideo") || (key == "svgId") != (n.Type == "articleSvg") || !articleNumber(value, 1, 1<<52) {
+					return false
+				}
+				media++
+			case "caption":
+				if (n.Type != "articleVideo" && n.Type != "articleSvg") || utf8.RuneCountInString(str) > 300 || strings.ContainsAny(str, "\x00\r\n") {
+					return false
+				}
+				if _, ok := value.(string); !ok {
+					return false
+				}
+				text.WriteString(str)
+			case "tone":
+				if n.Type != "callout" || (str != "info" && str != "warning" && str != "tip") {
+					return false
+				}
 			case "alt", "title":
 				if n.Type != "image" || utf8.RuneCountInString(str) > 300 {
 					return false
@@ -202,6 +223,9 @@ func validateArticleContent(r *serviceRecord) error {
 			}
 		}
 		if n.Type == "image" && n.Attrs["src"] == nil {
+			return false
+		}
+		if (n.Type == "articleVideo" && n.Attrs["videoId"] == nil) || (n.Type == "articleSvg" && n.Attrs["svgId"] == nil) || (n.Type == "callout" && len(n.Content) == 0) {
 			return false
 		}
 		if n.Type == "heading" && n.Attrs["level"] == nil {
@@ -285,7 +309,7 @@ func validateArticleContent(r *serviceRecord) error {
 		}
 		return true
 	}
-	if !walk(&root, 0) || !validateArticleReview(&root) || utf8.RuneCountInString(text.String()) > 100000 || (strings.TrimSpace(text.String()) == "" && images == 0) {
+	if !walk(&root, 0) || !validateArticleReview(&root) || utf8.RuneCountInString(text.String()) > 100000 || (strings.TrimSpace(text.String()) == "" && images == 0 && media == 0) {
 		return invalid()
 	}
 	clean, e := json.Marshal(root)
@@ -294,5 +318,6 @@ func validateArticleContent(r *serviceRecord) error {
 	}
 	r.Body = string(clean)
 	r.BodyText = text.String()
+	r.mediaRefs = docMediaRefs(&root)
 	return nil
 }

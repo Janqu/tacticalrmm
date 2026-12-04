@@ -4,7 +4,7 @@ import "strings"
 
 func largeUpload(method, path string) bool {
 	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) || portalAttachmentUpload(method, path) ||
-		method == "POST" && path == "/reporting/assets/upload/"
+		docVideoPartUpload(method, path) || method == "POST" && path == "/reporting/assets/upload/"
 }
 
 // portalAttachmentUpload matches POST /service_desk/portal/tickets/<id>/attachments/.
@@ -43,4 +43,18 @@ func inventoryLargeUpload(method, path string) bool {
 
 func backupLargeUpload(method, path string) bool {
 	return method == "PUT" && (strings.HasPrefix(path, "/qdt_backup/agent/blobs/") || strings.HasPrefix(path, "/qdt_backup/agent/runs/"))
+}
+
+// docVideoPartUpload matches PUT /service_desk/articles/<id>/videos/<id>/parts/<n>/ (8 MiB parts).
+func docVideoPartUpload(method, path string) bool {
+	parts := strings.Split(strings.TrimPrefix(path, "/service_desk/articles/"), "/")
+	if method != "PUT" || !strings.HasPrefix(path, "/service_desk/articles/") || len(parts) != 6 || parts[1] != "videos" || parts[3] != "parts" || parts[5] != "" {
+		return false
+	}
+	for _, p := range []string{parts[0], parts[2], parts[4]} {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
 }
