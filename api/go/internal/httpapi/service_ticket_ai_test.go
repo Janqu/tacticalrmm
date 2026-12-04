@@ -246,6 +246,51 @@ func testServiceTicketAIPostgres(t *testing.T, db *gorm.DB) {
 		t.Fatalf("substring fallback: %+v %v", found, err)
 	}
 
+	// Retrieval is limited to the ticket's client (product decision): articles released to its
+	// client, sites or devices, or bound to one of its devices, plus untargeted articles. Articles
+	// targeted only at other clients are dropped even when the technician may read them.
+	exec(`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(9201,'Kunde C',false,'{}')`)
+	exec(`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(9203,'Kunde C Zentrale',9201,false,'{}')`)
+	exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,version,plat,monitoring_type,overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom)
+		VALUES(9101,'ai-own','Own',1,'1','windows','workstation',false,false,false,30,30,60,false,false,false,false,'',''),(9102,'ai-foreign','Foreign',9203,'1','windows','workstation',false,false,false,30,30,60,false,false,false,false,'','')`)
+	target := func(id int64, column, value string) {
+		exec(`UPDATE go_service_record SET `+column+`=?::jsonb WHERE id=?`, value, id)
+	}
+	ownClient := insert("articles", 1, "Outlook PDF Absturz Freigabe Kunde", "Outlook stürzt bei PDF ab, Freigabe für den eigenen Kunden.", "open")
+	target(ownClient, "portal_client_ids", "[1]")
+	ownSite := insert("articles", 1, "Outlook PDF Absturz Standort", "Outlook stürzt bei PDF ab, Standort.", "open")
+	target(ownSite, "portal_site_ids", "[2]")
+	ownDevice := insert("articles", 1, "Outlook PDF Absturz Gerät", "Outlook stürzt bei PDF ab, Gerät.", "open")
+	target(ownDevice, "portal_agent_ids", "[9101]")
+	mixed := insert("articles", 1, "Outlook PDF Absturz beide Kunden", "Outlook stürzt bei PDF ab, beide Kunden.", "open")
+	target(mixed, "portal_client_ids", "[9201]")
+	target(mixed, "portal_site_ids", "[1]")
+	foreignClient := insert("articles", 1, "Outlook PDF Absturz Fremdkunde", "Outlook stürzt bei PDF ab: Sonderweg Fremdkunde.", "open")
+	target(foreignClient, "portal_client_ids", "[9201]")
+	foreignSite := insert("articles", 1, "Outlook PDF Absturz Fremdstandort", "Outlook stürzt bei PDF ab: Sonderweg Fremdstandort.", "open")
+	target(foreignSite, "portal_site_ids", "[9203]")
+	foreignDevice := insert("articles", 1, "Outlook PDF Absturz Fremdgerät", "Outlook stürzt bei PDF ab: Sonderweg Fremdgerät.", "open")
+	target(foreignDevice, "portal_agent_ids", "[9102]")
+	foreignBound := insert("articles", 1, "Outlook PDF Absturz Fremdbindung", "Outlook stürzt bei PDF ab: Sonderweg Fremdbindung.", "open")
+	exec(`UPDATE go_service_record SET agent_id=9102 WHERE id=?`, foreignBound)
+	ids := func(rows []ticketAIArticle) []int64 {
+		out := []int64{}
+		for _, a := range rows {
+			out = append(out, a.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	found, err = ticketAIFindArticles(ticketAIClientArticles(scoped, 1), ticketAITerms("Outlook PDF Absturz"), 20)
+	want := []int64{visible, ownClient, ownSite, ownDevice, mixed}
+	slices.Sort(want)
+	if err != nil || fmt.Sprint(ids(found)) != fmt.Sprint(want) {
+		t.Fatalf("client-relevant articles: got %v want %v (%v)", ids(found), want, err)
+	}
+	if found, err = ticketAIFindArticles(ticketAIClientArticles(scoped, 9203), ticketAITerms("Outlook PDF Absturz"), 20); err != nil || slices.Contains(ids(found), ownClient) || !slices.Contains(ids(found), foreignClient) || !slices.Contains(ids(found), foreignSite) || !slices.Contains(ids(found), foreignDevice) || !slices.Contains(ids(found), foreignBound) || !slices.Contains(ids(found), visible) {
+		t.Fatalf("articles for the other client: %v %v", ids(found), err)
+	}
+
 	path := fmt.Sprintf("/t/%d/ai/", ticket)
 	var status struct {
 		Analysis *ticketAIRow `json:"analysis"`
@@ -293,7 +338,7 @@ func testServiceTicketAIPostgres(t *testing.T, db *gorm.DB) {
 	if len(sent) != 2 {
 		t.Fatalf("provider calls: %d", len(sent))
 	}
-	for _, leak := range []string{"Sommer2024", "m.weber", "1234567", "abc123def456ghi789", "Geheim123", "Kunde B", "praxis-weber"} {
+	for _, leak := range []string{"Sommer2024", "m.weber", "1234567", "abc123def456ghi789", "Geheim123", "Kunde B", "praxis-weber", "Sonderweg"} {
 		if strings.Contains(sent[0], leak) {
 			t.Fatalf("%q sent to provider: %s", leak, sent[0])
 		}
@@ -382,10 +427,18 @@ func testServiceTicketAIPostgres(t *testing.T, db *gorm.DB) {
 	call("PUT", "/ai/settings/", `{"auto_analyze":true}`, "admin", 200)
 	exec(`UPDATE go_service_record SET created_at=now()-interval '1 hour' WHERE kind='tickets'`)
 	fresh := insert("tickets", 2, "VPN trennt sich ständig", "VPN bricht alle 10 Minuten ab.", "open")
+	// Automatic mode follows the same client rule: general knowledge from any site, nothing
+	// released only to another client.
+	vpnGeneral := insert("articles", 9203, "VPN trennt sich", "VPN-Client neu installieren, Allgemeinwissen.", "open")
+	vpnForeign := insert("articles", 1, "VPN trennt sich Fremdkunde", "VPN Sonderweg nur für Kunde C.", "open")
+	target(vpnForeign, "portal_client_ids", "[9201]")
 	server, bodies = fakeTicketAIProvider(t, valid)
 	aiProviderURLs["hetzner"] = server.URL
 	if e := s.ticketAIAutoOnce(context.Background()); e != nil {
 		t.Fatal(e)
+	}
+	if sent := bodies(); len(sent) != 1 || !strings.Contains(sent[0], fmt.Sprintf("[Artikel %d]", vpnGeneral)) || strings.Contains(sent[0], "Sonderweg") || strings.Contains(sent[0], fmt.Sprintf("[Artikel %d]", vpnForeign)) {
+		t.Fatalf("automatic retrieval must stay client-relevant: %v", sent)
 	}
 	var autoRow ticketAIRow
 	if e := db.Table(ticketAITable).Where("record_id=? AND created_by='automatisch'", fresh).Take(&autoRow).Error; e != nil || autoRow.State != "done" || autoRow.UserID != nil {

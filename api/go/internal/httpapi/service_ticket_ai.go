@@ -223,6 +223,20 @@ func ticketAIFindArticles(scope *gorm.DB, terms []string, limit int) ([]ticketAI
 	return ticketAIExcerpts(rows), err
 }
 
+// ticketAIClientArticles keeps articles relevant to the client of the ticket's site: released to
+// that client, one of its sites or devices (portal_*_ids), or bound to one of its devices
+// (agent_id), plus articles without any such targeting (general internal knowledge). Articles
+// targeted only at other clients never reach the provider. Used in manual and automatic mode.
+func ticketAIClientArticles(scope *gorm.DB, siteID int64) *gorm.DB {
+	client := "(SELECT client_id FROM clients_site WHERE id=?)"
+	return scope.Session(&gorm.Session{}).Where(`((jsonb_array_length(portal_client_ids)=0 AND jsonb_array_length(portal_site_ids)=0 AND jsonb_array_length(portal_agent_ids)=0 AND agent_id IS NULL)
+ OR portal_client_ids @> jsonb_build_array(`+client+`)
+ OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(portal_site_ids) t(v) JOIN clients_site cs ON cs.id=t.v::bigint WHERE cs.client_id=`+client+`)
+ OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(portal_agent_ids) t(v) JOIN agents_agent aa ON aa.id=t.v::bigint JOIN clients_site cs ON cs.id=aa.site_id WHERE cs.client_id=`+client+`)
+ OR agent_id IN (SELECT aa.id FROM agents_agent aa JOIN clients_site cs ON cs.id=aa.site_id WHERE cs.client_id=`+client+`))`,
+		siteID, siteID, siteID, siteID)
+}
+
 func ticketAIExcerpts(rows []ticketAIArticle) []ticketAIArticle {
 	for i := range rows {
 		text := strings.NewReplacer("<b>", "", "</b>", "").Replace(rows[i].Excerpt)
@@ -500,7 +514,7 @@ func (s *Server) ticketAIStart(db *gorm.DB, r serviceRecord, scope func(kind str
 	}
 	plainBody := ticketAIMask(ticketAIPlain(r.Body))
 	terms := ticketAITerms(ticketAIMask(r.Title), plainBody)
-	articles, err := ticketAIFindArticles(scope("articles"), terms, ticketAIArticles)
+	articles, err := ticketAIFindArticles(ticketAIClientArticles(scope("articles"), r.SiteID), terms, ticketAIArticles)
 	if err != nil {
 		return ticketAIRow{}, err
 	}
@@ -702,9 +716,9 @@ func (s *Server) ticketAISettings(c fiber.Ctx) error {
 
 // ---- Automatic analysis of new tickets (setting, default off) ----
 
-// RunTicketAIAuto analyses new open tickets once when the setting is on. Without a user, retrieval
-// is limited to articles and categories of the ticket's own client; readers still see only the
-// citations their own scope allows. Run it in exactly one process (the service-desk binary).
+// RunTicketAIAuto analyses new open tickets once when the setting is on. Without a user, categories
+// come from the ticket's own client and articles follow ticketAIClientArticles like a manual run;
+// readers still see only the citations their own scope allows. Run it in exactly one process (the service-desk binary).
 func (s *Server) RunTicketAIAuto(ctx context.Context) error {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -746,6 +760,9 @@ func (s *Server) ticketAIAutoOnce(ctx context.Context) error {
 	}
 	for _, r := range records {
 		scope := func(kind string) *gorm.DB {
+			if kind == "articles" {
+				return db.Table("go_service_record").Where("kind='articles'")
+			}
 			return db.Table("go_service_record").Where("kind=? AND site_id IN (SELECT id FROM clients_site WHERE client_id=(SELECT client_id FROM clients_site WHERE id=?))", kind, r.SiteID)
 		}
 		// Sequential and inline: one job at a time keeps the provider load of this worker small.
