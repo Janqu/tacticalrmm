@@ -7,9 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -36,13 +34,13 @@ type serviceMicrosoftOAuthState struct {
 }
 
 func serviceMicrosoftOAuthConfig(doc serviceDeskDocument) (*oauth2.Config, error) {
-	base, err := url.Parse(strings.TrimRight(os.Getenv("AGENT_API_URL"), "/"))
-	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Path != "" || !microsoftTenant.MatchString(doc.TenantID) || !validMicrosoftID(doc.ClientID) || doc.ClientSecret == "" {
+	base, err := microsoftPublicAPI()
+	if err != nil || !microsoftTenant.MatchString(doc.TenantID) || !validMicrosoftID(doc.ClientID) || doc.ClientSecret == "" {
 		return nil, errors.New("Microsoft OAuth application or public API address is incomplete")
 	}
 	return &oauth2.Config{
 		ClientID: doc.ClientID, ClientSecret: doc.ClientSecret,
-		RedirectURL: base.String() + serviceMicrosoftOAuthCallback,
+		RedirectURL: base + serviceMicrosoftOAuthCallback,
 		Scopes:      []string{"offline_access", "User.Read", "Mail.Read", "Mail.Read.Shared", "Mail.Send", "Mail.Send.Shared"},
 		Endpoint:    oauth2.Endpoint{AuthURL: "https://login.microsoftonline.com/" + doc.TenantID + "/oauth2/v2.0/authorize", TokenURL: "https://login.microsoftonline.com/" + doc.TenantID + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams},
 	}, nil
@@ -61,13 +59,7 @@ func (s *Server) serviceMicrosoftOAuthStart(c fiber.Ctx) error {
 	if len(c.Body()) > 512 || json.Unmarshal(c.Body(), &input) != nil {
 		return fiber.ErrBadRequest
 	}
-	allowed := false
-	for _, origin := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
-		if input.Origin == strings.TrimSpace(origin) && strings.HasPrefix(input.Origin, "https://") {
-			allowed = true
-		}
-	}
-	if !allowed {
+	if !microsoftAllowedOrigin(input.Origin) {
 		return fiber.ErrBadRequest
 	}
 	doc, _, err := store.current()
