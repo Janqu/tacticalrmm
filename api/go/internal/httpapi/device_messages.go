@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
@@ -72,14 +73,17 @@ func deviceMessageListPermission(c fiber.Ctx) error {
 	return c.Next()
 }
 
-// A message appears on the user's screen, so sending needs the right to run scripts on
-// the device (like screenshots), not just to see it.
+// A message appears on the user's screen, so sending needs its own role right
+// (migration 109) on top of seeing the agent; site access is checked in the handler.
+func canSendDeviceMessages(p *accounts.Principal) bool {
+	return p.Can("can_list_agents") && p.Can("can_send_device_messages")
+}
+
 func deviceMessageSendPermission(c fiber.Ctx) error {
 	if err := deviceMessageStaff(c); err != nil {
 		return err
 	}
-	p := principal(c)
-	if !p.Can("can_list_agents") || !p.Can("can_run_scripts") {
+	if !canSendDeviceMessages(principal(c)) {
 		return errForbidden()
 	}
 	return c.Next()
@@ -135,7 +139,7 @@ func (s *Server) deviceMessageList(c fiber.Ctx) error {
 		return err
 	}
 	// can_send lets the web app offer the send dialog only to those who may use it.
-	return c.JSON(fiber.Map{"results": results, "can_send": principal(c).Can("can_run_scripts")})
+	return c.JSON(fiber.Map{"results": results, "can_send": canSendDeviceMessages(principal(c))})
 }
 
 type deviceMessageInput struct {

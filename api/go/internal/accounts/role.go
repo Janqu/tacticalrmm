@@ -11,6 +11,7 @@ type Role struct {
 	CanViewMDM                  bool       `gorm:"column:can_view_mdm" json:"can_view_mdm"`
 	CanManageMDM                bool       `gorm:"column:can_manage_mdm" json:"can_manage_mdm"`
 	CanManageUSB                bool       `gorm:"column:can_manage_usb" json:"can_manage_usb"`
+	CanSendDeviceMessages       bool       `gorm:"column:can_send_device_messages" json:"can_send_device_messages"`
 	ID                          int64      `gorm:"primaryKey" json:"id"`
 	Name                        string     `json:"name"`
 	CreatedBy                   *string    `json:"created_by"`
@@ -110,6 +111,8 @@ func (r *Role) Allows(permission string) bool {
 		return r.CanManageMDM
 	case "can_manage_usb":
 		return r.CanManageUSB
+	case "can_send_device_messages":
+		return r.CanSendDeviceMessages
 	case "can_list_agents":
 		return r.CanListAgents
 	case "can_use_mesh":

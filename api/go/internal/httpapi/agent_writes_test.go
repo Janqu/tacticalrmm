@@ -140,7 +140,8 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 		&accounts.APIKey{ID: 1, Name: "scoped", UserID: 9, Key: accounts.HashAPIKey("scoped-key")},
 		&accounts.APIKey{ID: 2, Name: "admin", UserID: 10, Key: accounts.HashAPIKey("admin-key")},
 	} {
-		if err := tx.Create(row).Error; err != nil {
+		// The fixture applies only 0xx migrations; 109 adds can_send_device_messages.
+		if err := tx.Omit("CanSendDeviceMessages").Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

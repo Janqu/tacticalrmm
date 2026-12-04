@@ -60,9 +60,11 @@ func TestDeviceMessageStaffPermissions(t *testing.T) {
 		list, send bool
 	}{
 		{"superuser", accounts.Principal{User: accounts.User{IsSuperuser: true}}, true, true},
-		{"technician", accounts.Principal{Role: &accounts.Role{CanListAgents: true, CanRunScripts: true}}, true, true},
+		{"superuser role", accounts.Principal{Role: &accounts.Role{IsSuperuser: true}}, true, true},
+		{"messenger", accounts.Principal{Role: &accounts.Role{CanListAgents: true, CanSendDeviceMessages: true}}, true, true},
+		{"technician without message right", accounts.Principal{Role: &accounts.Role{CanListAgents: true, CanRunScripts: true}}, true, false},
 		{"viewer", accounts.Principal{Role: &accounts.Role{CanListAgents: true}}, true, false},
-		{"scripts only", accounts.Principal{Role: &accounts.Role{CanRunScripts: true}}, false, false},
+		{"message right without agent list", accounts.Principal{Role: &accounts.Role{CanSendDeviceMessages: true}}, false, false},
 		{"no role", accounts.Principal{}, false, false},
 		{"agent account", accounts.Principal{User: accounts.User{IsSuperuser: true, AgentID: &agent}}, false, false},
 		{"installer", accounts.Principal{User: accounts.User{IsSuperuser: true, IsInstallerUser: true}}, false, false},
@@ -133,7 +135,7 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"070_service_device_sessions.sql", "106_device_messages.sql", "106_device_messages.sql"} {
+	for _, name := range []string{"070_service_device_sessions.sql", "106_device_messages.sql", "106_device_messages.sql", "109_device_message_permission.sql", "109_device_message_permission.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -169,8 +171,9 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 			portalDigest(raw), row.ID, userID, site, client, portalDigest(key))
 		sessions[name] = "Bearer " + raw
 	}
-	role := func(name string, scripts bool, site int) *accounts.Role {
-		r := accounts.Role{Name: name, CanListAgents: true, CanRunScripts: scripts}
+	role := func(name string, send bool, site int) *accounts.Role {
+		// Scripts alone no longer allow sending: only can_send_device_messages does.
+		r := accounts.Role{Name: name, CanListAgents: true, CanRunScripts: !send, CanSendDeviceMessages: send}
 		if err := tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanManageTickets").Create(&r).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +234,7 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 	if first.CreatedBy != "tech" || first.Level != "wichtig" || first.ExpiresAt == nil || first.Title != "Wartung "+html {
 		t.Fatalf("unexpected message: %+v", first)
 	}
-	send("viewer", "pc1", `{"title":"x","body":"y"}`, 403)
+	send("viewer", "pc1", `{"title":"x","body":"y"}`, 403)   // can_run_scripts without can_send_device_messages
 	send("tech", "pc2", `{"title":"x","body":"y"}`, 403)     // site not visible to the role
 	send("outsider", "pc1", `{"title":"x","body":"y"}`, 403) // other customer
 	send("tech", "pc1", `{"title":"x","body":"","level":"info"}`, 400)

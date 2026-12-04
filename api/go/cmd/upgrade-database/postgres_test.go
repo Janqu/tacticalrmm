@@ -80,6 +80,9 @@ func TestPostgresUpgrade(t *testing.T) {
 				psql(db, "SET ROLE "+role+"; INSERT INTO upgrade_future_grant DEFAULT VALUES;", false, true)
 				check("SELECT name FROM clients_client ORDER BY id LIMIT 1;", "existing customer")
 				check("SELECT generation||':'||completed_generation FROM go_mesh_sync;", "8:3")
+				// Migration 109 survived the double apply: one boolean column, false by default, writable by the app role.
+				check("SELECT data_type||':'||is_nullable||':'||column_default FROM information_schema.columns WHERE table_name='accounts_role' AND column_name='can_send_device_messages';", "boolean:NO:false")
+				check("SELECT has_column_privilege('"+role+"','accounts_role','can_send_device_messages','UPDATE');", "t")
 			case "migration_failure", "grant_failure":
 				marker := "CREATE TABLE IF NOT EXISTS qdt_inventory_digest_claim"
 				if scenario == "grant_failure" {

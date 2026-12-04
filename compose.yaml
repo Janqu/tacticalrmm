@@ -120,6 +120,7 @@ services:
       - ./api/go/migrations/105_ai_provider_hetzner.sql:/docker-entrypoint-initdb.d/105_ai_provider_hetzner.sql:ro
       - ./api/go/migrations/106_device_messages.sql:/docker-entrypoint-initdb.d/106_device_messages.sql:ro
       - ./api/go/migrations/107_ticket_ai.sql:/docker-entrypoint-initdb.d/107_ticket_ai.sql:ro
+      - ./api/go/migrations/109_device_message_permission.sql:/docker-entrypoint-initdb.d/109_device_message_permission.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
