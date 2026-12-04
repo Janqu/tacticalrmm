@@ -17,6 +17,7 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -89,7 +90,7 @@ func (s *Server) agentFileBrowser(c fiber.Ctx) error {
 }
 
 func (s *Server) agentFileDownload(c fiber.Ctx) error {
-	id, _, err := s.commandAgent(c)
+	id, hostname, err := s.commandAgent(c)
 	if err != nil {
 		return err
 	}
@@ -105,6 +106,9 @@ func (s *Server) agentFileDownload(c fiber.Ctx) error {
 	status, name, content, body := fileReadResponse(reply, err)
 	if status != 200 {
 		return c.Status(status).JSON(body)
+	}
+	if err := s.scanRemoteFile(c, principal(c).User.Username, id, hostname, filepath.Base(name), "download", content); err != nil {
+		return err
 	}
 	c.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(name)}))
 	return c.Send(content)
@@ -201,10 +205,26 @@ func (s *Server) claimAgentFileDownload(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	reader := &agentFileReader{ctx: ctx, cancel: cancel, nats: s.NATS, agentID: ticket.AgentID, path: ticket.Path,
 		size: first.Size, version: first.Version, offset: int64(len(first.Data)), pending: first.Data}
+	var scanned []byte
+	if s.Scanner.Configured() && first.Size <= s.Scanner.Limit() {
+		scanned, err = io.ReadAll(io.LimitReader(reader, first.Size+1))
+		reader.Close()
+		if err != nil || int64(len(scanned)) != first.Size {
+			return fiber.NewError(502, "Die Datei konnte nicht vollständig vom Gerät gelesen werden.")
+		}
+		if err := s.scanRemoteFile(c, ticket.Username, ticket.AgentID, ticket.Hostname, filepath.Base(first.Name), "download", scanned); err != nil {
+			return err
+		}
+	} else {
+		c.Set("X-QDT-Scan", avscan.TooLarge)
+	}
 	c.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(first.Name)}))
 	c.Set("Content-Type", "application/octet-stream")
 	c.Set("Cache-Control", "no-store")
 	c.Set("Referrer-Policy", "no-referrer")
+	if scanned != nil {
+		return c.Send(scanned)
+	}
 	if first.Size <= int64(^uint(0)>>1) {
 		return c.SendStream(reader, int(first.Size))
 	}
@@ -360,6 +380,9 @@ func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if offset, _ := body["offset"].(int64); offset == 0 {
+		s.trackUploadScan(transferID, id, input.Name, input.Size)
+	}
 	return c.Status(fiber.StatusCreated).JSON(body)
 }
 
@@ -448,6 +471,7 @@ func (s *Server) writeAgentFileUpload(c fiber.Ctx) error {
 	if digest != "" && data["sha256"] != digest {
 		return fiber.NewError(502, "Agent did not confirm the file chunk checksum.")
 	}
+	s.recordUploadChunk(transferID, id, offset, body)
 	return c.JSON(fiber.Map{"offset": next, "sha256": data["sha256"]})
 }
 
@@ -477,7 +501,7 @@ func (s *Server) abortAgentFileUpload(c fiber.Ctx) error {
 }
 
 func (s *Server) completeAgentFileUpload(c fiber.Ctx, command string, payload map[string]string) error {
-	id, _, err := s.commandAgent(c)
+	id, hostname, err := s.commandAgent(c)
 	if err != nil {
 		return err
 	}
@@ -487,6 +511,13 @@ func (s *Server) completeAgentFileUpload(c fiber.Ctx, command string, payload ma
 	}
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	if scan := s.takeUploadScan(transferID, id); scan != nil && command == "file_write_finish" {
+		if err := s.scanRemoteFile(c, principal(c).User.Username, id, hostname, scan.name, "upload", scan.data); err != nil {
+			// The agent only commits on finish, so aborting discards the staged file.
+			_, _ = s.NATS.Request(c.Context(), id, map[string]any{"func": "file_write_abort", "payload": map[string]string{"transfer_id": transferID}}, 30*time.Second)
+			return err
+		}
 	}
 	if payload == nil {
 		payload = map[string]string{}

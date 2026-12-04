@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 	"github.com/gofiber/fiber/v3"
@@ -133,6 +134,9 @@ func run(logger *slog.Logger) error {
 	scriptConfig.Origins, scriptConfig.Login = origins, login
 	scriptConfig.ServiceDesk, err = httpapi.LoadServiceDeskConfig()
 	if err != nil {
+		return errConfiguration
+	}
+	if scriptConfig.Scanner, err = avscan.FromEnv(); err != nil {
 		return errConfiguration
 	}
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus
@@ -325,6 +329,10 @@ func run(logger *slog.Logger) error {
 			sla := &httpapi.Server{DB: db, Logger: logger, EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled}
 			go func() { _ = sla.RunServiceDeskSLA(ctx) }()
 		}
+	}
+	if workersEnabled {
+		scanner := &httpapi.Server{DB: db, Logger: logger, Scanner: scriptConfig.Scanner}
+		go func() { _ = scanner.RunAttachmentScanner(ctx) }()
 	}
 	if workersEnabled && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {
 		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: scriptConfig.ServiceDesk}

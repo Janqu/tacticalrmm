@@ -3,8 +3,23 @@ package httpapi
 import "strings"
 
 func largeUpload(method, path string) bool {
-	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) ||
+	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) || portalAttachmentUpload(method, path) ||
 		method == "POST" && path == "/reporting/assets/upload/"
+}
+
+// portalAttachmentUpload matches POST /service_desk/portal/tickets/<id>/attachments/.
+func portalAttachmentUpload(method, path string) bool {
+	id, ok := strings.CutPrefix(path, "/service_desk/portal/tickets/")
+	id, ok2 := strings.CutSuffix(id, "/attachments/")
+	if method != "POST" || !ok || !ok2 || id == "" {
+		return false
+	}
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func inventoryLargeUpload(method, path string) bool {

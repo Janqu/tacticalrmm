@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 )
@@ -43,9 +44,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	scanner, err := avscan.FromEnv()
+	if err != nil {
+		return err
+	}
 	app := httpapi.NewServiceDesk(db, logger, origins, config)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	attachments := &httpapi.Server{DB: db, Logger: logger, Scanner: scanner}
+	go func() { _ = attachments.RunAttachmentScanner(ctx) }()
 	if config.Graph != nil || config.Settings != nil {
 		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: config}
 		go func() { _ = worker.RunServiceDeskMail(ctx) }()

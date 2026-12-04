@@ -155,6 +155,40 @@ func testServiceDevicePortal(t *testing.T, db *gorm.DB, personal, otherCustomer 
 	}
 	call("GET", download, "", authB, "", 404)
 	call("GET", path+"screenshots/", "", authB, "", 404)
+	// Device attachments: identity from the session only; query parameters cannot redirect them.
+	attach := func(authorization, ticketPath string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest("POST", "https://api.example.test"+ticketPath+"attachments/?kind=diagnosis&name=geraetediagnose.json&agent_id=999999&site_id=3", strings.NewReader(`{"hostname":"Help PC 1"}`))
+		req.Header.Set("X-Portal-Request", "1")
+		req.Header.Set("Authorization", authorization)
+		req.Header.Set("Idempotency-Key", "cccccccc-3333-4333-8333-000000000001")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("device attachment: %d want %d: %s", res.StatusCode, want, data)
+		}
+		return data
+	}
+	attach(authB, path, 404)
+	var diagnosis struct{ ID int64 }
+	json.Unmarshal(attach(authA, path, 201), &diagnosis)
+	var stored struct {
+		RecordID int64
+		Actor    string
+	}
+	db.Table(portalScreenshotTable).Select("record_id,actor").Where("id=?", diagnosis.ID).Take(&stored)
+	if stored.RecordID != ticket.ID || !strings.HasPrefix(stored.Actor, "Gerät Help PC 1") {
+		t.Fatalf("device attachment stored wrongly: %+v", stored)
+	}
+	call("GET", path+"attachments/", "", authB, "", 404)
+	if !strings.Contains(string(call("GET", path+"attachments/", "", "", personal, 200)), "geraetediagnose.json") {
+		t.Fatal("company contact cannot see the device diagnosis")
+	}
+	call("GET", path+"attachments/", "", "", otherCustomer, 404)
 	// A device cannot see a company-wide ticket without an explicit device link.
 	personalCreated := call("POST", base+"tickets/", `{"title":"Personal portal only","body":"Personal"}`, "", personal, 201)
 	var personalTicket struct{ ID int64 }

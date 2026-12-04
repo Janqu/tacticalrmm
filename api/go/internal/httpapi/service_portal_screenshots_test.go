@@ -46,13 +46,15 @@ func TestValidatePortalScreenshot(t *testing.T) {
 
 func testPortalScreenshotAccess(t *testing.T, db *gorm.DB, call func(string, string, string, string, bool, int) ([]byte, *http.Response), sessions ...string) {
 	t.Helper()
-	migration, err := os.ReadFile("../../migrations/067_service_portal_screenshots.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := db.Exec(string(migration)).Error; err != nil {
+	for _, name := range []string{"067_service_portal_screenshots.sql", "102_service_attachments.sql"} {
+		migration, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
 			t.Fatal(err)
+		}
+		for range 2 {
+			if err := db.Exec(string(migration)).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	alice, other := sessions[0], sessions[1]

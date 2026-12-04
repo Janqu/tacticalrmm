@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/audit"
+	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/Janqu/qdt-rmm-go/internal/servicemail"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
@@ -125,6 +127,12 @@ func (s *Server) serviceMediaUpload(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Dateityp oder Inhalt nicht unterstützt: JPG, PNG, PDF, TXT, DOCX, XLSX, PPTX. Bilder bis 5 MiB, Dateien bis 10 MiB; Twilio ohne TXT.")
 	}
+	if verdict := s.Scanner.Scan(c.Context(), media.Data); verdict.Status == avscan.Infected {
+		if err := s.auditInfectedChannelFile(c, r.ID, media.Name, verdict.Signature); err != nil {
+			return err
+		}
+		return fiber.NewError(422, "Virus gefunden: "+verdict.Signature+". Die Datei wurde nicht gespeichert.")
+	}
 	now := time.Now().UTC()
 	file := serviceChannelFile{RecordID: &r.ID, Provider: provider, Account: client.Account(), Actor: principal(c).User.Username, Name: media.Name, MIME: media.MIME, Data: media.Data, CreatedAt: now}
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
@@ -207,7 +215,39 @@ func (s *Server) serviceMediaDownload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if err := s.channelFileServable(c, file); err != nil {
+		return err
+	}
 	return sendServiceFile(c, file)
+}
+
+// channelFileServable scans customer media on every download (at most 10 MiB) and
+// applies the same rule as ticket attachments: infected never, unscanned only on request.
+func (s *Server) channelFileServable(c fiber.Ctx, file serviceChannelFile) error {
+	verdict := s.Scanner.Scan(c.Context(), file.Data)
+	c.Set("X-QDT-Scan", verdict.Status)
+	switch verdict.Status {
+	case avscan.Clean:
+		return nil
+	case avscan.Infected:
+		var record int64
+		if file.RecordID != nil {
+			record = *file.RecordID
+		}
+		if err := s.auditInfectedChannelFile(c, record, file.Name, verdict.Signature); err != nil {
+			return err
+		}
+		return fiber.NewError(403, "Virus gefunden: "+verdict.Signature+". Die Datei wird nicht ausgeliefert.")
+	}
+	if c.Query("unscanned") != "1" {
+		return fiber.NewError(409, "Die Datei wurde nicht auf Viren geprüft. Nur nach ausdrücklicher Bestätigung herunterladen.")
+	}
+	return nil
+}
+
+func (s *Server) auditInfectedChannelFile(c fiber.Ctx, record int64, name, signature string) error {
+	return audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "virus_found",
+		Message: "Infected channel file blocked", AfterValue: map[string]any{"id": record, "name": name, "signature": signature}})
 }
 
 // Reuse the admin predicate without calling a middleware's Next chain.

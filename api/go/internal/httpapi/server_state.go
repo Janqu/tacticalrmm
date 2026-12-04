@@ -8,22 +8,25 @@ import "sync"
 // inside Server itself, every copy silently started its own ticket table, and
 // `go vet` rejected the copies outright.
 type serverState struct {
-	remoteMu    sync.Mutex
-	remote      map[string]remoteSessionTicket
-	downloadsMu sync.Mutex
-	downloads   map[string]fileDownloadTicket
-	proxyMu     sync.Mutex
-	proxyUser   map[int64]int
-	proxyAgent  map[string]int
-	proxyTotal  int
+	remoteMu     sync.Mutex
+	remote       map[string]remoteSessionTicket
+	downloadsMu  sync.Mutex
+	downloads    map[string]fileDownloadTicket
+	proxyMu      sync.Mutex
+	proxyUser    map[int64]int
+	proxyAgent   map[string]int
+	proxyTotal   int
+	uploadScanMu sync.Mutex
+	uploadScans  map[string]*uploadScan
 }
 
 func newServerState() *serverState {
 	return &serverState{
-		remote:     map[string]remoteSessionTicket{},
-		downloads:  map[string]fileDownloadTicket{},
-		proxyUser:  map[int64]int{},
-		proxyAgent: map[string]int{},
+		remote:      map[string]remoteSessionTicket{},
+		downloads:   map[string]fileDownloadTicket{},
+		proxyUser:   map[int64]int{},
+		proxyAgent:  map[string]int{},
+		uploadScans: map[string]*uploadScan{},
 	}
 }
 

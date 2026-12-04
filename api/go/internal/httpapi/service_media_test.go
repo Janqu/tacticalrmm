@@ -148,7 +148,8 @@ func testServiceMediaPostgres(t *testing.T, db *gorm.DB) {
 	db.Table(whatsappTable).Where("request_id=?", "aaaaaaaa-1234-1234-1234-123456789012").Take(&out)
 	download := fmt.Sprintf("/channels/twilio/messages/%d/media/0/", out.ID)
 	call("GET", download, "", "reader", 404)
-	data := call("GET", download, "", "admin", 200)
+	call("GET", download, "", "admin", 409) // no scanner: unscanned needs confirmation
+	data := call("GET", download+"?unscanned=1", "", "admin", 200)
 	if string(data) != "%PDF-1.4\nprivate report" {
 		t.Fatal("attachment lost")
 	}
@@ -209,6 +210,7 @@ func testServiceMediaPostgres(t *testing.T, db *gorm.DB) {
 		}
 		return serviceTestResponse(200, "%PDF-1.4\ncached inbound"), nil
 	})}
+	s.Scanner = fakeClamd(t)
 	for i := 0; i < 2; i++ {
 		if string(call("GET", mediaPath, "", "admin", 200)) != "%PDF-1.4\ncached inbound" {
 			t.Fatal("inbound media lost")
@@ -216,5 +218,13 @@ func testServiceMediaPostgres(t *testing.T, db *gorm.DB) {
 	}
 	if reads != 2 {
 		t.Fatal("cached file fetched again")
+	}
+	// Infected customer media is never served, not even after confirmation.
+	db.Table(serviceFileTable).Where("message_id=?", incoming).Update("data", append([]byte("%PDF-1.4\n"), testEICAR()...))
+	call("GET", mediaPath+"?unscanned=1", "", "admin", 403)
+	var blocked int64
+	db.Table("logs_auditlog").Where("action='virus_found' AND message='Infected channel file blocked'").Count(&blocked)
+	if blocked != 1 {
+		t.Fatal("infected media not audited")
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -55,6 +56,7 @@ type Server struct {
 	TOTPIssuer                 string
 	Login                      LoginConfig
 	ServiceDesk                ServiceDeskConfig
+	Scanner                    *avscan.Scanner // nil: attachments stay unscanned
 	passwordExchange           *servicePasswordExchange
 	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
@@ -70,6 +72,7 @@ type Server struct {
 type Config struct {
 	AutomationFlowsEnabled     bool
 	ServiceDesk                ServiceDeskConfig
+	Scanner                    *avscan.Scanner
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -108,6 +111,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS, NATSAuth: config.NATSAuth}
 	s.tickets = newServerState()
 	s.ServiceDesk = config.ServiceDesk
+	s.Scanner = config.Scanner
 	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
 	s.WindowsSetupFile = config.WindowsSetupFile
 	s.WindowsSetupSHA256 = config.WindowsSetupSHA256
@@ -151,7 +155,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		AppName:                      "QDT RMM Go API",
 		StrictRouting:                true,
 		CaseSensitive:                true,
-		BodyLimit:                    17 * 1024 * 1024,
+		BodyLimit:                    attachmentMaxBytes + 1<<20, // the 4 MiB guard below applies to everything else
 		DisablePreParseMultipartForm: true,
 		ReadTimeout:                  30 * time.Second,
 		WriteTimeout:                 200 * time.Second,

@@ -215,6 +215,7 @@ func testServicePortalPostgres(t *testing.T, db *gorm.DB) {
 	call("POST", path+"comments/", `{"body":" "}`, aliceSession, true, 400)
 	testPortalListFilters(t, db, call, aliceSession, otherSession)
 	testPortalScreenshotAccess(t, db, call, aliceSession, otherSession)
+	testPortalAttachmentAccess(t, db, s, call, aliceSession, otherSession)
 	testServiceDevicePortal(t, db, aliceSession, otherSession)
 	staff := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	staff.Use(func(c fiber.Ctx) error {
