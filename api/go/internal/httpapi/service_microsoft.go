@@ -3,12 +3,15 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,63 +21,60 @@ import (
 	"github.com/Janqu/qdt-rmm-go/internal/servicemail"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 	"golang.org/x/sys/unix"
 )
 
 const microsoftGraphApp = "00000003-0000-0000-c000-000000000000"
 const microsoftMailRead = "810c84a8-4a9e-49e6-bf7d-12d183f40d01"
 const microsoftMailSend = "b633e1c5-b582-4048-a93e-9f11b44c7e96"
+const microsoftSetupAppName = "QDT RMM Service Desk"
+const serviceMicrosoftSetupCallback = "/service_desk/microsoft/setup/callback/"
 
 var microsoftTenant = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
-var microsoftCode = regexp.MustCompile(`\bcode ([A-Z0-9-]{6,20})\b`)
+
+// Delegated scopes of the QDT setup app. openid only yields the tenant ID of the signed-in admin.
+var microsoftSetupScopes = []string{"openid", "https://graph.microsoft.com/Application.ReadWrite.All", "https://graph.microsoft.com/AppRoleAssignment.ReadWrite.All"}
 
 type serviceMicrosoftView struct {
-	ID         string    `json:"id"`
-	State      string    `json:"state"`
-	Code       string    `json:"code,omitempty"`
-	LoginURL   string    `json:"login_url,omitempty"`
-	ConsentURL string    `json:"consent_url,omitempty"`
-	AppID      string    `json:"app_id,omitempty"`
-	TenantID   string    `json:"tenant_id,omitempty"`
-	Mailbox    string    `json:"mailbox"`
-	Error      string    `json:"error,omitempty"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	AuthURL   string    `json:"auth_url,omitempty"`
+	AppID     string    `json:"app_id,omitempty"`
+	TenantID  string    `json:"tenant_id,omitempty"`
+	Mailbox   string    `json:"mailbox"`
+	Error     string    `json:"error,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
+type microsoftCallbackResult struct{ code, failure string }
+
 type serviceMicrosoftJob struct {
-	view     serviceMicrosoftView
-	owner    int64
-	version  int64
-	finish   chan struct{}
-	done     chan struct{}
-	cancel   context.CancelFunc
-	cache    string
-	redirect string
+	view            serviceMicrosoftView
+	owner           int64
+	version         int64
+	state, verifier string
+	origin          string
+	callback        chan microsoftCallbackResult
+	finish          chan struct{}
+	done            chan struct{}
+	cancel          context.CancelFunc
 }
 
 type serviceMicrosoftSetup struct {
 	mu    sync.Mutex
 	job   *serviceMicrosoftJob
 	oauth *serviceMicrosoftOAuthState
-	cli   string
-	run   func(context.Context, string, ...string) ([]byte, error)
-	login func(context.Context, string, string, func(string)) error
-	check func(context.Context, servicemail.Config) error
+	// Microsoft endpoints; tests point them at local fakes.
+	login, graph string
+	client       *http.Client
+	pause        time.Duration
+	check        func(context.Context, servicemail.Config) error
 }
 
 func (s *Server) registerServiceMicrosoft(app *fiber.App, rate fiber.Handler) {
-	cli, _ := exec.LookPath("az")
-	m := &serviceMicrosoftSetup{cli: cli}
-	m.run = func(ctx context.Context, cache string, args ...string) ([]byte, error) {
-		cmd := microsoftCommand(ctx, cli, cache, args...)
-		return cmd.Output()
-	}
-	m.login = func(ctx context.Context, cache, tenant string, report func(string)) error {
-		cmd := microsoftCommand(ctx, cli, cache, "login", "--tenant", tenant, "--use-device-code", "--allow-no-subscriptions", "--output", "json")
-		cmd.Stdout = &bytes.Buffer{}
-		cmd.Stderr = &microsoftLoginOutput{report: report}
-		return cmd.Run()
-	}
+	m := &serviceMicrosoftSetup{login: "https://login.microsoftonline.com", graph: "https://graph.microsoft.com", pause: 5 * time.Second,
+		client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	m.check = func(ctx context.Context, cfg servicemail.Config) error {
 		_, err := (&servicemail.Graph{Config: cfg}).CheckInbox(ctx)
 		return err
@@ -83,44 +83,48 @@ func (s *Server) registerServiceMicrosoft(app *fiber.App, rate fiber.Handler) {
 	base := "/service_desk/microsoft/setup/"
 	app.Get(base, s.authenticate, serviceDeskAdminPermission, s.serviceMicrosoftStatus)
 	app.Post(base, s.authenticate, serviceDeskAdminPermission, rate, s.serviceMicrosoftStart)
+	app.Get(serviceMicrosoftSetupCallback, rate, s.serviceMicrosoftSetupCallback)
 	app.Post(base+":setup/apply/", s.authenticate, serviceDeskAdminPermission, rate, s.serviceMicrosoftApply)
 	app.Post(base+":setup/cancel/", s.authenticate, serviceDeskAdminPermission, s.serviceMicrosoftCancel)
 	app.Post("/service_desk/microsoft/oauth/start/", s.authenticate, serviceDeskAdminPermission, rate, s.serviceMicrosoftOAuthStart)
 	app.Get(serviceMicrosoftOAuthCallback, rate, s.serviceMicrosoftOAuthCallback)
 }
 
-func microsoftCommand(ctx context.Context, cli, cache string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, cli, args...)
-	cmd.WaitDelay = 3 * time.Second
-	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "AZURE_CONFIG_DIR=") && !strings.HasPrefix(value, "AZURE_CORE_LOGIN_EXPERIENCE_V2=") && !strings.HasPrefix(value, "AZURE_CORE_COLLECT_TELEMETRY=") {
-			cmd.Env = append(cmd.Env, value)
+// microsoftPublicAPI is the public HTTPS API base that Microsoft redirects back to.
+func microsoftPublicAPI() (string, error) {
+	base, err := url.Parse(strings.TrimRight(os.Getenv("AGENT_API_URL"), "/"))
+	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Path != "" {
+		return "", errors.New("public API address is incomplete")
+	}
+	return base.String(), nil
+}
+
+func microsoftAllowedOrigin(origin string) bool {
+	for _, allowed := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+		if origin == strings.TrimSpace(allowed) && strings.HasPrefix(origin, "https://") {
+			return true
 		}
 	}
-	cmd.Env = append(cmd.Env, "AZURE_CONFIG_DIR="+cache, "AZURE_CORE_LOGIN_EXPERIENCE_V2=off", "AZURE_CORE_COLLECT_TELEMETRY=no")
-	return cmd
+	return false
 }
 
-// Only the device code is returned to the browser; CLI output can contain credentials.
-type microsoftLoginOutput struct {
-	text   string
-	report func(string)
-}
-
-func (w *microsoftLoginOutput) Write(data []byte) (int, error) {
-	w.text += string(data)
-	if len(w.text) > 8192 {
-		w.text = w.text[len(w.text)-8192:]
+// The setup app is QDT-owned and multi-tenant; its credentials come only from the server environment.
+func (m *serviceMicrosoftSetup) config(tenant string) (*oauth2.Config, error) {
+	id, secret := strings.TrimSpace(os.Getenv("QDT_M365_SETUP_CLIENT_ID")), strings.TrimSpace(os.Getenv("QDT_M365_SETUP_CLIENT_SECRET"))
+	base, err := microsoftPublicAPI()
+	if err != nil || !validMicrosoftID(id) || secret == "" || !microsoftTenant.MatchString(tenant) {
+		return nil, errors.New("Microsoft setup application is not configured")
 	}
-	if found := microsoftCode.FindStringSubmatch(w.text); len(found) == 2 {
-		w.report(found[1])
-	}
-	return len(data), nil
+	return &oauth2.Config{
+		ClientID: id, ClientSecret: secret, RedirectURL: base + serviceMicrosoftSetupCallback, Scopes: microsoftSetupScopes,
+		Endpoint: oauth2.Endpoint{AuthURL: m.login + "/" + tenant + "/oauth2/v2.0/authorize", TokenURL: m.login + "/" + tenant + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams},
+	}, nil
 }
 
 func (s *Server) serviceMicrosoftStatus(c fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	m := s.microsoftSetup
+	_, err := m.config("organizations")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var view *serviceMicrosoftView
@@ -128,7 +132,7 @@ func (s *Server) serviceMicrosoftStatus(c fiber.Ctx) error {
 		copy := m.job.view
 		view = &copy
 	}
-	return c.JSON(fiber.Map{"available": m.cli != "" && s.ServiceDesk.Settings != nil, "setup": view})
+	return c.JSON(fiber.Map{"available": err == nil && s.ServiceDesk.Settings != nil, "setup": view})
 }
 
 func (s *Server) serviceMicrosoftStart(c fiber.Ctx) error {
@@ -152,18 +156,13 @@ func (s *Server) serviceMicrosoftStart(c fiber.Ctx) error {
 	if !microsoftTenant.MatchString(input.Tenant) {
 		return fiber.NewError(400, "Microsoft-Mandant oder verifizierte Domäne prüfen.")
 	}
-	allowed := false
-	for _, origin := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
-		if input.Origin == strings.TrimSpace(origin) && strings.HasPrefix(input.Origin, "https://") {
-			allowed = true
-		}
-	}
-	if !allowed {
+	if !microsoftAllowedOrigin(input.Origin) {
 		return fiber.NewError(400, "Die öffentliche Technikeradresse ist nicht freigegeben.")
 	}
 	m, store := s.microsoftSetup, s.ServiceDesk.Settings
-	if m.cli == "" || store == nil {
-		return fiber.NewError(503, "Die automatische Einrichtung benötigt Azure CLI auf dem Server und einen konfigurierten Einstellungsspeicher.")
+	config, err := m.config(input.Tenant)
+	if err != nil || store == nil {
+		return fiber.NewError(503, "Die Browser-Einrichtung ist auf diesem Server nicht konfiguriert. Eine vorhandene Anwendung kann manuell verbunden werden.")
 	}
 	doc, _, err := store.current()
 	if err != nil {
@@ -185,17 +184,62 @@ func (s *Server) serviceMicrosoftStart(c fiber.Ctx) error {
 		unix.Close(lock)
 		return fiber.NewError(409, "Eine andere Serverinstanz richtet Microsoft 365 ein.")
 	}
-	cache, err := os.MkdirTemp("", "qdt-m365-setup-")
-	if err != nil {
-		unix.Close(lock)
-		return fiber.ErrServiceUnavailable
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	job := &serviceMicrosoftJob{owner: principal(c).User.ID, version: doc.Version, finish: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, cache: cache, redirect: input.Origin + "/tickets/settings", view: serviceMicrosoftView{ID: uuid.NewString(), State: "signing_in", Mailbox: mailbox, ExpiresAt: time.Now().Add(10 * time.Minute)}}
+	job := &serviceMicrosoftJob{owner: principal(c).User.ID, version: doc.Version, state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier(), origin: input.Origin,
+		callback: make(chan microsoftCallbackResult, 1), finish: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel,
+		view: serviceMicrosoftView{ID: uuid.NewString(), State: "signing_in", Mailbox: mailbox, ExpiresAt: time.Now().Add(10 * time.Minute)}}
+	job.view.AuthURL = config.AuthCodeURL(job.state, oauth2.S256ChallengeOption(job.verifier), oauth2.SetAuthURLParam("prompt", "select_account"))
 	m.job = job
-	// shortcut: setup sessions are process-local; after a restart, sign in again and review incomplete Entra apps.
-	go s.runMicrosoftSetup(ctx, m, job, input.Tenant, lock)
+	// shortcut: setup sessions are process-local; after a restart, start again and review incomplete Entra apps.
+	go s.runMicrosoftSetup(ctx, m, job, config, lock)
 	return c.Status(202).JSON(job.view)
+}
+
+// The callback carries no RMM session; the single-use state ties it to the job of the admin who started it.
+func (s *Server) serviceMicrosoftSetupCallback(c fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	m := s.microsoftSetup
+	m.mu.Lock()
+	job := m.job
+	if job == nil || job.state == "" || job.view.State != "signing_in" || subtle.ConstantTimeCompare([]byte(job.state), []byte(c.Query("state"))) != 1 {
+		m.mu.Unlock()
+		return fiber.ErrBadRequest
+	}
+	job.state, job.view.AuthURL, job.view.State = "", "", "registering"
+	result := microsoftCallbackResult{code: c.Query("code")}
+	if c.Query("error") != "" || result.code == "" {
+		result = microsoftCallbackResult{failure: microsoftSetupFailure(c.Query("error"), c.Query("error_description"))}
+	}
+	job.callback <- result
+	origin := job.origin
+	m.mu.Unlock()
+	return c.Redirect().To(origin + "/tickets/settings?microsoft_setup=1")
+}
+
+// Only Microsoft's numeric error code is shown; descriptions can contain account data.
+func microsoftSetupFailure(kind, detail string) string {
+	code := microsoftErrorCode.FindString(detail)
+	var message string
+	switch {
+	case code == "AADSTS65004" || code == "AADSTS65001":
+		message = "Die Zustimmung wurde bei Microsoft abgelehnt oder abgebrochen."
+	case code == "AADSTS90094" || code == "AADSTS90095":
+		message = "Für die QDT-Einrichtungsanwendung fehlt die Administratorzustimmung. Mit einem Konto anmelden, das zustimmen darf (Globaler Administrator oder Administrator für privilegierte Rollen)."
+	case strings.HasPrefix(code, "AADSTS53") || code == "AADSTS50105":
+		message = "Die Anmeldung wurde durch eine Richtlinie des Microsoft-Mandanten blockiert, zum Beispiel durch bedingten Zugriff. Entra-Anmeldeprotokolle prüfen oder die Anwendung manuell verbinden."
+	case code == "AADSTS700016":
+		message = "Die QDT-Einrichtungsanwendung ist bei Microsoft nicht als mandantenübergreifende Anwendung verfügbar. Serverkonfiguration prüfen."
+	case code == "AADSTS50020":
+		message = "Das angemeldete Konto gehört nicht zum Microsoft-Mandanten des Postfachs."
+	case kind == "access_denied" || kind == "consent_required":
+		message = "Die Zustimmung wurde bei Microsoft abgelehnt oder abgebrochen."
+	default:
+		message = "Die Microsoft-Anmeldung ist fehlgeschlagen."
+	}
+	if code != "" {
+		message += " (Microsoft-Fehler " + code + ")"
+	}
+	return message
 }
 
 func microsoftFinished(state string) bool {
@@ -211,10 +255,10 @@ func (s *Server) serviceMicrosoftApply(c fiber.Ctx) error {
 	if job == nil || job.view.ID != c.Params("setup") || job.owner != principal(c).User.ID {
 		return fiber.ErrNotFound
 	}
-	if job.view.State != "consent" {
-		return fiber.NewError(409, "Microsoft-Anmeldung und Administratorfreigabe zuerst abschließen.")
+	if job.view.State != "verify" {
+		return fiber.NewError(409, "Die Einrichtung wartet derzeit nicht auf eine erneute Prüfung.")
 	}
-	job.view.State = "connecting"
+	job.view.State = "verifying"
 	job.view.Error = ""
 	job.finish <- struct{}{}
 	return c.Status(202).JSON(job.view)
@@ -234,139 +278,254 @@ func (s *Server) serviceMicrosoftCancel(c fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
-func (s *Server) runMicrosoftSetup(ctx context.Context, m *serviceMicrosoftSetup, job *serviceMicrosoftJob, tenant string, lock int) {
-	appID := ""
-	connected := false
+// microsoftGraph holds the admin's setup token for the lifetime of one setup job only; it is never stored.
+type microsoftGraph struct {
+	base   string
+	client *http.Client
+	token  string
+	pause  time.Duration
+}
+
+func (g *microsoftGraph) call(ctx context.Context, method, path string, in, out any) (int, error) {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return 0, err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, g.base+"/v1.0"+path, body)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := g.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode/100 != 2 {
+		return res.StatusCode, fmt.Errorf("Microsoft Graph %s answered %d", method, res.StatusCode)
+	}
+	if out != nil && json.Unmarshal(raw, out) != nil {
+		return res.StatusCode, errors.New("unreadable Microsoft Graph response")
+	}
+	return res.StatusCode, nil
+}
+
+// Entra replicates new objects with a delay; only "not there yet" answers are retried.
+func (g *microsoftGraph) retry(ctx context.Context, method, path string, in, out any) (int, error) {
+	for attempt := 1; ; attempt++ {
+		status, err := g.call(ctx, method, path, in, out)
+		if err == nil || (status != 400 && status != 404) || attempt == 8 {
+			return status, err
+		}
+		select {
+		case <-ctx.Done():
+			return status, ctx.Err()
+		case <-time.After(g.pause):
+		}
+	}
+}
+
+// The ID token comes directly from Microsoft's token endpoint; only its tenant claim is read.
+func microsoftTokenTenant(token *oauth2.Token) string {
+	raw, _ := token.Extra("id_token").(string)
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		TenantID string `json:"tid"`
+	}
+	if err != nil || json.Unmarshal(payload, &claims) != nil || !validMicrosoftID(claims.TenantID) {
+		return ""
+	}
+	return claims.TenantID
+}
+
+const microsoftAppRoleMissing = "Dem angemeldeten Konto fehlt die Berechtigung, Anwendungen zu registrieren (Anwendungsadministrator, Cloudanwendungsadministrator oder Globaler Administrator)."
+const microsoftGrantRoleMissing = "Dem angemeldeten Konto fehlt die Rolle „Administrator für privilegierte Rollen“ oder „Globaler Administrator“. Nur diese Rollen dürfen Microsoft-Graph-Anwendungsberechtigungen erteilen."
+
+func (s *Server) runMicrosoftSetup(ctx context.Context, m *serviceMicrosoftSetup, job *serviceMicrosoftJob, config *oauth2.Config, lock int) {
+	var graph *microsoftGraph
+	appObject, connected := "", false
 	set := func(state, message string) {
 		m.mu.Lock()
 		job.view.State, job.view.Error = state, message
 		m.mu.Unlock()
 	}
+	fail := func(status int, roleMessage, message string) {
+		if status == 401 || status == 403 {
+			message = roleMessage
+		}
+		set("failed", message)
+	}
 	defer func() {
 		defer close(job.done)
 		job.cancel()
-		if appID != "" && !connected {
+		if appObject != "" && !connected {
 			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_, err := m.run(cleanup, job.cache, "ad", "app", "delete", "--id", appID, "--output", "none")
+			_, err := graph.call(cleanup, http.MethodDelete, "/applications/"+appObject, nil, nil)
 			cancel()
 			if err != nil {
 				m.mu.Lock()
-				job.view.Error += " Die neue Entra-Anwendung " + appID + " konnte nicht entfernt werden; im Mandanten prüfen."
+				job.view.Error += " Die neue Entra-Anwendung " + job.view.AppID + " konnte nicht entfernt werden; im Mandanten prüfen."
 				m.mu.Unlock()
 			}
 		}
-		os.RemoveAll(job.cache)
+		if graph != nil {
+			graph.token = ""
+		}
 		unix.Close(lock)
 	}()
-	if err := m.login(ctx, job.cache, tenant, func(code string) {
-		m.mu.Lock()
-		job.view.Code, job.view.LoginURL = code, "https://microsoft.com/devicelogin"
-		m.mu.Unlock()
-	}); err != nil {
-		set("failed", "Microsoft-Anmeldung abgebrochen, abgelaufen oder durch Mandantenrichtlinien blockiert.")
+	var result microsoftCallbackResult
+	select {
+	case <-ctx.Done():
+		set("cancelled", "Einrichtung abgebrochen oder abgelaufen. Die bisherige Verbindung bleibt erhalten.")
+		return
+	case result = <-job.callback:
+	}
+	if result.failure != "" {
+		set("failed", result.failure)
 		return
 	}
-	set("registering", "")
-	run := func(args ...string) ([]byte, error) { return m.run(ctx, job.cache, args...) }
-	resource := `[{"resourceAppId":"` + microsoftGraphApp + `","resourceAccess":[{"id":"` + microsoftMailRead + `","type":"Role"},{"id":"` + microsoftMailSend + `","type":"Role"}]}]`
-	raw, err := run("ad", "app", "create", "--display-name", "QDT RMM Service Desk "+job.view.ID, "--sign-in-audience", "AzureADMyOrg", "--web-redirect-uris", job.redirect, "--required-resource-accesses", resource, "--output", "json")
+	if doc, _, err := s.ServiceDesk.Settings.current(); err != nil || doc.Version != job.version {
+		set("failed", "Die Einstellungen wurden während der Anmeldung geändert. Bitte neu laden und erneut starten.")
+		return
+	}
+	token, err := config.Exchange(context.WithValue(ctx, oauth2.HTTPClient, m.client), result.code, oauth2.VerifierOption(job.verifier))
+	if err != nil {
+		set("failed", microsoftSetupFailure("", err.Error()))
+		return
+	}
+	tenant := microsoftTokenTenant(token)
+	if tenant == "" || token.AccessToken == "" {
+		set("failed", "Microsoft hat keinen gültigen Mandanten bestätigt.")
+		return
+	}
+	graph = &microsoftGraph{base: m.graph, client: m.client, token: token.AccessToken, pause: m.pause}
+	m.mu.Lock()
+	job.view.TenantID = tenant
+	m.mu.Unlock()
+
+	var existing struct {
+		Value []struct {
+			AppID string `json:"appId"`
+		} `json:"value"`
+	}
+	status, err := graph.call(ctx, http.MethodGet, "/applications?$filter="+url.PathEscape("displayName eq '"+microsoftSetupAppName+"'")+"&$select=appId", nil, &existing)
+	if err != nil {
+		fail(status, microsoftAppRoleMissing, "Vorhandene Entra-Anwendungen konnten nicht geprüft werden.")
+		return
+	}
+	if len(existing.Value) > 0 {
+		message := "Im Mandanten existiert bereits eine Anwendung „" + microsoftSetupAppName + "“"
+		if validMicrosoftID(existing.Value[0].AppID) {
+			message += " (App-ID " + existing.Value[0].AppID + ")"
+		}
+		set("failed", message+". Diese in Microsoft Entra prüfen und löschen oder unten manuell verbinden.")
+		return
+	}
 	var app struct {
+		ID    string `json:"id"`
 		AppID string `json:"appId"`
 	}
-	if err != nil || json.Unmarshal(raw, &app) != nil || !validMicrosoftID(app.AppID) {
-		set("failed", "Die Entra-Anwendung konnte nicht bestätigt werden. Keine automatische Wiederholung; App-Registrierungen im Mandanten prüfen.")
+	roles := []map[string]string{{"id": microsoftMailRead, "type": "Role"}, {"id": microsoftMailSend, "type": "Role"}}
+	status, err = graph.call(ctx, http.MethodPost, "/applications", map[string]any{"displayName": microsoftSetupAppName, "signInAudience": "AzureADMyOrg",
+		"requiredResourceAccess": []any{map[string]any{"resourceAppId": microsoftGraphApp, "resourceAccess": roles}}}, &app)
+	if validMicrosoftID(app.ID) {
+		appObject = app.ID
+	}
+	if err != nil || appObject == "" || !validMicrosoftID(app.AppID) {
+		fail(status, microsoftAppRoleMissing, "Die Entra-Anwendung konnte nicht angelegt werden. App-Registrierungen im Mandanten prüfen.")
 		return
 	}
-	appID = app.AppID
 	m.mu.Lock()
-	job.view.AppID = appID
+	job.view.AppID = app.AppID
 	m.mu.Unlock()
 	expires := time.Now().UTC().AddDate(0, 6, 0)
-	raw, err = run("ad", "app", "credential", "reset", "--id", appID, "--append", "--display-name", "QDT Service Desk", "--end-date", expires.Format(time.RFC3339), "--output", "json")
-	var credential struct{ Password, Tenant string }
-	if err != nil || json.Unmarshal(raw, &credential) != nil || credential.Password == "" || !validMicrosoftID(credential.Tenant) {
-		set("failed", "Ein Anwendungszugang konnte nicht erstellt werden. Entra-Berechtigungen und Richtlinien prüfen.")
+	var secret struct {
+		SecretText string `json:"secretText"`
+	}
+	status, err = graph.retry(ctx, http.MethodPost, "/applications/"+app.ID+"/addPassword", map[string]any{"passwordCredential": map[string]string{"displayName": "QDT Service Desk", "endDateTime": expires.Format(time.RFC3339)}}, &secret)
+	if err != nil || secret.SecretText == "" {
+		fail(status, microsoftAppRoleMissing, "Ein Anwendungszugang konnte nicht erstellt werden. Entra-Berechtigungen und Richtlinien prüfen.")
 		return
 	}
-	consent := "https://login.microsoftonline.com/" + credential.Tenant + "/v2.0/adminconsent?" + url.Values{"client_id": {appID}, "scope": {"https://graph.microsoft.com/.default"}, "redirect_uri": {job.redirect}, "state": {job.view.ID}}.Encode()
-	m.mu.Lock()
-	job.view.TenantID, job.view.ConsentURL, job.view.Code = credential.Tenant, consent, ""
-	m.mu.Unlock()
-	set("consent", "")
-	for {
+	var appSP, graphSP struct {
+		ID string `json:"id"`
+	}
+	status, err = graph.retry(ctx, http.MethodPost, "/servicePrincipals", map[string]string{"appId": app.AppID}, &appSP)
+	if err != nil || !validMicrosoftID(appSP.ID) {
+		fail(status, microsoftAppRoleMissing, "Der Dienstprinzipal der neuen Anwendung konnte nicht angelegt werden.")
+		return
+	}
+	status, err = graph.call(ctx, http.MethodGet, "/servicePrincipals(appId='"+microsoftGraphApp+"')?$select=id", nil, &graphSP)
+	if err != nil || !validMicrosoftID(graphSP.ID) {
+		fail(status, microsoftAppRoleMissing, "Microsoft Graph wurde im Mandanten nicht gefunden.")
+		return
+	}
+	// Assigning the app roles directly is the admin consent for Mail.Read and Mail.Send.
+	for _, role := range []string{microsoftMailRead, microsoftMailSend} {
+		status, err = graph.retry(ctx, http.MethodPost, "/servicePrincipals/"+graphSP.ID+"/appRoleAssignedTo", map[string]string{"principalId": appSP.ID, "resourceId": graphSP.ID, "appRoleId": role}, nil)
+		if err != nil {
+			fail(status, microsoftGrantRoleMissing, "Die Berechtigungen Mail.Read und Mail.Send konnten nicht erteilt werden.")
+			return
+		}
+	}
+	cfg := servicemail.Config{TenantID: tenant, ClientID: app.AppID, ClientSecret: secret.SecretText, Mailbox: job.view.Mailbox}
+	for attempt := 1; ; attempt++ {
+		set("verifying", "")
+		if m.check(ctx, cfg) == nil {
+			break
+		}
+		// New secrets and role assignments reach Exchange with a delay: retry automatically, then on request.
+		var timer <-chan time.Time
+		var finish chan struct{}
+		if attempt < 12 {
+			timer = time.After(m.pause)
+		} else {
+			set("verify", "Anwendung und Berechtigungen sind angelegt, der Postfachzugriff ist aber noch nicht bestätigt. Microsoft übernimmt neue Berechtigungen teils verzögert. Postfachadresse und Exchange-Zugriffsbeschränkungen prüfen, dann erneut prüfen.")
+			finish = job.finish
+		}
 		select {
 		case <-ctx.Done():
 			set("cancelled", "Einrichtung abgebrochen oder abgelaufen. Die bisherige Verbindung bleibt erhalten.")
 			return
-		case <-job.finish:
+		case <-timer:
+		case <-finish:
 		}
-		cfg := servicemail.Config{TenantID: credential.Tenant, ClientID: appID, ClientSecret: credential.Password, Mailbox: job.view.Mailbox}
-		err = microsoftGranted(ctx, m, job)
-		if err == nil {
-			err = m.check(ctx, cfg)
-		}
-		if err != nil {
-			set("consent", "Freigabe oder Postfachzugriff noch nicht bestätigt. Microsoft-Administratorfreigabe und Postfach prüfen, anschließend erneut prüfen.")
-			continue
-		}
-		m.mu.Lock()
-		if ctx.Err() != nil {
-			m.mu.Unlock()
-			set("cancelled", "Einrichtung abgebrochen oder abgelaufen. Die bisherige Verbindung bleibt erhalten.")
-			return
-		}
-		doc, _, err := s.ServiceDesk.Settings.current()
-		if err == nil && doc.Version != job.version {
-			err = errors.New("settings changed")
-		}
-		if err == nil {
-			err = s.ServiceDesk.Settings.save(serviceDeskSettingsInput{PortalURL: doc.PortalURL, MailEnabled: false, MailProvider: "microsoft", Mailbox: cfg.Mailbox, Inboxes: []string{}, TenantID: cfg.TenantID, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, SecretExpiresAt: &expires, ExpectedVersion: job.version})
-		}
+	}
+	m.mu.Lock()
+	if ctx.Err() != nil {
 		m.mu.Unlock()
-		if err != nil {
-			set("failed", "Die Einstellungen wurden zwischenzeitlich geändert oder konnten nicht gespeichert werden. Die bisherige Verbindung bleibt erhalten.")
-			return
-		}
-		connected = true
-		set("connected", "")
+		set("cancelled", "Einrichtung abgebrochen oder abgelaufen. Die bisherige Verbindung bleibt erhalten.")
 		return
 	}
+	doc, _, err := s.ServiceDesk.Settings.current()
+	if err == nil && doc.Version != job.version {
+		err = errors.New("settings changed")
+	}
+	if err == nil {
+		err = s.ServiceDesk.Settings.save(serviceDeskSettingsInput{PortalURL: doc.PortalURL, MailEnabled: false, MailProvider: "microsoft", Mailbox: cfg.Mailbox, Inboxes: []string{}, TenantID: cfg.TenantID, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, SecretExpiresAt: &expires, ExpectedVersion: job.version})
+	}
+	m.mu.Unlock()
+	if err != nil {
+		set("failed", "Die Einstellungen wurden zwischenzeitlich geändert oder konnten nicht gespeichert werden. Die bisherige Verbindung bleibt erhalten.")
+		return
+	}
+	connected = true
+	set("connected", "")
 }
 
 func validMicrosoftID(raw string) bool {
 	id, err := uuid.Parse(raw)
 	return err == nil && len(raw) == 36 && id != uuid.Nil
-}
-
-func microsoftGranted(ctx context.Context, m *serviceMicrosoftSetup, job *serviceMicrosoftJob) error {
-	ids := []string{}
-	for _, app := range []string{job.view.AppID, microsoftGraphApp} {
-		raw, err := m.run(ctx, job.cache, "ad", "sp", "show", "--id", app, "--query", "id", "--output", "tsv")
-		id := strings.TrimSpace(string(raw))
-		if err != nil || !validMicrosoftID(id) {
-			return errors.New("service principal unavailable")
-		}
-		ids = append(ids, id)
-	}
-	raw, err := m.run(ctx, job.cache, "rest", "--method", "GET", "--url", "https://graph.microsoft.com/v1.0/servicePrincipals/"+ids[0]+"/appRoleAssignments", "--output", "json")
-	var response struct {
-		Value []struct {
-			ResourceID string `json:"resourceId"`
-			AppRoleID  string `json:"appRoleId"`
-		}
-	}
-	if err != nil || json.Unmarshal(raw, &response) != nil {
-		return errors.New("consent unavailable")
-	}
-	read, send := false, false
-	for _, role := range response.Value {
-		if role.ResourceID == ids[1] {
-			read = read || role.AppRoleID == microsoftMailRead
-			send = send || role.AppRoleID == microsoftMailSend
-		}
-	}
-	if !read || !send {
-		return fmt.Errorf("Microsoft Graph mail permissions missing")
-	}
-	return nil
 }

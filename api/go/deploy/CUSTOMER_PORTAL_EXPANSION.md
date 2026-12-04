@@ -27,6 +27,10 @@ Do not expose the technician Microsoft setup routes on the portal-only proxy.
 
 ## Microsoft 365 dialog
 
+> Superseded 2026-12-04: the automatic setup now uses a browser sign-in against a
+> QDT multi-tenant setup app instead of Azure CLI device codes. See
+> `M365_BROWSER_SETUP.md`; the Azure CLI notes below are historical.
+
 The technician administration screen opens the existing settings component in a
 dialog. Global administrators can register a dedicated single-tenant Entra app
 without manually copying tenant IDs, app IDs or secrets. Existing applications
