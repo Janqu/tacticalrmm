@@ -1,6 +1,7 @@
 # Ticket attachments, device diagnosis and virus scanning
 
-Branch `feat/rmm-diag-attachments`. Nothing here is deployed.
+Branches `feat/rmm-diag-attachments` and `feat/rmm-attach-s3` (encrypted S3
+storage, see "Storage: encrypted objects in S3"). Nothing here is deployed.
 
 ## What changes
 
@@ -77,7 +78,7 @@ clamd settings: `StreamMaxLength 26M`, `MaxFileSize 26M`, `MaxScanSize 100M`,
 
 ### Sizing and where to run clamd
 
-The RMM server disk is at 96 %. clamd needs:
+The RMM server disk was at 96 % and has since been enlarged (159 GB free on 2026-12-04). clamd needs:
 
 - RAM: about 1.2–1.6 GB resident with the official signatures; up to twice that
   during reloads unless `ConcurrentDatabaseReload no`.
@@ -88,10 +89,182 @@ The RMM server disk is at 96 %. clamd needs:
 Recommended: run clamd (+ freshclam) on another host in the private network or
 behind WireGuard, set `QDT_CLAMD_ADDR=tcp:<private-ip>:3310`, and allow port 3310
 only from the RMM server. INSTREAM is unencrypted: do not cross the internet
-without a tunnel. Running it on the RMM server needs the disk freed first.
+without a tunnel. Running it on the RMM server is possible now that the disk is larger.
 
-Attachments themselves are stored in PostgreSQL (`bytea`), as screenshots are
-today: up to 100 MiB per ticket. Watch database growth on that disk.
+Without S3 configuration attachments stay in PostgreSQL (`bytea`), up to
+100 MiB per ticket. With S3 they leave the database, see below.
+
+## Storage: encrypted objects in S3
+
+Ticket files, device diagnoses and screenshots (`go_service_portal_screenshot`)
+are stored as encrypted objects when `QDT_ATTACHMENT_S3_*` is set. Messenger media
+(`go_service_channel_file`, WhatsApp/Telegram/Twilio) stay in PostgreSQL for now.
+They are written in four places, among them a cache filled on download, a 24-hour
+draft cleanup in SQL and an unauthenticated Twilio fetch URL, so moving them is
+not a small change.
+
+### How it works
+
+- Order on upload: ClamAV scan on the plaintext in memory → reserve the row
+  (`storage='uploading'`, hidden everywhere) → encrypt in the RMM process →
+  upload → mark the row `s3` and write the ticket comment/audit in one
+  transaction. If the upload fails, object and reservation are removed and the
+  client gets 503 (it retries with the same `Idempotency-Key`). If the process
+  dies in between, the janitor removes the reservation and the object after an hour.
+- Infected files are never uploaded; they stay blocked in PostgreSQL as before.
+- Encryption (`internal/attachcrypt`): a random 256-bit data key per object,
+  AES-256-GCM in 64 KiB chunks with an authenticated header (no reordering or
+  truncation). Object key and row id are authenticated data of every chunk and
+  of the wrapped data key, so objects or wrapped keys cannot be swapped between
+  rows. The data key is wrapped with the master key (`QDT_ATTACHMENT_KEY`); the
+  row stores only `key_id` (derived from the master key) and `enc_key`.
+- Object keys: `<prefix>/attachments/<32 random hex>`. No file, customer, site
+  or ticket names; the file name stays in PostgreSQL.
+- Downloads: fetch, decrypt and verify every chunk, then serve (at most 25 MiB
+  in memory). A failed check returns 502 and is logged with the file id only;
+  unverified bytes are never sent. Permission checks and the scan gate are unchanged.
+- Background rescans (`RunAttachmentScanner`) fetch and decrypt the same way.
+- Janitor (every 15 min in `service-desk` and, with workers, `api`): deletes
+  reservations older than one hour and objects below `<prefix>/attachments/`
+  that are older than one hour and referenced by no row. That covers deleted
+  tickets (rows go by `ON DELETE CASCADE`). There is no delete endpoint for
+  single attachments. Objects that do not have our key form are never touched.
+  **The prefix must belong to this RMM installation alone**: a staging system
+  with the same bucket and prefix would see the production objects as orphans.
+- Limits unchanged: 25 MiB per file, 50 files / 100 MiB per ticket, 20
+  screenshots. They are now counted from the `size` column, not the database size.
+- Fallback: without `QDT_ATTACHMENT_S3_*` everything stays in PostgreSQL
+  (`storage='db'`). The location is per row, so mixed tables work. Rows with
+  `storage='s3'` need the S3 configuration and the key; without them their
+  download answers 503.
+
+### Configuration
+
+Env file on the server: **`/etc/rmm-service-desk-attachments.env`**, owner
+`root`, mode `0600`. Template:
+[`service-desk-attachments.env.example`](service-desk-attachments.env.example).
+Both `rmm-service-desk.service` (portal, Hilfe app) **and the primary API**
+(technician downloads, workers) must load the same file, or one of them cannot
+read what the other stored:
+
+```
+# /etc/systemd/system/rmm-service-desk.service.d/attachments.conf
+# and the same drop-in for the primary API unit
+[Service]
+EnvironmentFile=/etc/rmm-service-desk-attachments.env
+```
+
+| Variable | Default | |
+|---|---|---|
+| `QDT_ATTACHMENT_S3_ENDPOINT` | unset = PostgreSQL | `https://nbg1.your-objectstorage.com` |
+| `QDT_ATTACHMENT_S3_REGION` | `us-east-1` | `nbg1` |
+| `QDT_ATTACHMENT_S3_BUCKET` | | `rmm-tickets` |
+| `QDT_ATTACHMENT_S3_PREFIX` | empty | e.g. `prod`; letters, digits, `. _ - /` |
+| `QDT_ATTACHMENT_S3_PATH_STYLE` | `true` | `false` = virtual-hosted (`rmm-tickets.nbg1.your-objectstorage.com`) |
+| `QDT_ATTACHMENT_S3_ACCESS_KEY` | | |
+| `QDT_ATTACHMENT_S3_SECRET_KEY` or `_SECRET_KEY_FILE` | | |
+| `QDT_ATTACHMENT_S3_SSE` | unset | optional `AES256` / `aws:kms` on top, if the provider supports it |
+| `QDT_ATTACHMENT_KEY` or `QDT_ATTACHMENT_KEY_FILE` | | master key, base64 of 32 bytes |
+| `QDT_ATTACHMENT_OLD_KEYS` or `_OLD_KEYS_FILE` | | earlier master keys, comma/line separated |
+
+S3 without a master key, a malformed key, a bad endpoint or prefix stop the
+service at start (the log names the variable, never its value). Keys, secrets
+and S3 error bodies are never logged.
+
+Hetzner example (bucket `rmm-tickets`, location nbg1):
+
+```
+QDT_ATTACHMENT_S3_ENDPOINT=https://nbg1.your-objectstorage.com
+QDT_ATTACHMENT_S3_REGION=nbg1
+QDT_ATTACHMENT_S3_BUCKET=rmm-tickets
+QDT_ATTACHMENT_S3_PREFIX=prod
+QDT_ATTACHMENT_S3_PATH_STYLE=false
+QDT_ATTACHMENT_S3_ACCESS_KEY=<access key>
+QDT_ATTACHMENT_S3_SECRET_KEY=<secret key>
+QDT_ATTACHMENT_KEY=<output of openssl rand -base64 32>
+```
+
+The client signs with AWS SigV4 (checked against the AWS SDK signer in
+development) and supports path-style and virtual-hosted addressing; Hetzner
+accepts both.
+
+### Master key
+
+Generate it **on the server**, never in a chat, ticket or repository:
+
+```
+sudo sh -c 'umask 077; printf "QDT_ATTACHMENT_KEY=%s\n" "$(openssl rand -base64 32)" >> /etc/rmm-service-desk-attachments.env'
+```
+
+Then copy that line to an offline place (password manager or a sealed printout
+in the safe), separately from database and bucket backups.
+
+- **Without the master key all S3 attachments are lost.** Nobody, including
+  the S3 provider, can decrypt them.
+- **With the master key plus S3 read access (or a bucket copy) and the
+  database rows (`object_key`, `key_id`, `enc_key`), every attachment can be
+  read.** Keep the key away from the S3 credentials and the DB backups.
+- Rotation: generate a new key, move the old value to `QDT_ATTACHMENT_OLD_KEYS`,
+  restart both services. New objects use the new key, old ones stay readable.
+  Do not remove an old key while rows still reference its id
+  (`SELECT key_id, count(*) FROM go_service_portal_screenshot WHERE storage='s3' GROUP BY 1`).
+  Re-encrypting old objects is not implemented.
+
+### Bucket setup
+
+1. Bucket only for this purpose, private, no public access, no CORS (only the
+   server talks to S3).
+2. Turn on versioning, plus a lifecycle rule that deletes noncurrent versions
+   after e.g. 30 days and removes expired delete markers. Then a janitor
+   mistake, a wrong prefix or a compromised server can be undone within 30 days.
+   Check in the Hetzner console which of these the bucket offers; without
+   versioning the bucket has no undo.
+3. Least privilege. On AWS/MinIO/Ceph give the access key only this:
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::rmm-tickets/prod/attachments/*"},
+     {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::rmm-tickets",
+      "Condition": {"StringLike": {"s3:prefix": "prod/attachments/*"}}}]}
+   ```
+   Hetzner S3 credentials are valid for every bucket of the Hetzner project.
+   For the same separation, put `rmm-tickets` in its own Hetzner project with its
+   own credentials, and do not reuse the backup credentials.
+
+### Backup implications
+
+- PostgreSQL backups now contain only names, sizes and wrapped data keys, not
+  the files. A database restore without the bucket gives rows whose download
+  answers 502. A bucket without the database cannot be mapped to tickets.
+- Back up three things separately: the database (as before), the bucket (versioning
+  and/or a copy to a second location) and the master key (offline, once and after
+  every rotation).
+- After a database restore to an older point in time, objects of newer rows
+  have no row and the janitor deletes them after one hour. With versioning
+  they can be restored from noncurrent versions for 30 days.
+- Restoring the bucket to an older state makes newer rows answer 502 until
+  their objects are restored.
+
+### Moving existing attachments
+
+`service-desk move-attachments-to-s3 [-dry-run] [-limit N]`, with the same
+environment and `DATABASE_URL` as the service:
+
+```
+# EnvironmentFile/User as shown by: systemctl cat rmm-service-desk
+sudo systemd-run --pipe --wait --collect -p User=<service user> \
+  -p EnvironmentFile=<service env file with DATABASE_URL> \
+  -p EnvironmentFile=/etc/rmm-service-desk-attachments.env \
+  /opt/rmm-go-trial/service-desk-api move-attachments-to-s3 -dry-run
+```
+
+(Secrets stay in the env files and never appear on a command line.)
+
+It moves one row per transaction (oldest first): upload the encrypted object,
+then set `storage='s3'` and `data=NULL`. You can stop it at any time and run it
+again; moved rows are skipped. Infected files stay in PostgreSQL. Afterwards
+run `VACUUM (FULL) go_service_portal_screenshot;` in a quiet minute (it locks
+the table briefly) to give the space back.
 
 ## Deploy order
 
@@ -105,10 +278,24 @@ today: up to 100 MiB per ticket. Watch database growth on that disk.
 3. Grants for the API role (manual production setups):
    `GRANT UPDATE (scan_status, scan_signature, scan_attempts, scanned_at) ON go_service_portal_screenshot TO cetvwjar;`
    (SELECT/INSERT and the sequence grant already exist since 067.)
-4. Binaries `service-desk` and `api` with the `QDT_CLAMD_*` environment.
+4. Migration `103_service_attachment_s3.sql` as table owner: `data` may be NULL,
+   new columns `storage` (`db`/`uploading`/`s3`), `object_key`, `key_id`,
+   `enc_key`, `size`, CHECK and indexes. Additive; existing rows become `db`.
+   The API role needs DELETE (janitor) and UPDATE on `storage, object_key,
+   key_id, enc_key, size, data`:
+   `GRANT DELETE, UPDATE (storage, object_key, key_id, enc_key, size, data) ON go_service_portal_screenshot TO cetvwjar;`
+   Apply it before the new binaries: without it their uploads and listings fail.
+5. Bucket (above), `/etc/rmm-service-desk-attachments.env` with credentials and
+   master key, master key copied offline, drop-ins for both units.
+6. Binaries `service-desk` and `api` with the `QDT_CLAMD_*` environment and the
+   attachment env file; restart both together. New uploads go to S3 from then on.
+7. Check: upload a file in the portal, then
+   `SELECT id, storage, size FROM go_service_portal_screenshot ORDER BY id DESC LIMIT 1;`
+   (`s3`), and download it as technician and as contact.
+8. `move-attachments-to-s3 -dry-run`, then without `-dry-run`, then `VACUUM (FULL)`.
    `service-desk` now allows 26 MiB bodies only on the attachment upload route
    (11 MiB elsewhere) and reads requests for up to 120 s.
-5. nginx: the portal locations proxied to `127.0.0.1:18085` currently have
+9. nginx: the portal locations proxied to `127.0.0.1:18085` currently have
    `client_max_body_size 7m`. Add for both `api.q-dt.de` and the portal host:
    ```
    location ~ ^/service_desk/portal/tickets/[0-9]+/attachments/$ {
@@ -120,8 +307,12 @@ today: up to 100 MiB per ticket. Watch database growth on that disk.
        # plus the usual proxy_set_header lines
    }
    ```
-6. Web (`feat/web-diag`): technician view and portal list.
-7. QDT Hilfe app (`feat/support-diag-attachments`).
+10. Web (`feat/web-diag`): technician view and portal list.
+11. QDT Hilfe app (`feat/support-diag-attachments`).
+
+Rollback after S3 rows exist: old binaries read `data`, which is NULL for S3
+rows, and would serve empty files. Keep the new binary, or first move the rows
+back (not implemented). Before migration 103 is applied the old notes apply:
 
 Rollback: the old binaries ignore the new columns, but they list and serve every
 row of the table as a screenshot, including files and infected files. Before
@@ -144,6 +335,16 @@ it uses the same scanner:
   pass unscanned with `X-QDT-Scan: too_large` (downloads); there is no prompt.
 
 ## Tests
+
+`go test -race ./internal/attachcrypt` (round trip at chunk boundaries, tampering,
+truncation, wrong key, rotation, swapped object key/row id, env parsing) and
+`go test -race ./internal/httpapi -run 'AttachmentStore|LoadAttachmentStore'`
+(in-memory S3, path-style and virtual-hosted, SSE header signed, list,
+config errors without secrets). The Postgres test below also covers S3: upload
+→ `storage='s3'` with ciphertext only → download equals plaintext, idempotent
+retry, infected file never uploaded, swapped wrapped key refused, rescan
+decrypts, S3 outage leaves nothing behind, janitor (grace period, orphans,
+stale reservations, foreign keys untouched), move with dry run and rerun.
 
 `go test -race ./internal/avscan` (fake clamd over TCP and unix socket, EICAR in
 a split chunk, size limits, timeouts). `TRMM_SERVICE_DESK_TEST_DSN=<disposable
