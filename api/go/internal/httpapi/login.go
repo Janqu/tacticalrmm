@@ -130,7 +130,7 @@ func (s *Server) login(c fiber.Ctx) error {
 			response = validationError{"non_field_errors": {"Unable to log in with provided credentials."}}
 			return nil
 		}
-		if user.BlockDashboardLogin {
+		if !dashboardLoginAllowed(&user) {
 			return nil
 		}
 		var social int64

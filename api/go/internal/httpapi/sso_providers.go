@@ -36,10 +36,13 @@ type ssoHandlers struct {
 	*Server
 	origins []string // CORS_ALLOWED_ORIGINS, the first is Django's frontend URL
 	apiBase string   // public API base URL, e.g. https://rmm.example.com/api
+	// allowedDomains gates SSO to staff addresses; empty refuses every login.
+	allowedDomains []string
 }
 
 func (s *Server) registerSSO(app *fiber.App) {
-	h := &ssoHandlers{Server: s, apiBase: strings.TrimRight(strings.TrimSpace(os.Getenv("SSO_API_BASE_URL")), "/")}
+	h := &ssoHandlers{Server: s, apiBase: strings.TrimRight(strings.TrimSpace(os.Getenv("SSO_API_BASE_URL")), "/"),
+		allowedDomains: ssoAllowedDomains(os.Getenv("QDT_SSO_ALLOWED_EMAIL_DOMAINS"))}
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_BASE_URL")), "/"); base != "" {
 		ssoCheckTokenURL = base + "/api/v2/checktoken" // Django's CHECK_TOKEN_URL
 	}

@@ -452,6 +452,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	testRichArticle(t, call)
 	testArticlePreview(t, s, app, call)
 	testServicePortalPostgres(t, tx)
+	testPortalRMMSeparationPostgres(t, tx)
 	testDocumentationAudiencePostgres(t, tx, call)
 	testServicePortalRegistrationPostgres(t, tx)
 	testServiceWorkflowPostgres(t, tx)
