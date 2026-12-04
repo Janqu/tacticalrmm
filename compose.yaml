@@ -116,6 +116,7 @@ services:
       - ./api/go/migrations/101_documentation_audience.sql:/docker-entrypoint-initdb.d/101_documentation_audience.sql:ro
       - ./api/go/migrations/102_service_attachments.sql:/docker-entrypoint-initdb.d/102_service_attachments.sql:ro
       - ./api/go/migrations/103_service_attachment_s3.sql:/docker-entrypoint-initdb.d/103_service_attachment_s3.sql:ro
+      - ./api/go/migrations/106_device_messages.sql:/docker-entrypoint-initdb.d/106_device_messages.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

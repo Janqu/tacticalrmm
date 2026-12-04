@@ -90,6 +90,7 @@ var migrations = []string{
 	"101_documentation_audience.sql",
 	"102_service_attachments.sql",
 	"103_service_attachment_s3.sql",
+	"106_device_messages.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

@@ -79,6 +79,7 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceWhatsApp(app)
 	s.registerServiceProviders(app)
 	s.registerServicePortal(app)
+	s.registerDeviceMessages(app)
 	s.registerServiceMail(app)
 	s.registerServiceLinks(app)
 	s.registerServiceWatch(app)
