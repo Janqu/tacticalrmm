@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -70,7 +71,7 @@ func (s *Server) agentSoftwareReport(c fiber.Ctx) error {
 	}
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		// Serialize reports for this agent even when no software row exists yet.
-		if err := tx.Exec("SELECT id FROM agents_agent WHERE id = ? FOR UPDATE", id).Error; err != nil {
+		if err := lockAgentSoftware(tx, id); err != nil {
 			return err
 		}
 		var pk int64
@@ -86,4 +87,13 @@ func (s *Server) agentSoftwareReport(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON("ok")
+}
+
+// lockAgentSoftware serializes software inventory writers for one agent without
+// locking agents_agent, whose row check-ins and telemetry update constantly.
+func lockAgentSoftware(tx *gorm.DB, agentPK int64) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("software:%d", agentPK)).Error; err != nil {
+		return fmt.Errorf("lock software inventory %d: %w", agentPK, err)
+	}
+	return nil
 }

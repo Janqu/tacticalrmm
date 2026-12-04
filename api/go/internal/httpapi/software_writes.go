@@ -145,8 +145,8 @@ func (s *Server) refreshAgentSoftware(c fiber.Ctx, id string, pk int64) error {
 	// Serialize Go refreshes only after the network call. Django writers do
 	// not take this lock, so a mixed-runtime insert race remains possible.
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		if _, err := readRow(tx, "agents_agent", pk, true); err != nil {
-			return lookupError(err, "Agent")
+		if err := lockAgentSoftware(tx, pk); err != nil {
+			return err
 		}
 		var softwareID int64
 		if err := tx.Table("software_installedsoftware").Select("id").Where("agent_id = ?", pk).Order("id").Limit(1).Scan(&softwareID).Error; err != nil {

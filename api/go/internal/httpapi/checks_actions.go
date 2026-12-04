@@ -66,8 +66,8 @@ func (s *Server) resetCheck(c fiber.Ctx) error {
 		return err
 	}
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		// Serialize with check-result callbacks, which hold the same agent lock.
-		agent, err := readRow(tx, "agents_agent", result.AgentPK, true)
+		// resetCheckResult serializes with check-result callbacks per check.
+		agent, err := readRow(tx, "agents_agent", result.AgentPK, false)
 		if err != nil {
 			return lookupError(err, "Agent")
 		}
@@ -95,7 +95,7 @@ func (s *Server) resetAllChecks(c fiber.Ctx) error {
 		return err
 	}
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		agent, err := readRow(tx, "agents_agent", pk, true)
+		agent, err := readRow(tx, "agents_agent", pk, false)
 		if err != nil {
 			return lookupError(err, "Agent")
 		}
@@ -138,6 +138,9 @@ func (s *Server) resetAllChecks(c fiber.Ctx) error {
 // Alert.create_or_return_check_alert(skip_create=True) and Alert.resolve().
 // Alert.resolve sends no notifications, so none are queued here either.
 func resetCheckResult(tx *gorm.DB, agent map[string]any, resultID, checkID int64) error {
+	if err := lockCheckResult(tx, int64(checkResultInt(agent["id"])), checkID); err != nil {
+		return err
+	}
 	check, err := readRow(tx, "checks_check", checkID, false)
 	if err != nil {
 		return lookupError(err, "Check")

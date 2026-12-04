@@ -13,7 +13,7 @@ import (
 )
 
 // enqueueCheckTasks is called only on the first failing result of an episode.
-// The caller holds the agent result lock and supplies one stable episode key.
+// The caller holds the check result lock and supplies one stable episode key.
 func (s *Server) enqueueCheckTasks(tx *gorm.DB, agentPK, checkPK int64, episodeKey string) error {
 	if !s.TaskDispatchEnabled {
 		return nil

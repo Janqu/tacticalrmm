@@ -36,8 +36,12 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 	}
 	limited, warn := false, false
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		// Serialize callbacks for one agent, including initial result insertion and alert creation.
-		agent, err := readRow(tx, "agents_agent", *principal.AgentID, true)
+		// Serialize result writers for this agent check (initial insert, fail count, alerts)
+		// without locking agents_agent: check-ins update that row constantly.
+		if err := lockCheckResult(tx, *principal.AgentID, checkID); err != nil {
+			return err
+		}
+		agent, err := readRow(tx, "agents_agent", *principal.AgentID, false)
 		if err != nil {
 			return lookupError(err, "Agent")
 		}
@@ -57,7 +61,9 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		if !slices.Contains(checks, checkID) {
 			return lookupError(gorm.ErrRecordNotFound, "Check")
 		}
-		check, err := readRow(tx, "checks_check", checkID, true)
+		// Read only. Policy checks are shared by every agent, so a row lock here
+		// serialized all agents' results for the same check.
+		check, err := readRow(tx, "checks_check", checkID, false)
 		if err != nil {
 			return lookupError(err, "Check")
 		}
@@ -184,6 +190,15 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		s.Logger.Warn("Check result stored; configured external actions are not yet dispatched", "check_id", checkID)
 	}
 	return c.JSON("ok")
+}
+
+// lockCheckResult serializes writers of one agent's result for one check.
+// Taken before any result or dispatch row lock.
+func lockCheckResult(tx *gorm.DB, agentPK, checkID int64) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("checkresult:%d:%d", agentPK, checkID)).Error; err != nil {
+		return fmt.Errorf("lock check result %d/%d: %w", agentPK, checkID, err)
+	}
+	return nil
 }
 
 func checkResultInt(v any) int { n, _ := strconv.Atoi(fmt.Sprint(v)); return n }

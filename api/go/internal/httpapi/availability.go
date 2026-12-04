@@ -34,7 +34,10 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 	var stats AvailabilityStats
 	now = now.UTC()
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// ponytail: one transaction serializes the scan; batch per agent if lock duration becomes material.
+		// One transaction serializes the scan through the advisory lock. Agent rows are
+		// read without a row lock: holding every scanned agent until commit blocked
+		// check-ins and callbacks for the whole sweep. Availability alerts have no
+		// other writer; alert rows are locked where they are changed.
 		var acquired bool
 		if err := tx.Raw("SELECT pg_try_advisory_xact_lock(?)", int64(0x514454415641)).Scan(&acquired).Error; err != nil {
 			return err
@@ -48,7 +51,7 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 			return err
 		}
 		for _, id := range ids {
-			agent, err := readRow(tx, "agents_agent", id, !dryRun)
+			agent, err := readRow(tx, "agents_agent", id, false)
 			if err != nil {
 				return err
 			}
