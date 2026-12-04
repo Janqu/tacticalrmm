@@ -152,6 +152,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	app.Get("/service_desk/contacts/", s.authenticate, ticketReadPermission, s.serviceContacts)
 	app.Post("/service_desk/contacts/", s.authenticate, inventoryWritePermission, s.serviceContactSave)
 	app.Put("/service_desk/contacts/:pk<regex(^[0-9]+$)>/", s.authenticate, inventoryWritePermission, s.serviceContactSave)
+	app.Patch("/service_desk/contacts/:pk<regex(^[0-9]+$)>/", s.authenticate, inventoryWritePermission, s.serviceContactDetails)
 	app.Get("/service_desk/settings/", s.authenticate, serviceDeskAdminPermission, s.serviceDeskSettings)
 	app.Put("/service_desk/settings/", s.authenticate, serviceDeskAdminPermission, s.serviceDeskSettings)
 }
@@ -557,16 +558,23 @@ func (s *Server) serviceContacts(c fiber.Ctx) error {
 		return fiber.NewError(503, "Service-Desk-Einstellungen konnten nicht geladen werden.")
 	}
 	sites := clientSiteScope(s.DB.WithContext(c.Context()).Table("clients_site x"), c, false, false).Select("x.id")
-	rows := []serviceContact{}
+	rows := []serviceContactStaff{}
 	if err := s.DB.WithContext(c.Context()).Table("go_service_contact").Where("site_id IN (?) AND client_id=(SELECT client_id FROM clients_site WHERE id=site_id)", sites).Order("email,id").Find(&rows).Error; err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"results": rows, "portal_url": config.PortalURL, "mail_configured": config.Graph != nil, "can_route_mail": principal(c).Can("")})
+	p := principal(c)
+	canEdit := !p.User.IsInstallerUser && p.User.AgentID == nil && p.Can("can_manage_sites")
+	return c.JSON(fiber.Map{"results": rows, "portal_url": config.PortalURL, "mail_configured": config.Graph != nil, "can_route_mail": p.Can(""), "can_edit_contacts": canEdit})
 }
 func (s *Server) serviceContactSave(c fiber.Ctx) error {
 	var contact serviceContact
-	if len(c.Body()) > 4096 || json.Unmarshal(c.Body(), &contact) != nil {
+	var details serviceContactDetailsInput
+	if len(c.Body()) > 8192 || json.Unmarshal(c.Body(), &contact) != nil || json.Unmarshal(c.Body(), &details) != nil {
 		return fiber.NewError(400, "Ungültiger Kontakt.")
+	}
+	detailUpdates, err := details.updates()
+	if err != nil {
+		return err
 	}
 	email, err := normalizedServiceEmail(contact.Email)
 	if err != nil {
@@ -608,6 +616,11 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 			if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"name": contact.Name, "enabled": contact.Enabled}).Error; err != nil {
 				return err
 			}
+			if len(detailUpdates) > 0 {
+				if err := tx.Table("go_service_contact").Where("id=?", id).Updates(detailUpdates).Error; err != nil {
+					return err
+				}
+			}
 			if !contact.Enabled {
 				if err := tx.Table("go_service_portal_token").Where("contact_id=?", id).Delete(&portalToken{}).Error; err != nil {
 					return err
@@ -622,8 +635,21 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 			if result.RowsAffected == 0 {
 				return fiber.NewError(409, "Diese Adresse ist bereits einem Portalzugang zugeordnet.")
 			}
+			if len(detailUpdates) > 0 {
+				if err := tx.Table("go_service_contact").Where("id=?", contact.ID).Updates(detailUpdates).Error; err != nil {
+					return err
+				}
+			}
 		}
-		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Customer portal access updated", AfterValue: map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled}})
+		after := map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled}
+		for key, value := range detailUpdates {
+			if key == "note" {
+				after["note_changed"] = true // the note text stays out of the audit log
+			} else {
+				after[key] = value
+			}
+		}
+		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Customer portal access updated", AfterValue: after})
 	})
 	if err != nil {
 		return err

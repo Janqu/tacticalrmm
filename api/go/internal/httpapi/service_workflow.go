@@ -16,7 +16,8 @@ import (
 
 var serviceTagPattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_-]{0,39}$`)
 
-const serviceAssigneeName = "COALESCE((SELECT username FROM accounts_user WHERE id=go_service_record.assignee_id),'') AS assignee_name"
+const serviceAssigneeName = "COALESCE((SELECT username FROM accounts_user WHERE id=go_service_record.assignee_id),'') AS assignee_name," +
+	"COALESCE((SELECT " + staffDisplaySQL + " FROM accounts_user u WHERE u.id=go_service_record.assignee_id),'') AS assignee_display_name"
 
 func validateServiceWorkflow(r *serviceRecord) error {
 	r.Team = strings.TrimSpace(r.Team)
@@ -75,7 +76,7 @@ func validateServiceWorkflow(r *serviceRecord) error {
 // Assignment uses the same customer/site scope as the assignee's own API access.
 func serviceAssignable(db *gorm.DB, id, siteID int64) (accounts.User, error) {
 	var user accounts.User
-	err := db.Select("id,username,email,role_id,is_superuser,is_active").Where("id=? AND is_active AND NOT is_installer_user AND agent_id IS NULL", id).Take(&user).Error
+	err := db.Select("id,username,first_name,last_name,email,role_id,is_superuser,is_active").Where("id=? AND is_active AND NOT is_installer_user AND agent_id IS NULL", id).Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return user, fiber.NewError(400, "Bearbeiter ist nicht verfügbar.")
 	}
@@ -121,7 +122,7 @@ func (s *Server) serviceAssignees(c fiber.Ctx) error {
 	}
 	choices := []fiber.Map{}
 	for _, user := range staff {
-		choices = append(choices, fiber.Map{"id": user.ID, "username": user.Username})
+		choices = append(choices, fiber.Map{"id": user.ID, "username": user.Username, "display_name": staffDisplayName(user.FirstName, user.LastName, user.Username)})
 	}
 	return c.JSON(choices)
 }

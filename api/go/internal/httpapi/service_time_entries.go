@@ -14,17 +14,20 @@ import (
 )
 
 type serviceTimeEntry struct {
-	ID          int64     `json:"id" gorm:"primaryKey"`
-	RecordID    int64     `json:"record_id"`
-	WorkDate    string    `json:"work_date" gorm:"type:date"`
-	Minutes     int       `json:"minutes"`
-	Description string    `json:"description"`
-	Author      string    `json:"author"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          int64  `json:"id" gorm:"primaryKey"`
+	RecordID    int64  `json:"record_id"`
+	WorkDate    string `json:"work_date" gorm:"type:date"`
+	Minutes     int    `json:"minutes"`
+	Description string `json:"description"`
+	Author      string `json:"author"`
+	// "Vorname Nachname" of the booking technician, the username as fallback.
+	AuthorDisplayName string    `json:"author_display_name" gorm:"->;-:migration"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
-const serviceTimeColumns = "id,record_id,work_date::text AS work_date,minutes,description,author,created_at,updated_at"
+const serviceTimeColumns = "id,record_id,work_date::text AS work_date,minutes,description,author,created_at,updated_at," +
+	"COALESCE((SELECT " + staffDisplaySQL + " FROM accounts_user u WHERE u.username=go_service_time_entry.author),author) AS author_display_name"
 
 func (serviceTimeEntry) TableName() string { return "go_service_time_entry" }
 

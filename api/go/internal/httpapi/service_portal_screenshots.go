@@ -65,6 +65,9 @@ type portalScreenshotFile struct {
 	ScanAttempts  int        `json:"-"`
 	ScannedAt     *time.Time `json:"scanned_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
+	Staff         bool       `json:"staff"`                // uploaded by a technician (migration 104)
+	Internal      bool       `json:"internal"`             // hidden from portal and Hilfe app
+	CommentID     *int64     `json:"comment_id,omitempty"` // the comment it was sent with
 }
 
 func (s *Server) registerPortalScreenshots(app *fiber.App, base string, rate fiber.Handler) {
@@ -189,11 +192,18 @@ func (s *Server) portalAttachmentUpload(c fiber.Ctx) error {
 // (hidden) before the encrypted upload and announced only after it, so a crash leaves at
 // most a reservation and an object that RunAttachmentScanner's janitor removes.
 func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portalScreenshotFile) error {
-	contact := portalContact(c)
+	return s.saveTicketAttachment(c, requestID, file, portalContact(c).Email, func(tx *gorm.DB) (serviceRecord, error) { return s.portalLoad(tx, c, true) })
+}
+
+// saveTicketAttachment is the one upload pipeline for portal, Hilfe app and technicians:
+// scan, reserve, store (S3 or PostgreSQL), announce. file.Staff marks technician uploads,
+// which start internal and are announced only by the comment they are sent with.
+func (s *Server) saveTicketAttachment(c fiber.Ctx, requestID string, file portalScreenshotFile, actor string, load func(*gorm.DB) (serviceRecord, error)) error {
 	now := time.Now().UTC()
+	file.Internal = file.Staff
 	// Scan before storing so the uploader learns the verdict at once; failures are retried by RunAttachmentScanner.
 	verdict := s.Scanner.Scan(c.Context(), file.Data)
-	file.RequestID, file.Actor, file.CreatedAt = &requestID, contact.Email, now
+	file.RequestID, file.Actor, file.CreatedAt = &requestID, actor, now
 	file.ScanStatus, file.ScanSignature, file.ScannedAt = verdict.Status, verdict.Signature, &now
 	if verdict.Status == avscan.Unscanned && s.Scanner.Configured() {
 		file.ScanAttempts = 1
@@ -210,14 +220,14 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 	}
 	created := false
 	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		record, err := s.portalLoad(tx, c, true)
+		record, err := load(tx)
 		if err != nil {
 			return err
 		}
 		var existing portalScreenshotFile
 		err = tx.Table(portalScreenshotTable).Where("request_id=?", requestID).Take(&existing).Error
 		if err == nil {
-			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != contact.Email {
+			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != actor || existing.Staff != file.Staff {
 				return fiber.NewError(409, "Diese Upload-Kennung wurde bereits für eine andere Datei verwendet.")
 			}
 			if existing.Storage == "uploading" {
@@ -261,7 +271,7 @@ func (s *Server) savePortalAttachment(c fiber.Ctx, requestID string, file portal
 		if file.Storage == "uploading" {
 			return nil
 		}
-		return announcePortalAttachment(tx, contact.Email, record, file, now)
+		return announcePortalAttachment(tx, actor, record, file, now)
 	})
 	if err == nil && created && file.Storage == "uploading" {
 		err = s.finishAttachmentUpload(c.Context(), &file, plain, now)
@@ -307,7 +317,18 @@ func (s *Server) finishAttachmentUpload(ctx context.Context, file *portalScreens
 }
 
 // announcePortalAttachment writes the ticket comment (or virus note), reopens and audits.
+// Technician uploads only get the virus note (internal) and an audit entry: the comment they
+// are sent with announces them, and the ticket version stays so "Senden als" is not refused.
 func announcePortalAttachment(tx *gorm.DB, actor string, record serviceRecord, file portalScreenshotFile, now time.Time) error {
+	if file.Staff {
+		if file.ScanStatus == avscan.Infected {
+			if err := recordInfectedAttachment(tx, file); err != nil {
+				return err
+			}
+		}
+		return audit.Write(tx, audit.Entry{Username: actor, ObjectType: "service_desk", Action: "add", Message: "Staff ticket attachment uploaded",
+			AfterValue: map[string]any{"id": record.ID, "file_id": file.ID, "size": file.Size, "scan_status": file.ScanStatus}})
+	}
 	if file.ScanStatus == avscan.Infected {
 		if err := recordInfectedAttachment(tx, file); err != nil {
 			return err
@@ -355,7 +376,7 @@ func (s *Server) attachmentData(ctx context.Context, file portalScreenshotFile) 
 func (s *Server) scanPortalAttachment(ctx context.Context, id int64) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var file portalScreenshotFile
-		err := tx.Table(portalScreenshotTable).Select("id,record_id,name,kind,data,storage,object_key,key_id,enc_key,scan_status,scan_attempts").
+		err := tx.Table(portalScreenshotTable).Select("id,record_id,name,kind,data,storage,object_key,key_id,enc_key,scan_status,scan_attempts,staff,internal").
 			Where("id=? AND scan_status IN ('pending','unscanned') AND storage<>'uploading'", id).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&file).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -384,8 +405,9 @@ func (s *Server) scanPortalAttachment(ctx context.Context, id int64) error {
 }
 
 // recordInfectedAttachment tells customer and technicians in the ticket and writes the audit entry.
+// For internal attachments the note is internal too.
 func recordInfectedAttachment(tx *gorm.DB, file portalScreenshotFile) error {
-	note := serviceComment{Source: "system", RecordID: *file.RecordID, Author: "Virenscanner", Public: true, CreatedAt: time.Now().UTC(),
+	note := serviceComment{Source: "system", RecordID: *file.RecordID, Author: "Virenscanner", Public: !file.Internal, CreatedAt: time.Now().UTC(),
 		Body: fmt.Sprintf("Virus gefunden: %s in Anhang %s. Die Datei wurde gesperrt und wird nicht ausgeliefert.", file.ScanSignature, file.Name)}
 	if err := tx.Table("go_service_comment").Create(&note).Error; err != nil {
 		return err
@@ -447,7 +469,10 @@ func (s *Server) portalScreenshots(c fiber.Ctx) error {
 		return err
 	}
 	q := s.DB.WithContext(c.Context()).Table(portalScreenshotTable).
-		Select("id,kind,name,mime,coalesce(octet_length(data),size) AS size,scan_status,scan_signature,scanned_at,created_at").Where("record_id=? AND storage<>'uploading'", record.ID)
+		Select("id,kind,name,mime,coalesce(octet_length(data),size) AS size,scan_status,scan_signature,scanned_at,created_at,staff,internal,comment_id").Where("record_id=? AND storage<>'uploading'", record.ID)
+	if c.Locals("service_contact") != nil {
+		q = q.Where("NOT internal") // portal and Hilfe app never see internal attachments
+	}
 	limit := attachmentTicketFiles + 20
 	if screenshotsOnly(c) {
 		q, limit = q.Where("kind='screenshot'"), 20
@@ -492,6 +517,9 @@ func (s *Server) portalScreenshotDownload(c fiber.Ctx) error {
 		return fiber.ErrNotFound
 	}
 	q := s.DB.WithContext(c.Context()).Table(portalScreenshotTable).Where("id=? AND record_id=? AND storage<>'uploading'", id, record.ID)
+	if c.Locals("service_contact") != nil {
+		q = q.Where("NOT internal")
+	}
 	if screenshotsOnly(c) {
 		q = q.Where("kind='screenshot'")
 	}

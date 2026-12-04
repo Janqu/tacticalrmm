@@ -45,6 +45,7 @@ type serviceRecord struct {
 	PortalClientID      *int64          `json:"-"`
 	AssigneeID          *int64          `json:"assignee_id"`
 	AssigneeName        string          `json:"assignee_name" gorm:"->;-:migration"`
+	AssigneeDisplayName string          `json:"assignee_display_name" gorm:"->;-:migration"`
 	Team                string          `json:"team"`
 	TicketType          string          `json:"ticket_type" gorm:"default:question"`
 	Tags                json.RawMessage `json:"tags" gorm:"type:jsonb;default:'[]'"`
@@ -66,6 +67,8 @@ type serviceComment struct {
 	Author    string    `json:"author"`
 	CreatedAt time.Time `json:"created_at"`
 	Public    bool      `json:"public"`
+	// Staff detail only: "Vorname Nachname" of a technician author (empty for contacts).
+	AuthorDisplayName string `json:"author_display_name,omitempty" gorm:"-"`
 }
 
 func serviceReadPermission(c fiber.Ctx) error {
@@ -86,6 +89,7 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceBulk(app)
 	s.registerServiceRecurrences(app)
 	s.registerServiceReports(app)
+	s.registerServiceTicketPlus(app)
 	base := "/service_desk/:kind/"
 	app.Get("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
 	app.Put("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
@@ -323,6 +327,9 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 	more := len(comments) > 200
 	if more {
 		comments = comments[:200]
+	}
+	if e = fillCommentAuthors(db, comments); e != nil {
+		return e
 	}
 	device, err := s.serviceRecordDevice(c, r.AgentID)
 	if err != nil {
@@ -605,11 +612,16 @@ func (s *Server) serviceAddComment(c fiber.Ctx) error {
 	}
 	var input struct {
 		serviceWorkInput
-		Body   string `json:"body"`
-		Public bool   `json:"public"`
+		Body          string  `json:"body"`
+		Public        bool    `json:"public"`
+		AttachmentIDs []int64 `json:"attachment_ids"`
 	}
 	if json.Unmarshal(c.Body(), &input) != nil {
 		return fiber.NewError(400, "Invalid comment.")
+	}
+	attachments, err := attachmentIDs(input.AttachmentIDs)
+	if err != nil {
+		return err
 	}
 	input.Body = strings.TrimSpace(input.Body)
 	if e := input.serviceWorkInput.validate(); e != nil {
@@ -640,6 +652,9 @@ func (s *Server) serviceAddComment(c fiber.Ctx) error {
 		if e = tx.Table("go_service_comment").Create(&comment).Error; e != nil {
 			return e
 		}
+		if e = linkStaffAttachments(tx, r.ID, comment.ID, comment.Author, attachments, comment.Public); e != nil {
+			return e
+		}
 		if e = tx.Table("go_service_record").Where("id=?", r.ID).Updates(updates).Error; e != nil {
 			return e
 		}
@@ -656,7 +671,7 @@ func (s *Server) serviceAddComment(c fiber.Ctx) error {
 		if e = serviceStatusEvent(tx, r.ID, comment.Author, r.Status, input.Status); e != nil {
 			return e
 		}
-		return audit.Write(tx, audit.Entry{Username: comment.Author, ObjectType: "service_desk", Action: "add", Message: "Ticket comment added", AfterValue: map[string]any{"id": r.ID, "comment_id": comment.ID, "public": comment.Public, "minutes": comment.Minutes, "status": input.Status}})
+		return audit.Write(tx, audit.Entry{Username: comment.Author, ObjectType: "service_desk", Action: "add", Message: "Ticket comment added", AfterValue: map[string]any{"id": r.ID, "comment_id": comment.ID, "public": comment.Public, "minutes": comment.Minutes, "status": input.Status, "attachment_ids": attachments}})
 	})
 	if e != nil {
 		return e

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
@@ -17,6 +18,9 @@ type serviceRMMContext struct {
 	AgentPK    int64  `json:"agent_pk"`
 	AgentRef   string `json:"agent_ref"`
 	Hostname   string `json:"hostname"`
+	// Ticket detail only: the RMM agent status ("online", "offline", "overdue") and last contact.
+	Status   string     `json:"status,omitempty" gorm:"-"`
+	LastSeen *time.Time `json:"last_seen,omitempty" gorm:"-"`
 }
 
 func serviceScopeID(c fiber.Ctx, key string) (int64, error) {
@@ -100,6 +104,9 @@ func (s *Server) serviceRecordDevice(c fiber.Ctx, pk *int64) (*serviceRMMContext
 	device, err := serviceContextProjection(serviceContextQuery(s.DB.WithContext(c.Context()), c).
 		Joins("JOIN agents_agent a ON a.site_id=x.id").Where("a.id=?", *pk), true)
 	if err != nil {
+		return nil, err
+	}
+	if err := serviceDeviceStatus(s.DB.WithContext(c.Context()), &device); err != nil {
 		return nil, err
 	}
 	return &device, nil

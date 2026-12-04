@@ -188,12 +188,23 @@ func testServiceReplyPostgres(t *testing.T, db *gorm.DB) {
 	if err := db.Table("go_service_comment").Where("record_id=?", r.ID).Order("id DESC").Take(&richSaved).Error; err != nil || richSaved.Body != richReply || !richSaved.Public {
 		t.Fatalf("formatted portal answer not preserved: %+v %v", richSaved, err)
 	}
+	// A portal reply publishes the technician's unsent attachment; e-mail replies refuse files.
+	var staffFile int64
+	db.Raw(`INSERT INTO go_service_portal_screenshot(record_id,actor,name,mime,data,kind,scan_status,staff,internal) VALUES(?,'reply-tester','a.txt','text/plain','x','file','clean',true,true) RETURNING id`, r.ID).Scan(&staffFile)
+	call("POST", path+"reply/", fmt.Sprintf(`{"body":"Mit Anhang","expected_route":%q,"request_id":"78787878-1234-1234-1234-123456789012","attachment_ids":[%d]}`, portalRoute.Key, staffFile), "admin", 200)
+	var published portalScreenshotFile
+	if err := db.Table(portalScreenshotTable).Where("id=?", staffFile).Take(&published).Error; err != nil || published.Internal || published.CommentID == nil {
+		t.Fatalf("portal reply attachment: %+v %v", published, err)
+	}
 	db.Table("go_service_comment").Where("id=?", portal.ID).Update("source", "staff")
 	if err := serviceIncomingChannels(db, page); err != nil || page[0].IncomingChannel != "email" {
 		t.Fatalf("staff comment changed incoming channel: %+v %v", page, err)
 	}
 	if err := serviceIncomingChannels(db, nil); err != nil {
 		t.Fatal(err)
+	}
+	if body := call("POST", path+"reply/", fmt.Sprintf(`{"body":"Mail mit Anhang","expected_route":%q,"request_id":"79797979-1234-1234-1234-123456789012","attachment_ids":[%d]}`, route().Key, staffFile), "admin", 400); !strings.Contains(string(body), "nur mit Antworten im Kundenportal") {
+		t.Fatalf("e-mail reply with attachment: %s", body)
 	}
 	for i, provider := range []string{"meta", "twilio", "internal"} {
 		ticket := serviceRecord{Kind: "tickets", SiteID: 2, Title: "channel-filter-fixture", Body: "text", Status: "open", Priority: "normal", Version: 1, Author: "tester", CreatedAt: now, UpdatedAt: now}

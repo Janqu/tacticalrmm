@@ -30,6 +30,8 @@ type serviceWatcher struct {
 	ContactID *int64 `json:"contact_id"`
 	Name      string `json:"name"`
 	Email     string `json:"email,omitempty"`
+	// Staff watchers: "Vorname Nachname"; contacts: same as name.
+	DisplayName string `json:"display_name"`
 }
 
 type serviceRating struct {
@@ -59,7 +61,8 @@ func (s *Server) registerPortalCSAT(app *fiber.App, base string, writeRate fiber
 
 func serviceWatchers(db *gorm.DB, id int64) ([]serviceWatcher, error) {
 	rows := []serviceWatcher{}
-	return rows, db.Raw(`SELECT w.id,w.user_id,w.contact_id,COALESCE(u.username,NULLIF(p.name,''),p.email) AS name,COALESCE(p.email,'') AS email
+	return rows, db.Raw(`SELECT w.id,w.user_id,w.contact_id,COALESCE(u.username,NULLIF(p.name,''),p.email) AS name,COALESCE(p.email,'') AS email,
+ COALESCE(CASE WHEN u.id IS NOT NULL THEN `+staffDisplaySQL+` END,NULLIF(p.name,''),p.email) AS display_name
  FROM go_service_watcher w LEFT JOIN accounts_user u ON u.id=w.user_id LEFT JOIN go_service_contact p ON p.id=w.contact_id
  WHERE w.record_id=? ORDER BY w.contact_id IS NOT NULL,name,w.id`, id).Scan(&rows).Error
 }
