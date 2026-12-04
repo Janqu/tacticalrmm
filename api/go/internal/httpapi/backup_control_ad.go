@@ -74,29 +74,34 @@ func (s *Server) backupControlADAgent(c fiber.Ctx) (string, error) {
 	return agent, nil
 }
 
-// backupControlADCapable refuses agents that do not know the request.
-func (s *Server) backupControlADCapable(c fiber.Ctx, agent string) error {
+// backupControlADCapable refuses agents that do not know the request, or have not
+// released what it needs. It answers whether saved objects are released.
+func (s *Server) backupControlADCapable(c fiber.Ctx, agent, operation string) (objects bool, err error) {
 	if s.NATS == nil {
-		return fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
+		return false, fiber.NewError(503, "Agent-Nachrichten nicht eingerichtet.")
 	}
 	status, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_key_status"}, 5*time.Second)
 	if err != nil {
-		return backupControlProblem(503, "agent_offline", "Das Gerät ist nicht erreichbar.")
+		return false, backupControlProblem(503, "agent_offline", "Das Gerät ist nicht erreichbar.")
 	}
 	caps, _ := status.(map[string]any)
 	if caps["active_directory"] != true {
-		return backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät ist zu alt oder läuft nicht unter Windows.")
+		return false, backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät ist zu alt oder läuft nicht unter Windows.")
 	}
 	if c.Method() != fiber.MethodGet && caps["active_directory_owner"] != true {
-		return backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät bindet Sitzungen noch nicht an den Benutzer und muss aktualisiert werden.")
+		return false, backupControlProblem(409, "agent_outdated", "Active Directory: Der Agent auf diesem Gerät bindet Sitzungen noch nicht an den Benutzer und muss aktualisiert werden.")
 	}
 	if caps["secure_transport"] != true {
-		return backupControlProblem(409, "insecure", "Das Gerät ist nicht über eine geprüfte TLS-Verbindung angebunden.")
+		return false, backupControlProblem(409, "insecure", "Das Gerät ist nicht über eine geprüfte TLS-Verbindung angebunden.")
 	}
-	return nil
+	objects = caps["active_directory_objects"] == true
+	if !objects && !slices.Contains([]string{"status", "guide", "close"}, operation) {
+		return false, backupControlProblem(409, "ad_objects_locked", "Einzelne AD-Objekte und Gruppenrichtlinien aus Sicherungen sind auf diesem Gerät noch nicht freigegeben.")
+	}
+	return objects, nil
 }
 
-func (s *Server) backupControlADAsk(c fiber.Ctx, agent, repo string, run int64, payload map[string]string) error {
+func (s *Server) backupControlADAsk(c fiber.Ctx, agent, repo string, run int64, payload map[string]string, more ...func(map[string]any)) error {
 	c.Set("Cache-Control", "no-store")
 	reply, err := s.NATS.Request(c.Context(), agent, map[string]any{"func": "backup_ad", "repo_id": repo, "id": run, "payload": payload}, backupControlADAnswer)
 	if err != nil {
@@ -114,6 +119,9 @@ func (s *Server) backupControlADAsk(c fiber.Ctx, agent, repo string, run int64, 
 		}
 		return backupControlProblem(409, "ad_refused", text)
 	}
+	for _, add := range more {
+		add(result)
+	}
 	raw, err := json.Marshal(result)
 	if err != nil || len(raw) > backupControlADReply {
 		return fiber.ErrBadGateway
@@ -127,10 +135,11 @@ func (s *Server) backupControlADStatus(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err = s.backupControlADCapable(c, agent); err != nil {
+	objects, err := s.backupControlADCapable(c, agent, "status")
+	if err != nil {
 		return err
 	}
-	return s.backupControlADAsk(c, agent, "", 0, map[string]string{"operation": "status"})
+	return s.backupControlADAsk(c, agent, "", 0, map[string]string{"operation": "status"}, func(result map[string]any) { result["objects_released"] = objects })
 }
 
 func (s *Server) backupControlAD(operation string) fiber.Handler {
@@ -160,7 +169,7 @@ func (s *Server) backupControlAD(operation string) fiber.Handler {
 			}
 			c.Locals("backup_control_result", payload["action"])
 		}
-		if err = s.backupControlADCapable(c, agent); err != nil {
+		if _, err = s.backupControlADCapable(c, agent, operation); err != nil {
 			return err
 		}
 		var run int64
@@ -199,7 +208,7 @@ func (s *Server) backupControlADOpen(c fiber.Ctx) error {
 	if input.SourceLocation == "online" && source.PrunedAt != nil {
 		return backupControlBrowseError(c, "removed")
 	}
-	if err = s.backupControlADCapable(c, agent); err != nil {
+	if _, err = s.backupControlADCapable(c, agent, "open"); err != nil {
 		return err
 	}
 	var grant struct {

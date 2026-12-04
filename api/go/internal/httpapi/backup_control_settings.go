@@ -95,6 +95,8 @@ type backupSettingsAnswer struct {
 	backupControlSettings
 	// Paths not set here, with their origin: "global" or "builtin".
 	Inherited map[string]string `json:"inherited"`
+	// What new plans of this user may contain.
+	CanRestore bool `json:"can_restore"`
 }
 
 // backupSettingsLoad resolves the settings of a client, or the global ones for nil.
@@ -213,6 +215,7 @@ func (s *Server) backupSettingsGet(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(503, "Einstellungen nicht verfügbar.")
 	}
+	answer.CanRestore = principal(c).Can("can_restore_backups")
 	return c.JSON(answer)
 }
 
@@ -284,5 +287,6 @@ func (s *Server) backupSettingsPut(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	answer.CanRestore = principal(c).Can("can_restore_backups")
 	return c.JSON(answer)
 }

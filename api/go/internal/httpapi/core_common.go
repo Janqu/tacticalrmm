@@ -187,8 +187,12 @@ func coreAudit(tx *gorm.DB, c fiber.Ctx, view, action, object, name string, id *
 		kwargs["pk"] = *id
 	}
 	verb := map[string]string{"add": "added", "modify": "modified", "delete": "deleted"}[action]
+	var agent *string
+	if id, ok := c.Locals("audit_agent_id").(string); ok {
+		agent = &id // only who may see the device reads the entry
+	}
 	return audit.Write(tx, audit.Entry{
-		Username: actor, Action: action, ObjectType: object,
+		Username: actor, Action: action, ObjectType: object, AgentID: agent,
 		BeforeValue: redactedCopy(before, secrets), AfterValue: redactedCopy(after, secrets),
 		Message:   fmt.Sprintf("%s %s %s %s", actor, verb, object, name),
 		DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": view, "view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": c.IP()},

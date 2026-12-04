@@ -27,6 +27,9 @@ func (s *Server) backupControlPlanApply(c fiber.Ctx) error {
 	if m == nil {
 		return fiber.ErrNotFound
 	}
+	if err = backupPlanDatabaseRight(c, plan.Settings); err != nil {
+		return err
+	}
 	var agentSite int64
 	if err = db.Table("agents_agent").Select("site_id").Where("agent_id=?", m.AgentID).Scan(&agentSite).Error; err != nil {
 		return fiber.NewError(503, "Geräteprüfung nicht verfügbar.")
@@ -63,6 +66,9 @@ func (s *Server) backupControlPlanApply(c fiber.Ctx) error {
 		job.plan.Name, job.plan.Version, job.plan.Settings = current.Name, current.Version, backupControlPlanSettings{}
 		if err = json.Unmarshal([]byte(current.Raw), &job.plan.Settings); err != nil {
 			return err
+		}
+		if err = backupPlanDatabaseRight(c, job.plan.Settings); err != nil {
+			return err // changed in between
 		}
 		switch {
 		case agentSite != m.SiteID:

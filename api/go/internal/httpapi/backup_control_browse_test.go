@@ -87,6 +87,7 @@ type browseTest struct {
 	token     string
 	run       backupControlRun
 	recovered []map[string]any
+	granted   int
 	claim     backupControlRun
 	finished  map[string]any
 	// What a controller answers to the end of run 9.
@@ -145,6 +146,7 @@ func newBrowseTest(t *testing.T) *browseTest {
 		case "/v1/runs/8":
 			json.NewEncoder(w).Encode(backupControlRun{ID: 8, AgentID: "agent-foreign", Status: "uploaded", ProfileSnapshot: backupControlProfile{AgentID: "agent-foreign"}})
 		case "/v1/runs/7/browse-grant":
+			x.granted++
 			if x.grant != 200 {
 				http.Error(w, "x", x.grant)
 				return
@@ -178,7 +180,7 @@ func newBrowseTest(t *testing.T) *browseTest {
 				http.Error(w, "x", x.grant)
 				return
 			}
-			io.WriteString(w, `{"events":[{"at":"2026-01-01T00:00:00Z","level":"info","code":"claimed","message":"m","source":"controller"},{"at":"2026-01-01T00:00:00Z","level":"warning","code":"skipped_path","message":"/srv/SECRET","source":"agent"},{"at":"2026-01-01T00:00:00Z","level":"info","code":"hook_output","message":"SECRET","source":"agent"}],"truncated":true}`)
+			io.WriteString(w, `{"events":[{"at":"2026-01-01T00:00:00Z","level":"info","code":"claimed","message":"m","source":"controller"},{"at":"2026-01-01T00:00:00Z","level":"warning","code":"skipped_path","message":"/srv/SECRET","source":"agent"},{"at":"2026-01-01T00:00:00Z","level":"info","code":"database","message":"SECRET","source":"agent"},{"at":"2026-01-01T00:00:00Z","level":"info","code":"database_restore","message":"SECRET","source":"agent"},{"at":"2026-01-01T00:00:00Z","level":"info","code":"hook_output","message":"SECRET","source":"agent"}],"truncated":true}`)
 		case "/v1/storage":
 			if x.grant != 200 {
 				http.Error(w, "x", x.grant)

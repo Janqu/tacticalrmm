@@ -113,7 +113,7 @@ func TestBackupDatabasePostgres(t *testing.T) {
 	nc.Flush()
 	restore, manage := require("can_restore_backups"), require("can_manage_sites")
 	const device = "/sites/:site_id/agents/:agent_id/databases/"
-	x.app.Get(device, restore, x.s.backupDatabaseDiscover)
+	x.app.Get(device, restore, x.s.auditBackupControl("database-discover"), x.s.backupDatabaseDiscover)
 	x.app.Put(device, manage, restore, x.s.auditBackupControl("database-save"), x.s.backupDatabaseSetup("save"))
 	x.app.Post(device+"test/", manage, restore, x.s.auditBackupControl("database-test"), x.s.backupDatabaseSetup("test"))
 	x.app.Post(device+"remove/", manage, restore, x.s.auditBackupControl("database-remove"), x.s.backupDatabaseRemove)
@@ -185,6 +185,10 @@ func TestBackupDatabasePostgres(t *testing.T) {
 	x.p.Role.CanRunScripts = true
 	x.call("PUT", path, body, 200)
 	x.call("POST", path+"remove/", `{"source":"database://mysql/a"}`, 200)
+	var discovered int64
+	if x.db.Table("logs_auditlog").Where("message LIKE '%control database-discover' AND username='op' AND after_value->>'agent_id'='agent-new'").Count(&discovered); discovered == 0 {
+		t.Fatal("discovery not audited")
+	}
 	// Audited without any content; the database holds no password.
 	var audits, leaks int64
 	x.db.Table("logs_auditlog").Where("message LIKE '%database-%'").Count(&audits)
@@ -268,6 +272,25 @@ func TestBackupDatabaseRestoreApprovalPostgres(t *testing.T) {
 			t.Fatal(name, out)
 		}
 	}
+	// A device without the capability takes the marker for a folder.
+	task(nil)
+	for _, name := range []string{"database_sources", "secure_transport"} {
+		x.set(func() { x.caps[name] = false })
+		if out := x.claims(leaseA, false); strings.Contains(out, "rmm_database_restore") || strings.Contains(out, "restore_path") || !strings.Contains(out, "kann Datenbanken nicht") {
+			t.Fatal(out)
+		}
+		x.set(func() { delete(x.caps, name) })
+		x.claims(leaseA, false)
+		x.set(func() { x.caps[name] = true })
+	}
+	// Unknown: the claim is repeated, the run neither handed out nor ended.
+	bus := x.s.NATS
+	x.s.NATS = nil
+	x.set(func() { x.finished = nil })
+	if out := x.call("POST", "/claim/", `{"lease_token":"`+leaseA+`","recovery_jobs":true}`, 503); strings.Contains(out, "restore_path") || x.finished != nil {
+		t.Fatal(out)
+	}
+	x.s.NATS = bus
 	// Approved by digest, but without an instruction, and the other way round.
 	task(nil)
 	x.exec("UPDATE qdt_backup_database_restore SET agent_id='agent-new'")
@@ -291,10 +314,25 @@ func TestBackupDatabaseRestoreApprovalPostgres(t *testing.T) {
 	x.set(func() { x.finishReply = x.claim })
 	x.call("POST", "/runs/9/finish/", `{"lease_token":"`+leaseA+`","bytes_uploaded":0,"status":"restored","message":""}`, 200)
 	x.claims(leaseA, false)
+	// Who restored what over what; bound to the device, so that others do not read it.
+	var audited []struct{ Username, AgentID, Raw string }
+	x.db.Raw(`SELECT username,agent_id,after_value->>'details' AS raw FROM logs_auditlog WHERE message LIKE '%control database-restore' AND after_value->>'http_status'='202'`).Scan(&audited)
+	if len(audited) != 1 || audited[0].Username != "op" || audited[0].AgentID != "agent-one" {
+		t.Fatal(audited)
+	}
+	var details map[string]any
+	if err := json.Unmarshal([]byte(audited[0].Raw), &details); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]any{"source_run_id": 7.0, "run_id": 9.0, "engine": "mssql", "source": "database://mssql/a", "database": "Shop", "target": "database://mssql/a", "target_name": "Shop", "mode": "overwrite", "agent_id": "agent-one"} {
+		if details[name] != want {
+			t.Fatal(name, details)
+		}
+	}
 	var leaks int64
-	x.db.Raw(`SELECT count(*) FROM logs_auditlog l WHERE l::text LIKE '%Shop%'`).Scan(&leaks)
+	x.db.Raw(`SELECT count(*) FROM logs_auditlog l WHERE l::text LIKE '%Shop%' AND agent_id IS NULL`).Scan(&leaks)
 	if leaks != 0 {
-		t.Fatal("database named in the audit")
+		t.Fatal("database named for everybody")
 	}
 	// A crash before the run ID was stored: the claim takes order and instruction, once.
 	x.exec("UPDATE qdt_backup_database_restore SET run_id=NULL,finished_at=NULL")
@@ -386,6 +424,26 @@ func TestBackupControlPlanPostgresDatabases(t *testing.T) {
 	}
 	set(`{"instances":[{"source":"/etc","label":"x","ok":true}],"configured":[]}`)
 	f.apply(plan, "agent-1", "error")
+	var audits int64
+	if f.db.Table("logs_auditlog").Where("message LIKE '%control plan-apply' AND agent_id='agent-1' AND after_value->'details'->'database_auto_setup'->>0='database://mysql/a'").Count(&audits); audits == 0 {
+		t.Fatal("auto setup not audited")
+	}
+	// Managing sites alone sets up no access to databases.
+	seen := f.answer("agent-2", nil)
+	files := f.create(backupPlanFiles)
+	f.call("PUT", files+"members/agent-1/", "", 204)
+	f.call("PUT", plan+"members/agent-2/", "", 204)
+	f.p.Role.CanRestoreBackups = false
+	body := `{"name":"x","version":1,"settings":` + settings + `}`
+	for _, route := range [][3]string{{"POST", "/plans/", `{"name":"x","settings":` + settings + `}`}, {"PUT", files, body}, {"PUT", plan, body}, {"POST", plan + "members/agent-2/apply/", ""}, {"POST", plan + "members/agent-1/apply/", ""}} {
+		if out := f.call(route[0], route[1], route[2], 403); !strings.Contains(out, "restore_permission") {
+			t.Fatal(route, out)
+		}
+	}
+	if len(seen()) != 0 {
+		t.Fatal("device asked", seen())
+	}
+	f.call("PUT", plan, `{"name":"x","version":1,"settings":`+backupPlanFiles+`}`, 200) // away from it
 }
 
 func TestBackupDatabaseOwnName(t *testing.T) {

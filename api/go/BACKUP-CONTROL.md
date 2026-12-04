@@ -238,6 +238,11 @@ Fähigkeit `database_sources`. Der Controller bleibt unverändert.
 - Wiederherstellen: `can_restore_backups`. Der Auftrag liegt in
   `qdt_backup_database_restore`; der Controller sieht nur einen Markierungspfad. Der
   Agent erhält die Angaben ausschließlich vom RMM, gebunden an einen Lauf.
+  Beim Abholen muss der Agent `database_sources` melden; sonst lehnt das RMM den Lauf ab.
+  Antwortet das Gerät nicht, bleibt der Lauf offen und der Agent holt ihn erneut ab.
+- Schutzpläne für Datenbanken (Anlegen, Ändern, Anwenden): zusätzlich `can_restore_backups`.
+- Audit: Wiederherstellungen nennen Quell-Lauf, Datenbanksystem, Ziel, Datenbank und Art;
+  Datenbanknamen im Laufprotokoll sieht nur, wer `can_restore_backups` hat.
 - Standard ist eine Kopie unter neuem Namen. Überschreiben verlangt den eingegebenen
   Datenbanknamen und `"allow_restore": true` der Instanz in `databases.json`; nur ein
   lokaler Administrator kann das setzen. `false` verbietet jede Wiederherstellung.
@@ -253,6 +258,9 @@ brauchen `can_restore_backups` und werden mit Benutzer, Gerät und Punkt, aber o
 Objekt- oder Attributwerte protokolliert. Öffnen, Lesen, Ändern und Anleitungen verlangen
 den Domänennamen; der Agent prüft ihn. Eine Sitzung gehört dem Benutzer, der sie geöffnet
 hat; fremde Sitzungen beendet nur, wer `can_edit_core_settings` hat.
+Ohne `active_directory_objects` des Agenten lehnt das RMM alles außer Zustand, Anleitung
+und Schließen ab (`ad_objects_locked`), bevor es ein Lese-Token anfordert; der Zustand
+enthält dafür `objects_released`.
 Verzeichnisdaten werden durchgereicht und nicht gespeichert. Ein vorgeschalteter
 Proxy muss 110 Sekunden auf die Antwort warten. Die Quelle
 `image://windows/systemstate` wird abgelehnt, bis ein Agent `windows_system_state`

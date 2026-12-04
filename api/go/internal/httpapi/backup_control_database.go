@@ -28,7 +28,7 @@ var (
 func (s *Server) registerBackupControlDatabase(app *fiber.App, base string) {
 	restore, manage := require("can_restore_backups"), require("can_manage_sites")
 	device := base + "agents/:agent_id/databases/"
-	app.Get(device, s.authenticate, restore, s.backupDatabaseDiscover)
+	app.Get(device, s.authenticate, restore, s.auditBackupControl("database-discover"), s.backupDatabaseDiscover)
 	app.Put(device, s.authenticate, manage, restore, s.auditBackupControl("database-save"), s.backupDatabaseSetup("save"))
 	app.Post(device+"test/", s.authenticate, manage, restore, s.auditBackupControl("database-test"), s.backupDatabaseSetup("test"))
 	app.Post(device+"remove/", s.authenticate, manage, restore, s.auditBackupControl("database-remove"), s.backupDatabaseRemove)
@@ -264,6 +264,15 @@ func (s *Server) backupDatabaseRestore(c fiber.Ctx) error {
 		return err
 	}
 	defer client.client.CloseIdleConnections()
+	mode := "copy"
+	if task.Overwrite {
+		mode = "overwrite"
+	}
+	engine := backupDatabaseSource.FindStringSubmatch(task.Target)[1]
+	details := map[string]any{"source_run_id": source.ID, "source_agent_id": source.AgentID, "source": task.Source, "database": task.Database, "engine": engine,
+		"agent_id": input.AgentID, "target": task.Target, "target_name": task.TargetName, "mode": mode, "at": task.At, "safety_run": task.SafetyRun}
+	c.Locals("backup_control_details", details)
+	c.Locals("audit_agent_id", input.AgentID)
 	if err = s.backupDatabaseCaps(c, input.AgentID); err != nil {
 		return err
 	}
@@ -310,6 +319,7 @@ func (s *Server) backupDatabaseRestore(c fiber.Ctx) error {
 	if err = db.Exec("UPDATE qdt_backup_database_restore SET run_id=? WHERE id=? AND run_id IS NULL", result.ID, task.ID).Error; err != nil {
 		return fiber.NewError(503, "Wiederherstellung konnte nicht gespeichert werden.")
 	}
+	details["run_id"] = result.ID
 	return c.Status(202).JSON(result)
 }
 
@@ -347,6 +357,8 @@ func (s *Server) backupPlanDatabases(c fiber.Ctx, agent string, old []string) (p
 	if err = s.backupDatabaseCaps(c, agent); err != nil {
 		return nil, nil, err
 	}
+	c.Locals("backup_control_details", map[string]any{"database_auto_setup": "requested"})
+	c.Locals("audit_agent_id", agent)
 	raw, err := s.backupDatabaseCall(c, agent, "", 0, map[string]string{"operation": "auto"})
 	if err != nil {
 		return nil, nil, err
@@ -386,5 +398,6 @@ func (s *Server) backupPlanDatabases(c fiber.Ctx, agent string, old []string) (p
 		paths = append(paths, source)
 	}
 	slices.Sort(paths)
+	c.Locals("backup_control_details", map[string]any{"database_auto_setup": paths, "problems": len(problems)})
 	return paths, problems, nil
 }

@@ -12,7 +12,7 @@ import (
 
 func TestBackupControlADPostgres(t *testing.T) {
 	x := newBrowseTest(t)
-	x.caps["active_directory"], x.caps["active_directory_owner"] = true, true
+	x.caps["active_directory"], x.caps["active_directory_owner"], x.caps["active_directory_objects"] = true, true, true
 	// newBrowseTest answers the capabilities; this one everything else.
 	nc, err := nats.Connect(x.s.NATS.URL)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestBackupControlADPostgres(t *testing.T) {
 	const agent = "/sites/11/agents/agent-new/ad/"
 	const point = "/sites/11/agents/agent-new/runs/7/ad/"
 	x.set(func() { x.reply = map[string]any{"status": map[string]any{"is_dc": true, "domain": "example.test"}} })
-	if got := x.call("GET", agent, "", 200); !strings.Contains(got, `"domain":"example.test"`) {
+	if got := x.call("GET", agent, "", 200); !strings.Contains(got, `"domain":"example.test"`) || !strings.Contains(got, `"objects_released":true`) {
 		t.Fatal(got)
 	}
 	if p := x.sent[0]["payload"].(map[string]any); p["operation"] != "status" {
@@ -106,6 +106,38 @@ func TestBackupControlADPostgres(t *testing.T) {
 	if len(x.sent) != before {
 		t.Fatal("device asked")
 	}
+	// Locked, or an agent that does not say: no grant, no token, nothing to the device.
+	for _, flag := range []any{false, nil, "true"} {
+		x.set(func() {
+			x.caps["active_directory_objects"], x.granted = flag, 0
+			x.reply = map[string]any{"status": map[string]any{"is_dc": true}, "objects_released": true}
+		})
+		if flag == nil {
+			x.set(func() { delete(x.caps, "active_directory_objects") })
+		}
+		asked := len(x.sent)
+		for _, name := range []string{"list", "search", "compare", "gpos", "gpo-export", "apply"} {
+			body := `{"session":"s","confirm":"example.test"}`
+			if name == "apply" {
+				body = `{"session":"s","confirm":"example.test","action":"reanimate"}`
+			}
+			if got := x.call("POST", point+name+"/", body, 409); !strings.Contains(got, "ad_objects_locked") || !strings.Contains(got, "noch nicht freigegeben") {
+				t.Fatal(name, got)
+			}
+		}
+		if got := x.call("POST", open, body("online"), 409); !strings.Contains(got, "ad_objects_locked") {
+			t.Fatal(got)
+		}
+		if x.granted != 0 || len(x.sent) != asked {
+			t.Fatal("grant issued or device asked", x.granted)
+		}
+		if got := x.call("GET", agent, "", 200); !strings.Contains(got, `"objects_released":false`) {
+			t.Fatal(got)
+		}
+		x.call("POST", agent+"guide/", `{"kind":"rebuild","confirm":"example.test"}`, 200)
+		x.call("POST", agent+"close/", `{}`, 200)
+	}
+	x.set(func() { x.caps["active_directory_objects"] = true })
 	x.set(func() { x.reply = map[string]any{"error": "Ungültige Objektkennung."} })
 	if got := x.call("POST", point+"compare/", `{"session":"s","guid":"g","confirm":"x"}`, 409); !strings.Contains(got, "Ungültige Objektkennung.") {
 		t.Fatal(got)

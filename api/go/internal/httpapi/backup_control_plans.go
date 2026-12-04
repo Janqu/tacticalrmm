@@ -209,8 +209,20 @@ func backupPlanInput(c fiber.Ctx) (input backupControlPlanInput, raw string, err
 	if err = input.Settings.normalize(); err != nil {
 		return
 	}
+	if err = backupPlanDatabaseRight(c, input.Settings); err != nil {
+		return
+	}
 	document, err := json.Marshal(input.Settings)
 	return input, string(document), err
+}
+
+// backupPlanDatabaseRight: such a plan sets up access to databases on its devices, which
+// needs the same rights as doing so for one device.
+func backupPlanDatabaseRight(c fiber.Ctx, set backupControlPlanSettings) error {
+	if set.SourceKind == "databases" && !principal(c).Can("can_restore_backups") {
+		return backupControlProblem(403, "restore_permission", "Pläne für Datenbanken benötigen zusätzlich das Recht zum Wiederherstellen von Backups.")
+	}
+	return nil
 }
 
 func (s *Server) backupControlPlanCreate(c fiber.Ctx) error {

@@ -24,9 +24,10 @@ type backupControlEvent struct {
 	Source  string    `json:"source"`
 }
 
-// backupControlLogPrivate marks events with paths of the customer's data or script output.
+// backupControlLogPrivate marks events with paths or databases of the customer, or script
+// output. Reading databases of a device needs the same right.
 func backupControlLogPrivate(code string) bool {
-	return strings.HasSuffix(code, "_path") || code == "hook_output"
+	return strings.HasSuffix(code, "_path") || strings.HasPrefix(code, "database") || code == "hook_output"
 }
 
 func (s *Server) backupControlRunLog(c fiber.Ctx) error {

@@ -237,6 +237,7 @@ func backupControlHooksMayNotMove(db *gorm.DB, site int64, profile string) error
 const (
 	backupControlUnordered = "Vom RMM abgelehnt: Dieser Auftrag wurde nicht im RMM erteilt oder stammt aus der Zeit vor dessen Aktualisierung. Bitte im RMM neu starten."
 	backupControlChanged   = "Vom RMM abgelehnt: Quellen, Filter, Ziel oder Gerät weichen von den im RMM gespeicherten Einstellungen ab. Profil im RMM prüfen und neu speichern."
+	backupControlTooOld    = "Vom RMM abgelehnt: Der Agent kann Datenbanken nicht wiederherstellen. Bitte zuerst aktualisieren."
 	backupControlUnknown   = "Vom RMM abgelehnt: Für dieses Gerät sind Skripte eingerichtet, das Profil ist im RMM aber nicht bekannt. Profil im RMM prüfen und neu speichern."
 	backupControlForeign   = "Vom RMM abgelehnt: Die Skripte dieses Profils gehören zu einer anderen Controller-Verbindung oder einem anderen Gerät. Skripte neu speichern."
 	backupControlRepeated  = "Vom RMM abgelehnt: Die Skripte dieses Laufs wurden bereits ausgegeben."

@@ -184,6 +184,13 @@ func (s *Server) backupControlAgentCallback(c fiber.Ctx) error {
 		}
 		var restore *backupDatabaseInstruction
 		if reason == "" && run.Task != nil && backupDatabaseMarker.MatchString(run.Task.RestorePath) {
+			// Any other agent takes the marker for a folder. A device that does not
+			// answer claims again under the same lease.
+			if err = s.backupDatabaseCaps(c, agent.AgentID); backupPlanStatus(err) == 409 {
+				return s.backupControlRefuse(c.Context(), client, run, agent.AgentID, lease, backupControlTooOld)
+			} else if err != nil {
+				return err
+			}
 			if restore, err = backupDatabaseClaim(s.attachmentDB(c), agent.SiteID, agent.AgentID, run); err != nil {
 				return fiber.NewError(503, "Auftragsprüfung nicht verfügbar.")
 			}
