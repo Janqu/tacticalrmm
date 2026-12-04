@@ -74,7 +74,7 @@ func (s *Server) dashboardInfo(c fiber.Ctx) error {
 	}
 	core := map[string]any{}
 	if err := db.Table("core_coresettings").Select("ai_provider", "block_local_user_logon", "sso_enabled", "date_format",
-		"open_ai_token", "open_ai_model", "minimax_token", "minimax_model").Order("id").Take(&core).Error; err != nil {
+		"open_ai_token", "open_ai_model", "minimax_token", "minimax_model", "hetzner_token", "hetzner_model").Order("id").Take(&core).Error; err != nil {
 		return err
 	}
 	result := map[string]any{}

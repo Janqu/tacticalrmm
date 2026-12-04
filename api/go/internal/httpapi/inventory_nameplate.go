@@ -97,13 +97,18 @@ func nameplateCompletion(ctx context.Context, client *http.Client, core map[stri
 	endpoint, label, prefix := "https://api.openai.com/v1/chat/completions", "Open AI", "open_ai"
 	if core["ai_provider"] == "minimax" {
 		endpoint, label, prefix = "https://api.minimax.io/v1/chat/completions", "MiniMax", "minimax"
+	} else if core["ai_provider"] == "hetzner" {
+		endpoint, label, prefix = aiProviderURLs["hetzner"], "Hetzner AI", "hetzner"
 	}
 	token := checkResultText(core[prefix+"_token"])
 	fail := func(message string) (map[string]any, error) { return nil, fiber.NewError(500, message) }
 	if token == "" {
 		return fail(label + " API key not configured (Global Settings > Open AI).")
 	}
-	payload := map[string]any{"model": core[prefix+"_model"], "temperature": 0.1, "max_tokens": 1000, "n": 1, "stop": nil, "messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": nameplatePrompt}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(data), "detail": "high"}}}}}}
+	payload := map[string]any{"model": core[prefix+"_model"], "temperature": 0.1, "max_tokens": 1000, "n": 1, "messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": nameplatePrompt}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(data), "detail": "high"}}}}}}
+	if prefix != "hetzner" { // some OpenAI-compatible servers reject a null "stop"
+		payload["stop"] = nil
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

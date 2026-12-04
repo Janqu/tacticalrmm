@@ -95,7 +95,7 @@ func TestDashboardProjectionPostgres(t *testing.T) {
 		`CREATE TABLE accounts_user (id bigint PRIMARY KEY, dark_mode bool, show_community_scripts bool, default_agent_tbl_tab text, client_tree_sort text, client_tree_splitter integer, loading_bar_color text, clear_search_when_switching bool, date_format text, dash_info_color text, dash_positive_color text, dash_negative_color text, dash_warning_color text, agent_dblclick_action text, url_action_id bigint, password text)`,
 		`INSERT INTO accounts_user(id,dark_mode,client_tree_splitter,url_action_id,password) VALUES(9,true,30,42,'must-not-be-returned')`,
 		`ALTER TABLE core_coresettings ADD COLUMN ai_provider text, ADD COLUMN block_local_user_logon bool, ADD COLUMN sso_enabled bool, ADD COLUMN date_format text, ADD COLUMN smtp_password text`,
-		`ALTER TABLE core_coresettings ADD COLUMN open_ai_token text, ADD COLUMN open_ai_model text, ADD COLUMN minimax_token text, ADD COLUMN minimax_model text`,
+		`ALTER TABLE core_coresettings ADD COLUMN open_ai_token text, ADD COLUMN open_ai_model text, ADD COLUMN minimax_token text, ADD COLUMN minimax_model text, ADD COLUMN hetzner_token text, ADD COLUMN hetzner_model text`,
 		`UPDATE core_coresettings SET ai_provider='test',block_local_user_logon=false,sso_enabled=true,date_format='yyyy-MM-dd',smtp_password='must-not-be-returned'`,
 		`UPDATE core_coresettings SET open_ai_token='test-token-must-not-be-returned',open_ai_model='test-model'`,
 		`CREATE TABLE core_codesigntoken (id bigint,token text)`,
@@ -143,7 +143,7 @@ func TestDashboardProjectionPostgres(t *testing.T) {
 	if allowed.StatusCode != 200 || got["open_ai_integration_enabled"] != true {
 		t.Fatalf("script editor did not receive the AI capability: %d", allowed.StatusCode)
 	}
-	for _, key := range []string{"password", "smtp_password", "open_ai_token", "minimax_token"} {
+	for _, key := range []string{"password", "smtp_password", "open_ai_token", "minimax_token", "hetzner_token"} {
 		if _, exists := got[key]; exists {
 			t.Fatalf("unexpected secret field %s", key)
 		}

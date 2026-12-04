@@ -63,6 +63,8 @@ func run(logger *slog.Logger) error {
 	defer stop()
 	attachments := &httpapi.Server{DB: db, Logger: logger, Scanner: scanner, Attachments: store}
 	go func() { _ = attachments.RunAttachmentScanner(ctx) }()
+	// Automatic AI analysis of new tickets; idle unless switched on in the KI-Assistent settings.
+	go func() { _ = (&httpapi.Server{DB: db, Logger: logger}).RunTicketAIAuto(ctx) }()
 	if config.Graph != nil || config.Settings != nil {
 		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: config}
 		go func() { _ = worker.RunServiceDeskMail(ctx) }()

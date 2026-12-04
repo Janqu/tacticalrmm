@@ -23,6 +23,9 @@ type aiNativeChat interface {
 type aiOpenAITools struct{ url, token, model string }
 
 func newAIOpenAITools(core map[string]any) *aiOpenAITools {
+	if core["ai_provider"] == "hetzner" { // never send Hetzner chats to OpenAI; use the plain Hetzner path
+		return nil
+	}
 	token, _ := core["open_ai_token"].(string)
 	if strings.TrimSpace(token) == "" {
 		return nil

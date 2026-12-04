@@ -18,8 +18,8 @@ const coreSettingsTable = "core_coresettings"
 
 // Secrets are masked in responses (tokens) and redacted in audit entries (all).
 var (
-	maskedTokenFields = []string{"open_ai_token", "minimax_token"}
-	coreSecretFields  = []string{"open_ai_token", "minimax_token", "twilio_auth_token", "twilio_account_sid", "smtp_host_password", "mesh_token"}
+	maskedTokenFields = []string{"open_ai_token", "minimax_token", "hetzner_token"}
+	coreSecretFields  = []string{"open_ai_token", "minimax_token", "hetzner_token", "twilio_auth_token", "twilio_account_sid", "smtp_host_password", "mesh_token"}
 	coreArrayColumns  = map[string]bool{"email_alert_recipients": true, "sms_alert_recipients": true}
 )
 
@@ -173,8 +173,9 @@ func coreParsers(tx *gorm.DB) map[string]parser {
 		"alert_template": relatedSpec(tx, "alerts_alerttemplate"),
 		"date_format":    charSpec(30, false, true),
 		"open_ai_token":  nullChar, "open_ai_model": blankChar,
-		"ai_provider":   choiceSpec("openai", "minimax"),
+		"ai_provider":   choiceSpec("openai", "minimax", "hetzner"),
 		"minimax_token": nullChar, "minimax_model": blankChar,
+		"hetzner_token": nullChar, "hetzner_model": blankChar,
 		"enable_server_scripts": boolSpec, "enable_server_webterminal": boolSpec, "ai_chat_enabled": boolSpec,
 		"notify_on_info_alerts": boolSpec, "notify_on_warning_alerts": boolSpec,
 		"block_local_user_logon": boolSpec, "sso_enabled": boolSpec,
@@ -309,6 +310,7 @@ func (s *Server) coreRoutes(app *fiber.App) {
 	rm := []string{fiber.MethodGet, fiber.MethodHead}
 	app.Add(rm, "/core/settings/", s.authenticate, requireRead("can_view_core_settings", "can_edit_core_settings"), s.getCoreSettings)
 	app.Put("/core/settings/", s.authenticate, require("can_edit_core_settings"), s.updateCoreSettings)
+	app.Get("/core/ai/models/", s.authenticate, require("can_edit_core_settings"), s.aiModels)
 	// URLActionPerms: GET (and PATCH) need can_run_urlactions, others the core-settings edit permission.
 	app.Add(rm, "/core/urlaction/", s.authenticate, requireRead("can_run_urlactions", "can_edit_core_settings"), urlActionModel.list(s))
 	app.Post("/core/urlaction/", s.authenticate, require("can_edit_core_settings"), urlActionModel.create(s))

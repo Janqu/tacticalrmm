@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type aiDraftMessage struct {
 var aiProviderURLs = map[string]string{
 	"openai":  "https://api.openai.com/v1/chat/completions",
 	"minimax": "https://api.minimax.io/v1/chat/completions",
+	"hetzner": "https://inference.hetzner.com/v1/chat/completions",
 }
 
 var aiHTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -38,8 +40,11 @@ type aiProvider struct{ id, url, token, model, label string }
 
 func aiProviderFrom(core map[string]any) aiProvider {
 	text := func(key string) string { v, _ := core[key].(string); return v }
-	if core["ai_provider"] == "minimax" {
+	switch core["ai_provider"] {
+	case "minimax":
 		return aiProvider{"minimax", aiProviderURLs["minimax"], text("minimax_token"), text("minimax_model"), "MiniMax"}
+	case "hetzner":
+		return aiProvider{"hetzner", aiProviderURLs["hetzner"], text("hetzner_token"), text("hetzner_model"), "Hetzner AI"}
 	}
 	return aiProvider{"openai", aiProviderURLs["openai"], text("open_ai_token"), text("open_ai_model"), "Open AI"}
 }
@@ -56,10 +61,25 @@ func (p aiProvider) redact(text string) string {
 	return strings.ReplaceAll(text, p.token, "[redacted]")
 }
 
+// chatBody adds the legacy "n" and "stop" fields. Hetzner gets neither a null
+// "stop" (some OpenAI-compatible servers reject it) nor any other null field.
+func (p aiProvider) chatBody(body map[string]any) map[string]any {
+	body["n"] = 1
+	if p.id != "hetzner" {
+		body["stop"] = nil
+	}
+	return body
+}
+
 // post sends one OpenAI-compatible chat completion request. err is only a
 // transport failure; its text never contains the key or request body.
 func (p aiProvider) post(ctx context.Context, messages any, temperature float64, timeout time.Duration) (int, []byte, error) {
-	raw, err := json.Marshal(map[string]any{"messages": messages, "model": p.model, "temperature": temperature, "max_tokens": 4000, "n": 1, "stop": nil})
+	return p.postWith(ctx, messages, temperature, timeout, 4000)
+}
+
+// postWith is post with a smaller completion budget for short structured answers.
+func (p aiProvider) postWith(ctx context.Context, messages any, temperature float64, timeout time.Duration, maxTokens int) (int, []byte, error) {
+	raw, err := json.Marshal(p.chatBody(map[string]any{"messages": messages, "model": p.model, "temperature": temperature, "max_tokens": maxTokens}))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -88,6 +108,69 @@ func (p aiProvider) post(ctx context.Context, messages any, temperature float64,
 
 func (s *Server) registerAIOpenAI(app *fiber.App) {
 	app.All("/core/openai/generate/", s.tokenAuthentication, s.openAICodeCompletion)
+}
+
+// aiModelsLimit bounds the model list passed to the UI.
+const aiModelsLimit = 500
+
+// hetznerModels asks the Hetzner endpoint (GET {base}/models) for the model ids
+// available to the stored key. The key is never part of an error.
+func hetznerModels(ctx context.Context, p aiProvider) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(p.url, "/chat/completions")+"/models", nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid provider request")
+	}
+	req.Header.Set("Authorization", "Bearer "+p.token)
+	resp, err := aiHTTPClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("request timed out")
+		}
+		return nil, fmt.Errorf("connection failed")
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("response could not be read")
+	}
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return nil, fmt.Errorf("API key rejected (HTTP %d)", resp.StatusCode)
+	}
+	var reply struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || json.Unmarshal(body, &reply) != nil {
+		return nil, fmt.Errorf("unexpected response (HTTP %d)", resp.StatusCode)
+	}
+	models := []string{}
+	for _, m := range reply.Data {
+		if m.ID != "" && len(models) < aiModelsLimit {
+			models = append(models, m.ID)
+		}
+	}
+	slices.Sort(models)
+	return models, nil
+}
+
+// aiModels lists models of the saved Hetzner key (staff with core settings edit permission).
+func (s *Server) aiModels(c fiber.Ctx) error {
+	core, err := readCore(s.DB.WithContext(c.Context()), false)
+	if err != nil {
+		return err
+	}
+	p := aiProviderFrom(map[string]any{"ai_provider": "hetzner", "hetzner_token": core["hetzner_token"]})
+	if strings.TrimSpace(p.token) == "" {
+		return c.Status(400).JSON(p.missingKey())
+	}
+	models, err := hetznerModels(c.Context(), p)
+	if err != nil {
+		return c.Status(400).JSON(p.label + " model list failed: " + p.redact(err.Error()))
+	}
+	return c.JSON(models)
 }
 
 func aiDraftAllowed(p *accounts.Principal) bool {

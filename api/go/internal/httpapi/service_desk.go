@@ -91,6 +91,7 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceRecurrences(app)
 	s.registerServiceReports(app)
 	s.registerServiceTicketPlus(app)
+	s.registerServiceTicketAI(app)
 	base := "/service_desk/:kind/"
 	app.Get("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
 	app.Put("/service_desk/saved-views/", s.authenticate, ticketReadPermission, s.serviceSavedViews)
