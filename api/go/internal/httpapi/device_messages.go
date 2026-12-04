@@ -134,7 +134,8 @@ func (s *Server) deviceMessageList(c fiber.Ctx) error {
 	if err := s.DB.WithContext(c.Context()).Where("agent_id=?", agent.ID).Order("created_at DESC, id DESC").Limit(100).Find(&results).Error; err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"results": results})
+	// can_send lets the web app offer the send dialog only to those who may use it.
+	return c.JSON(fiber.Map{"results": results, "can_send": principal(c).Can("can_run_scripts")})
 }
 
 type deviceMessageInput struct {

@@ -251,8 +251,12 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 	}
 
 	// Staff lists: viewers may read, other customers may not.
-	if !strings.Contains(string(call("GET", "/staff/agents/"+agentIDs["pc1"]+"/messages/", "", "viewer", "", 200)), "Wartung") {
-		t.Fatal("viewer cannot list sent messages")
+	listed := string(call("GET", "/staff/agents/"+agentIDs["pc1"]+"/messages/", "", "viewer", "", 200))
+	if !strings.Contains(listed, "Wartung") || !strings.Contains(listed, `"can_send":false`) {
+		t.Fatalf("viewer list: %s", listed)
+	}
+	if !strings.Contains(string(call("GET", "/staff/agents/"+agentIDs["pc1"]+"/messages/", "", "tech", "", 200)), `"can_send":true`) {
+		t.Fatal("technician not offered sending")
 	}
 	call("GET", "/staff/agents/"+agentIDs["pc1"]+"/messages/", "", "outsider", "", 403)
 
