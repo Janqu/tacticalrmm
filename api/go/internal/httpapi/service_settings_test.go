@@ -131,6 +131,52 @@ func TestServiceSettingsIMAPAlternative(t *testing.T) {
 	}
 }
 
+func TestServiceSettingsMultipleIMAPInboxes(t *testing.T) {
+	store, err := newServiceDeskSettings(filepath.Join(t.TempDir(), "settings"), ServiceDeskConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imapFor := func(user, password string) serviceIMAPInput {
+		return serviceIMAPInput{Host: "imap.example.test", Port: 993, Username: user, Password: password, SMTPHost: "smtp.example.test", SMTPPort: 587, SMTPUsername: user, SMTPPassword: password}
+	}
+	main := imapFor("support@example.test", "main-secret")
+	input := serviceDeskSettingsInput{MailEnabled: true, MailProvider: "imap", Mailbox: "support@example.test", IMAP: &main, Inboxes: []string{"tech@example.test"}}
+	if store.save(input) == nil {
+		t.Fatal("IMAP inbox without credentials accepted")
+	}
+	input.IMAPInboxes = []serviceIMAPInboxInput{{Mailbox: " TECH@example.test ", serviceIMAPInput: imapFor("tech@example.test", "tech-secret")}}
+	if err := store.save(input); err != nil {
+		t.Fatal(err)
+	}
+	doc, cfg, err := store.current()
+	if err != nil || len(cfg.Inboxes) != 1 || cfg.Inboxes[0].IMAP == nil || cfg.Inboxes[0].Config.Mailbox != "tech@example.test" || cfg.Inboxes[0].IMAP.Password != "tech-secret" || cfg.Graph.IMAP.Password != "main-secret" {
+		t.Fatalf("additional IMAP inbox not configured: %v", err)
+	}
+	// Empty passwords keep the stored ones, per inbox.
+	input.ExpectedVersion = doc.Version
+	input.IMAPInboxes[0].Password, input.IMAPInboxes[0].SMTPPassword = "", ""
+	if err := store.save(input); err != nil {
+		t.Fatal(err)
+	}
+	// Saves from other settings pages send no imap_inboxes and must keep them.
+	doc, _, _ = store.current()
+	if err := store.save(serviceDeskSettingsInput{MailEnabled: true, Mailbox: doc.Mailbox, Inboxes: doc.Inboxes, ExpectedVersion: doc.Version}); err != nil {
+		t.Fatal(err)
+	}
+	doc, cfg, _ = store.current()
+	if len(cfg.Inboxes) != 1 || cfg.Inboxes[0].IMAP.Password != "tech-secret" || cfg.Inboxes[0].IMAP.SMTPPassword != "tech-secret" {
+		t.Fatal("IMAP inbox secrets were not retained")
+	}
+	// Removing the inbox drops its stored credentials.
+	if err := store.save(serviceDeskSettingsInput{MailEnabled: true, MailProvider: "imap", Mailbox: doc.Mailbox, Inboxes: []string{}, IMAPInboxes: []serviceIMAPInboxInput{}, ExpectedVersion: doc.Version}); err != nil {
+		t.Fatal(err)
+	}
+	doc, cfg, _ = store.current()
+	if len(cfg.Inboxes) != 0 || len(doc.IMAPInboxes) != 0 {
+		t.Fatal("removed IMAP inbox kept its credentials")
+	}
+}
+
 func TestServiceSettingsValidationAndConcurrentEditors(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "settings")
 	a, err := newServiceDeskSettings(dir, ServiceDeskConfig{})
