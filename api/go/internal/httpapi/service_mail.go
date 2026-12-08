@@ -100,12 +100,18 @@ func (s *Server) serviceMailAction(c fiber.Ctx) error {
 	if strings.HasSuffix(c.Path(), "/check/") {
 		inbox, err := graph.CheckInbox(ctx)
 		if err != nil {
+			if s.Logger != nil {
+				s.Logger.Warn("Service-desk mailbox check failed", "mailbox", graph.Config.Mailbox, "error", err)
+			}
 			return fiber.NewError(502, "Verbindung fehlgeschlagen. Mail-Zugang und Postfachberechtigungen prüfen.")
 		}
 		return c.JSON(fiber.Map{"mailbox": graph.Config.Mailbox, "inbox": inbox, "message": "Posteingang erreichbar. Es wurden keine E-Mails importiert oder versendet."})
 	}
 	worker := &Server{DB: s.DB, Logger: s.Logger, ServiceDesk: ServiceDeskConfig{Graph: graph, Inboxes: config.incomingGraphs(), PortalURL: config.PortalURL}}
 	if err := worker.syncServiceMail(ctx); err != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("Service-desk manual sync failed", "mailbox", graph.Config.Mailbox, "error", err)
+		}
 		return fiber.NewError(502, "Abruf fehlgeschlagen. Der bisherige Abrufstand bleibt erhalten.")
 	}
 	latest, err := s.serviceDeskConfig()
@@ -220,23 +226,23 @@ func (s *Server) RunServiceDeskMail(ctx context.Context) error {
 					break
 				}
 				incoming := &Server{DB: s.DB, Logger: s.Logger, ServiceDesk: ServiceDeskConfig{Graph: graph, Inboxes: config.incomingGraphs()}}
-				if err := incoming.syncServiceMail(ctx); err == nil {
+				if err := incoming.syncServiceMail(ctx); err != nil && s.Logger != nil {
+					s.Logger.Warn("Additional service-desk inbox sync failed; checkpoint retained", "mailbox", graph.Config.Mailbox, "error", err)
+				} else if err == nil {
 					latest, configErr := s.serviceDeskConfig()
 					if configErr == nil && latest.Graph == config.Graph {
 						_ = incoming.importServiceMail(ctx)
 					}
-				} else if s.Logger != nil {
-					s.Logger.Warn("Additional service-desk inbox sync failed; checkpoint retained")
 				}
 			}
 			worker := &Server{DB: s.DB, Logger: s.Logger, ServiceDesk: config}
 			if err := worker.syncServiceMail(ctx); err != nil && ctx.Err() == nil && s.Logger != nil {
-				s.Logger.Warn("Service-desk mailbox sync failed; checkpoint retained")
+				s.Logger.Warn("Service-desk mailbox sync failed; checkpoint retained", "mailbox", config.Graph.Config.Mailbox, "error", err)
 			}
 			latest, configErr := s.serviceDeskConfig()
 			if configErr == nil && latest.Graph == config.Graph {
 				if err := worker.importServiceMail(ctx); err != nil && ctx.Err() == nil && s.Logger != nil {
-					s.Logger.Warn("Service-desk inbound import failed")
+					s.Logger.Warn("Service-desk inbound import failed", "mailbox", config.Graph.Config.Mailbox, "error", err)
 				}
 				for i := 0; i < 50; i++ {
 					latest, err := s.serviceDeskConfig()
