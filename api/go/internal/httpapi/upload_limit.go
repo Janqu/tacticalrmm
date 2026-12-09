@@ -30,11 +30,17 @@ func inventoryLargeUpload(method, path string) bool {
 	if method == "POST" && path == "/qdt_inventory/extract-nameplate/" {
 		return true
 	}
-	if method != "POST" || !strings.HasPrefix(path, "/qdt_inventory/assets/") || !strings.HasSuffix(path, "/attachments/") {
+	if method != "POST" {
 		return false
 	}
-	id := strings.TrimSuffix(strings.TrimPrefix(path, "/qdt_inventory/assets/"), "/attachments/")
-	if id == "" {
+	// Asset attachments and floorplan background previews both accept up to 10 MiB.
+	id, ok := strings.CutPrefix(path, "/qdt_inventory/assets/")
+	if ok {
+		id, ok = strings.CutSuffix(id, "/attachments/")
+	} else if id, ok = strings.CutPrefix(path, "/qdt_inventory/plans/"); ok {
+		id, ok = strings.CutSuffix(id, "/backgrounds/")
+	}
+	if !ok || id == "" {
 		return false
 	}
 	for _, c := range id {
