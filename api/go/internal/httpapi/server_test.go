@@ -46,7 +46,7 @@ func TestPublicAndUnauthenticatedRequests(t *testing.T) {
 func TestCheckResultBodyLimit(t *testing.T) {
 	app := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	for _, tc := range []struct {
-		path string
+		path         string
 		size, status int
 	}{{"/api/v3/checkrunner/", 13 << 20, 401}, {"/api/v3/checkrunner/", (16 << 20) + 1, 413}, {"/core/customfields/", 5 << 20, 413}} {
 		request := httptest.NewRequest("PATCH", tc.path, strings.NewReader(strings.Repeat(" ", tc.size)))

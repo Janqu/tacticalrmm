@@ -82,6 +82,7 @@ type inventoryFloorplan struct {
 	ExpectedVersion   int64                `json:"expected_version,omitempty" gorm:"-"`
 	BackgroundID      *int64               `json:"background_id"`
 	BackgroundOpacity float64              `json:"background_opacity"`
+	CustomerShared    bool                 `json:"customer_shared"`
 }
 
 func (s *Server) registerInventoryFloorplans(app *fiber.App) {
@@ -105,15 +106,20 @@ func (s *Server) inventoryFloorplans(c fiber.Ctx) error {
 		return fiber.NewError(400, "A positive site ID is required.")
 	}
 	plans := []inventoryFloorplan{}
-	if err := visibleFloorplans(s.DB.WithContext(c.Context()), c).Select("id, site_id, name, building, width, height, version, updated_at").Where("site_id=?", site).Order("building, name, id").Find(&plans).Error; err != nil {
+	if err := visibleFloorplans(s.DB.WithContext(c.Context()), c).Select("id, site_id, name, building, width, height, version, updated_at, customer_shared").Where("site_id=?", site).Order("building, name, id").Find(&plans).Error; err != nil {
 		return err
 	}
 	return c.JSON(plans)
 }
 
 func loadFloorplan(db *gorm.DB, c fiber.Ctx, id int64, lock bool) (inventoryFloorplan, error) {
+	return loadScopedFloorplan(db, visibleFloorplans(db, c), inventoryVisibleAssets(db, c), id, lock)
+}
+
+// loadScopedFloorplan returns a plan from plans with only the placements of assets in scope.
+func loadScopedFloorplan(db, plans, assets *gorm.DB, id int64, lock bool) (inventoryFloorplan, error) {
 	var plan inventoryFloorplan
-	q := visibleFloorplans(db, c).Where("id=?", id)
+	q := plans.Where("id=?", id)
 	if lock {
 		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -124,8 +130,7 @@ func loadFloorplan(db *gorm.DB, c fiber.Ctx, id int64, lock bool) (inventoryFloo
 		return plan, err
 	}
 	plan.Placements = []floorplanPlacement{}
-	assets := inventoryVisibleAssets(db, c).Where("a.site_id=?", plan.Site).Select("a.id")
-	err := db.Table("go_inventory_placement").Where("plan_id=? AND asset_id IN (?)", id, assets).Order("asset_id").Find(&plan.Placements).Error
+	err := db.Table("go_inventory_placement").Where("plan_id=? AND asset_id IN (?)", id, assets.Where("a.site_id=?", plan.Site).Select("a.id")).Order("asset_id").Find(&plan.Placements).Error
 	return plan, err
 }
 
@@ -248,8 +253,8 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 			if input.Site != old.Site {
 				return fiber.NewError(400, "A plan cannot be moved to another site.")
 			}
-			if input.ExpectedVersion != old.Version {
-				return fiber.NewError(409, "Der Plan wurde geändert. Bitte neu laden.")
+			if err := checkFloorplanEdit(tx, old, input.ExpectedVersion); err != nil {
+				return err
 			}
 			if old.BackgroundID != nil && len(fields["background_id"]) == 0 {
 				return fiber.NewError(409, "Der Plan enthält eine Vorlage. Bitte den aktuellen Editor laden.")
@@ -257,15 +262,12 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 			if len(old.Racks) > 0 && (len(fields["racks"]) == 0 || string(fields["racks"]) == "null") {
 				return fiber.NewError(409, "Der Plan enthält Racks. Bitte die aktuelle Editor-Version laden, bevor Sie speichern.")
 			}
-			var placed int64
-			if err := tx.Table("go_inventory_placement").Where("plan_id=?", id).Count(&placed).Error; err != nil {
-				return err
-			}
-			if placed != int64(len(old.Placements)) {
-				return fiber.NewError(409, "Der Plan enthält nicht mehr zugängliche Geräte. Ein Administrator muss die Zuordnungen prüfen.")
+			// Editors predating customer sharing must not silently revoke it.
+			if len(fields["customer_shared"]) == 0 {
+				input.CustomerShared = old.CustomerShared
 			}
 			version = old.Version + 1
-			before = map[string]any{"id": old.ID, "name": old.Name, "building": old.Building, "width": old.Width, "height": old.Height, "rooms": old.Rooms, "racks": old.Racks, "placements": old.Placements, "version": old.Version, "background_id": old.BackgroundID, "background_opacity": old.BackgroundOpacity}
+			before = floorplanAuditValue(old)
 		}
 		var site struct{ ID int64 }
 		scope := clientSiteScope(tx.Table("clients_site x"), c, false, false).Select("x.id")
@@ -275,19 +277,8 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 			}
 			return err
 		}
-		// Lock assets in ID order so site moves cannot race ownership validation.
-		ids := make([]int64, 0, len(input.Placements))
-		for _, p := range input.Placements {
-			ids = append(ids, p.AssetID)
-		}
-		if len(ids) > 0 {
-			var found []struct{ ID int64 }
-			if err := inventoryVisibleAssets(tx, c).Where("a.site_id=? AND a.id IN (?)", input.Site, ids).Select("a.id").Order("a.id").Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "a"}}).Find(&found).Error; err != nil {
-				return err
-			}
-			if len(found) != len(ids) {
-				return fiber.NewError(400, "All devices must belong to this site and be visible.")
-			}
+		if err := lockFloorplanAssets(inventoryVisibleAssets(tx, c), input); err != nil {
+			return err
 		}
 		input.ID, input.Version, input.UpdatedAt = id, version, time.Now().UTC()
 		if input.BackgroundID != nil {
@@ -304,46 +295,104 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 				return err
 			}
 			id = input.ID
-		} else {
-			raw, err := json.Marshal(input.Rooms)
-			if err != nil {
+			if err := replaceFloorplanPlacements(tx, &input); err != nil {
 				return err
 			}
-			racks, err := json.Marshal(input.Racks)
-			if err != nil {
-				return err
-			}
-			if err := tx.Table("go_inventory_floorplan").Where("id=?", id).Updates(map[string]any{"name": input.Name, "building": input.Building, "width": input.Width, "height": input.Height, "rooms": string(raw), "racks": string(racks), "version": version, "updated_at": input.UpdatedAt, "background_id": input.BackgroundID, "background_opacity": input.BackgroundOpacity}).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.Table("go_inventory_placement").Where("plan_id=?", id).Delete(&floorplanPlacement{}).Error; err != nil {
+		} else if err := storeFloorplan(tx, &input); err != nil {
 			return err
-		}
-		for i := range input.Placements {
-			input.Placements[i].PlanID = id
-		}
-		if len(input.Placements) > 0 {
-			if err := tx.Table("go_inventory_placement").Create(&input.Placements).Error; err != nil {
-				return err
-			}
 		}
 		action := "modify"
 		if c.Method() == fiber.MethodPost {
 			action = "add"
 		}
-		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "inventory", Action: action, BeforeValue: before, AfterValue: map[string]any{"id": id, "name": input.Name, "site": input.Site, "building": input.Building, "width": input.Width, "height": input.Height, "rooms": input.Rooms, "racks": input.Racks, "placements": input.Placements, "version": version, "background_id": input.BackgroundID, "background_opacity": input.BackgroundOpacity}, Message: "Floorplan saved"})
+		after := floorplanAuditValue(input)
+		after["site"] = input.Site
+		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "inventory", Action: action, BeforeValue: before, AfterValue: after, Message: "Floorplan saved"})
 	})
 	if err != nil {
-		var pg *pgconn.PgError
-		if errors.As(err, &pg) && pg.Code == "23505" {
-			return fiber.NewError(409, "Ein Gerät ist bereits in einem anderen Plan platziert.")
-		}
-		return err
+		return floorplanSaveError(err)
 	}
 	input.ExpectedVersion = 0
 	if c.Method() == fiber.MethodPost {
 		c.Status(201)
 	}
 	return c.JSON(input)
+}
+
+// checkFloorplanEdit applies the optimistic version check shared by staff and portal
+// edits. Placements of assets outside the editor's scope would be dropped by a
+// save, so such plans must be resolved by an administrator first.
+func checkFloorplanEdit(tx *gorm.DB, old inventoryFloorplan, expected int64) error {
+	if expected != old.Version {
+		return fiber.NewError(409, "Der Plan wurde geändert. Bitte neu laden.")
+	}
+	var placed int64
+	if err := tx.Table("go_inventory_placement").Where("plan_id=?", old.ID).Count(&placed).Error; err != nil {
+		return err
+	}
+	if placed != int64(len(old.Placements)) {
+		return fiber.NewError(409, "Der Plan enthält nicht mehr zugängliche Geräte. Ein Administrator muss die Zuordnungen prüfen.")
+	}
+	return nil
+}
+
+// lockFloorplanAssets locks the placed assets in ID order so site moves cannot
+// race ownership validation; every asset must be in assets and on the plan's site.
+func lockFloorplanAssets(assets *gorm.DB, p inventoryFloorplan) error {
+	ids := make([]int64, 0, len(p.Placements))
+	for _, placement := range p.Placements {
+		ids = append(ids, placement.AssetID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var found []struct{ ID int64 }
+	if err := assets.Where("a.site_id=? AND a.id IN (?)", p.Site, ids).Select("a.id").Order("a.id").Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "a"}}).Find(&found).Error; err != nil {
+		return err
+	}
+	if len(found) != len(ids) {
+		return fiber.NewError(400, "All devices must belong to this site and be visible.")
+	}
+	return nil
+}
+
+// storeFloorplan writes a validated document over an existing, locked plan.
+func storeFloorplan(tx *gorm.DB, p *inventoryFloorplan) error {
+	rooms, err := json.Marshal(p.Rooms)
+	if err != nil {
+		return err
+	}
+	racks, err := json.Marshal(p.Racks)
+	if err != nil {
+		return err
+	}
+	if err := tx.Table("go_inventory_floorplan").Where("id=?", p.ID).Updates(map[string]any{"name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": string(rooms), "racks": string(racks), "version": p.Version, "updated_at": p.UpdatedAt, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}).Error; err != nil {
+		return err
+	}
+	return replaceFloorplanPlacements(tx, p)
+}
+
+func replaceFloorplanPlacements(tx *gorm.DB, p *inventoryFloorplan) error {
+	if err := tx.Table("go_inventory_placement").Where("plan_id=?", p.ID).Delete(&floorplanPlacement{}).Error; err != nil {
+		return err
+	}
+	for i := range p.Placements {
+		p.Placements[i].PlanID = p.ID
+	}
+	if len(p.Placements) == 0 {
+		return nil
+	}
+	return tx.Table("go_inventory_placement").Create(&p.Placements).Error
+}
+
+func floorplanAuditValue(p inventoryFloorplan) map[string]any {
+	return map[string]any{"id": p.ID, "name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": p.Rooms, "racks": p.Racks, "placements": p.Placements, "version": p.Version, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}
+}
+
+func floorplanSaveError(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return fiber.NewError(409, "Ein Gerät ist bereits in einem anderen Plan platziert.")
+	}
+	return err
 }

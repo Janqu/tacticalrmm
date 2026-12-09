@@ -101,7 +101,7 @@ func testTicketPlusPostgres(t *testing.T, db *gorm.DB, s *Server, portal func(st
 	record := "/service_desk/:kind/:pk/"
 	staff.Get("/service_desk/contacts/", ticketReadPermission, s.serviceContacts)
 	staff.Patch("/service_desk/contacts/:pk/", inventoryWritePermission, s.serviceContactDetails)
-	staff.Put("/service_desk/contacts/:pk/", inventoryWritePermission, s.serviceContactSave)
+	staff.Put("/service_desk/contacts/:pk/", inventoryWritePermission, s.portalUserSave)
 	staff.Get(record, serviceRecordReadPermission, s.serviceDetail)
 	staff.Post(record+"comments/", serviceRecordWritePermission, s.serviceAddComment)
 	staff.Get(record+"related/", serviceRecordReadPermission, s.serviceRelatedTickets)

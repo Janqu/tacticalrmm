@@ -214,6 +214,7 @@ func fetchIMAPFolder(c *imapclient.Client, folder, cursor string, limit int) ([]
 		return nil, "", errors.New("IMAP folder unavailable")
 	}
 	var last uint32
+	fresh := cursor == ""
 	if cursor != "" {
 		parts := strings.Split(cursor, ":")
 		if len(parts) != 3 || parts[0] != "imap" {
@@ -229,7 +230,7 @@ func fetchIMAPFolder(c *imapclient.Client, folder, cursor string, limit int) ([]
 		}
 		last = uint32(uid)
 		if uint32(validity) != box.UidValidity {
-			last = 0
+			last, fresh = 0, true
 		}
 	}
 	if last == ^uint32(0) {
@@ -239,9 +240,17 @@ func fetchIMAPFolder(c *imapclient.Client, folder, cursor string, limit int) ([]
 	uids.AddRange(last+1, 0)
 	found, err := c.UidSearch(&imap.SearchCriteria{Uid: uids})
 	if err != nil {
-		return nil, "", errors.New("IMAP search failed")
+		return nil, "", fmt.Errorf("IMAP search failed: %w", err)
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i] < found[j] })
+	if fresh {
+		// Start after the newest message: mail from before the first sync is never imported
+		// (sync skips it anyway), and reading a large folder's history would exceed the timeout.
+		if len(found) > 0 {
+			last = found[len(found)-1]
+		}
+		return nil, fmt.Sprintf("imap:%d:%d", box.UidValidity, last), nil
+	}
 	if len(found) > limit {
 		found = found[:limit]
 	}
@@ -264,24 +273,24 @@ func fetchIMAPFolder(c *imapclient.Client, folder, cursor string, limit int) ([]
 		if parseError != nil {
 			continue
 		}
-		if item == nil || item.Uid == 0 || item.Size > 16*1024*1024 {
-			parseError = errors.New("IMAP message invalid or too large; cursor retained")
+		if item == nil || item.Uid == 0 {
+			parseError = errors.New("IMAP message invalid; cursor retained")
 			continue
 		}
-		body := item.GetBody(section)
-		if body == nil {
-			parseError = errors.New("IMAP message body unavailable")
-			continue
+		// An unreadable message must not block the folder forever: it becomes an
+		// unassigned placeholder in the admin queue and the cursor moves on.
+		var msg Message
+		raw, err := []byte(nil), error(nil)
+		if body := item.GetBody(section); body == nil || item.Size > 16*1024*1024 {
+			err = errors.New("unreadable")
+		} else if raw, err = io.ReadAll(io.LimitReader(body, 16*1024*1024+1)); err == nil && len(raw) > 16*1024*1024 {
+			err = errors.New("too large")
 		}
-		raw, err := io.ReadAll(io.LimitReader(body, 16*1024*1024+1))
-		if err != nil || len(raw) > 16*1024*1024 {
-			parseError = errors.New("IMAP message too large; cursor retained")
-			continue
+		if err == nil {
+			msg, err = parseIMAPMessage(raw, item.InternalDate)
 		}
-		msg, err := parseIMAPMessage(raw, item.InternalDate)
 		if err != nil {
-			parseError = err
-			continue
+			msg = unreadableIMAPMessage(item.InternalDate)
 		}
 		msg.ID = imapMessageID(folder, box.UidValidity, item.Uid, msg)
 		messages = append(messages, msg)
@@ -307,6 +316,15 @@ func imapMessageID(folder string, validity, uid uint32, msg Message) string {
 		return fmt.Sprintf("imap:%d:%d", validity, uid)
 	}
 	return fmt.Sprintf("imap:%s:%d:%d", base64.RawURLEncoding.EncodeToString([]byte(folder)), validity, uid)
+}
+
+func unreadableIMAPMessage(received time.Time) Message {
+	if received.IsZero() {
+		received = time.Now()
+	}
+	m := Message{ReceivedAt: received.UTC(), Subject: "E-Mail konnte nicht gelesen werden"}
+	m.Body.ContentType, m.Body.Content = "text", "Diese E-Mail ist zu groß oder fehlerhaft aufgebaut. Bitte direkt im Postfach prüfen."
+	return m
 }
 
 func parseIMAPMessage(raw []byte, received time.Time) (Message, error) {

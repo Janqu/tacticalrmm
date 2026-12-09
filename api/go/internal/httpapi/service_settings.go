@@ -30,9 +30,11 @@ type serviceDeskDocument struct {
 	ClientSecret      string                 `json:"client_secret,omitempty"`
 	OAuthRefreshToken string                 `json:"oauth_refresh_token,omitempty"`
 	IMAP              servicemail.IMAPConfig `json:"imap"`
-	WhatsApp          whatsappDocument       `json:"whatsapp"`
-	Telegram          telegramDocument       `json:"telegram"`
-	Twilio            twilioDocument         `json:"twilio_whatsapp"`
+	// Credentials of the additional inboxes in IMAP mode, keyed by address.
+	IMAPInboxes map[string]servicemail.IMAPConfig `json:"imap_inboxes,omitempty"`
+	WhatsApp    whatsappDocument                  `json:"whatsapp"`
+	Telegram    telegramDocument                  `json:"telegram"`
+	Twilio      twilioDocument                    `json:"twilio_whatsapp"`
 }
 
 // Like AndroidSettings, credentials stay in a server-owned 0700 directory.
@@ -73,6 +75,14 @@ func (d *serviceDeskDocument) normalize() error {
 		}
 	}
 	d.Inboxes = inboxes
+	// Build a new map: d may share it with the live document.
+	imapInboxes := map[string]servicemail.IMAPConfig{}
+	for _, address := range inboxes {
+		if cfg, ok := d.IMAPInboxes[address]; ok {
+			imapInboxes[address] = cfg
+		}
+	}
+	d.IMAPInboxes = imapInboxes
 	d.TenantID = strings.TrimSpace(d.TenantID)
 	d.ClientID = strings.TrimSpace(d.ClientID)
 	if d.MailProvider == "" {
@@ -103,8 +113,10 @@ func (d *serviceDeskDocument) normalize() error {
 			return fiber.NewError(400, "Zum Aktivieren ist ein Supportpostfach erforderlich.")
 		}
 		if d.MailProvider == "imap" {
-			if len(d.Inboxes) != 0 {
-				return fiber.NewError(400, "IMAP unterstützt derzeit nur das Supportpostfach.")
+			for _, address := range d.Inboxes {
+				if cfg, ok := d.IMAPInboxes[address]; !ok || cfg.Validate() != nil {
+					return fiber.NewError(400, "IMAP-Zugang für "+address+" prüfen.")
+				}
 			}
 			return d.IMAP.Validate()
 		}
@@ -137,6 +149,12 @@ func (d serviceDeskDocument) config() ServiceDeskConfig {
 		c.Graph = &servicemail.Graph{Config: d.mailConfig()}
 		if d.MailProvider == "imap" {
 			c.Graph.IMAP = &d.IMAP
+			for _, address := range d.Inboxes {
+				cfg := d.mailConfig()
+				cfg.Mailbox = address
+				imapCfg := d.IMAPInboxes[address]
+				c.Inboxes = append(c.Inboxes, &servicemail.Graph{Config: cfg, IMAP: &imapCfg})
+			}
 			return c
 		}
 		for _, address := range d.Inboxes {
@@ -235,6 +253,7 @@ type serviceDeskSettingsInput struct {
 	ClientID        string                        `json:"client_id"`
 	ClientSecret    string                        `json:"client_secret"`
 	IMAP            *serviceIMAPInput             `json:"imap"`
+	IMAPInboxes     []serviceIMAPInboxInput       `json:"imap_inboxes"`
 	ClearSecret     bool                          `json:"clear_secret"`
 	ExpectedVersion int64                         `json:"expected_version"`
 	WhatsApp        *whatsappSettingsInput        `json:"whatsapp"`
@@ -250,6 +269,32 @@ type serviceIMAPInput struct {
 	SMTPUsername             string   `json:"smtp_username"`
 	SMTPPassword             string   `json:"smtp_password"`
 	ClearPasswords           bool     `json:"clear_passwords"`
+}
+
+type serviceIMAPInboxInput struct {
+	Mailbox string `json:"mailbox"`
+	serviceIMAPInput
+}
+
+// apply keeps stored passwords unless new ones are given or clearing is requested.
+func (in serviceIMAPInput) apply(c servicemail.IMAPConfig) servicemail.IMAPConfig {
+	c.Host, c.Port, c.Username = strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Username)
+	c.Folders = in.Folders
+	c.SMTPHost, c.SMTPPort, c.SMTPUsername = strings.TrimSpace(in.SMTPHost), in.SMTPPort, strings.TrimSpace(in.SMTPUsername)
+	if in.ClearPasswords {
+		c.Password, c.SMTPPassword = "", ""
+	}
+	if in.Password != "" {
+		c.Password = in.Password
+	}
+	if in.SMTPPassword != "" {
+		c.SMTPPassword = in.SMTPPassword
+	}
+	return c
+}
+
+func imapSettingsView(c servicemail.IMAPConfig) fiber.Map {
+	return fiber.Map{"host": c.Host, "port": c.Port, "username": c.Username, "folders": c.Folders, "password_configured": c.Password != "", "smtp_host": c.SMTPHost, "smtp_port": c.SMTPPort, "smtp_username": c.SMTPUsername, "smtp_password_configured": c.SMTPPassword != ""}
 }
 
 func (s *ServiceDeskSettings) save(input serviceDeskSettingsInput) error {
@@ -270,22 +315,21 @@ func (s *ServiceDeskSettings) save(input serviceDeskSettingsInput) error {
 	if input.ExpectedVersion != s.document.Version {
 		return fiber.NewError(409, "Die Einstellungen wurden geändert. Bitte neu laden; Ihre Eingaben bleiben erhalten.")
 	}
-	next := serviceDeskDocument{Version: s.document.Version + 1, PortalURL: input.PortalURL, MailEnabled: input.MailEnabled, MailProvider: input.MailProvider, Mailbox: input.Mailbox, TenantID: input.TenantID, ClientID: input.ClientID, ClientSecret: s.document.ClientSecret, IMAP: s.document.IMAP}
+	next := serviceDeskDocument{Version: s.document.Version + 1, PortalURL: input.PortalURL, MailEnabled: input.MailEnabled, MailProvider: input.MailProvider, Mailbox: input.Mailbox, TenantID: input.TenantID, ClientID: input.ClientID, ClientSecret: s.document.ClientSecret, IMAP: s.document.IMAP, IMAPInboxes: s.document.IMAPInboxes}
 	if next.MailProvider == "" {
 		next.MailProvider = s.document.MailProvider
 	}
 	if input.IMAP != nil {
-		next.IMAP.Host, next.IMAP.Port, next.IMAP.Username = strings.TrimSpace(input.IMAP.Host), input.IMAP.Port, strings.TrimSpace(input.IMAP.Username)
-		next.IMAP.Folders = input.IMAP.Folders
-		next.IMAP.SMTPHost, next.IMAP.SMTPPort, next.IMAP.SMTPUsername = strings.TrimSpace(input.IMAP.SMTPHost), input.IMAP.SMTPPort, strings.TrimSpace(input.IMAP.SMTPUsername)
-		if input.IMAP.ClearPasswords {
-			next.IMAP.Password, next.IMAP.SMTPPassword = "", ""
-		}
-		if input.IMAP.Password != "" {
-			next.IMAP.Password = input.IMAP.Password
-		}
-		if input.IMAP.SMTPPassword != "" {
-			next.IMAP.SMTPPassword = input.IMAP.SMTPPassword
+		next.IMAP = input.IMAP.apply(next.IMAP)
+	}
+	if input.IMAPInboxes != nil {
+		next.IMAPInboxes = map[string]servicemail.IMAPConfig{}
+		for _, in := range input.IMAPInboxes {
+			address, err := normalizedServiceEmail(in.Mailbox)
+			if err != nil {
+				return err
+			}
+			next.IMAPInboxes[address] = in.apply(s.document.IMAPInboxes[address])
 		}
 	}
 	next.SecretExpiresAt = s.document.SecretExpiresAt
@@ -474,5 +518,13 @@ func (s *Server) serviceDeskSettings(c fiber.Ctx) error {
 		doc.ClientID = g.ClientID
 		doc.ClientSecret = g.ClientSecret
 	}
-	return c.JSON(fiber.Map{"version": doc.Version, "portal_url": doc.PortalURL, "mail_enabled": doc.MailEnabled, "mail_provider": doc.MailProvider, "mailbox": doc.Mailbox, "inboxes": doc.Inboxes, "tenant_id": doc.TenantID, "client_id": doc.ClientID, "secret_configured": doc.ClientSecret != "", "oauth_connected": doc.OAuthRefreshToken != "", "oauth_callback_url": strings.TrimRight(os.Getenv("AGENT_API_URL"), "/") + serviceMicrosoftOAuthCallback, "secret_expires_at": doc.SecretExpiresAt, "imap": fiber.Map{"host": doc.IMAP.Host, "port": doc.IMAP.Port, "username": doc.IMAP.Username, "folders": doc.IMAP.Folders, "password_configured": doc.IMAP.Password != "", "smtp_host": doc.IMAP.SMTPHost, "smtp_port": doc.IMAP.SMTPPort, "smtp_username": doc.IMAP.SMTPUsername, "smtp_password_configured": doc.IMAP.SMTPPassword != ""}, "can_configure": store != nil, "portal_microsoft": fiber.Map{"enabled": doc.PortalMicrosoft.Enabled, "client_id": doc.PortalMicrosoft.ClientID, "secret_configured": doc.PortalMicrosoft.ClientSecret != "", "callback_url": doc.PortalURL + portalMicrosoftCallback}})
+	imapInboxes := []fiber.Map{}
+	for _, address := range doc.Inboxes {
+		if cfg, ok := doc.IMAPInboxes[address]; ok {
+			view := imapSettingsView(cfg)
+			view["mailbox"] = address
+			imapInboxes = append(imapInboxes, view)
+		}
+	}
+	return c.JSON(fiber.Map{"version": doc.Version, "portal_url": doc.PortalURL, "mail_enabled": doc.MailEnabled, "mail_provider": doc.MailProvider, "mailbox": doc.Mailbox, "inboxes": doc.Inboxes, "tenant_id": doc.TenantID, "client_id": doc.ClientID, "secret_configured": doc.ClientSecret != "", "oauth_connected": doc.OAuthRefreshToken != "", "oauth_callback_url": strings.TrimRight(os.Getenv("AGENT_API_URL"), "/") + serviceMicrosoftOAuthCallback, "secret_expires_at": doc.SecretExpiresAt, "imap": imapSettingsView(doc.IMAP), "imap_inboxes": imapInboxes, "can_configure": store != nil, "portal_microsoft": fiber.Map{"enabled": doc.PortalMicrosoft.Enabled, "client_id": doc.PortalMicrosoft.ClientID, "secret_configured": doc.PortalMicrosoft.ClientSecret != "", "callback_url": doc.PortalURL + portalMicrosoftCallback}})
 }

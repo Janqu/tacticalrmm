@@ -46,6 +46,16 @@ func TestInventoryWritesPostgres(t *testing.T) {
 	if err := tx.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Role permission columns the accounts.Role model writes.
+	for _, f := range []string{"023_mdm", "030_usb_control", "045_mcp_permissions", "048_remote_permissions", "077_ticket_manager_role"} {
+		m, err := os.ReadFile("../../migrations/" + f + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Exec(string(m)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, q := range []string{
 		`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Status test',false,'{}')`,
 		`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Local',1,false,'{}')`,

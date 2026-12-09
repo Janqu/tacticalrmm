@@ -189,7 +189,7 @@ func (s *Server) portalMicrosoftCallback(c fiber.Ctx) error {
 		if err != nil {
 			return fail()
 		}
-		if err := s.DB.WithContext(c.Context()).Table("go_service_portal_token").Create(&session).Error; err != nil {
+		if err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error { return storePortalSession(tx, session) }); err != nil {
 			return fail()
 		}
 		setPortalSession(c, raw, session)

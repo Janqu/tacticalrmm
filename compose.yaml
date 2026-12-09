@@ -122,6 +122,13 @@ services:
       - ./api/go/migrations/107_ticket_ai.sql:/docker-entrypoint-initdb.d/107_ticket_ai.sql:ro
       - ./api/go/migrations/108_documentation_video.sql:/docker-entrypoint-initdb.d/108_documentation_video.sql:ro
       - ./api/go/migrations/109_device_message_permission.sql:/docker-entrypoint-initdb.d/109_device_message_permission.sql:ro
+      - ./api/go/migrations/110_ids_allowlist.sql:/docker-entrypoint-initdb.d/110_ids_allowlist.sql:ro
+      - ./api/go/migrations/111_dns_filter.sql:/docker-entrypoint-initdb.d/111_dns_filter.sql:ro
+      - ./api/go/migrations/112_siem_ai_ticket.sql:/docker-entrypoint-initdb.d/112_siem_ai_ticket.sql:ro
+      - ./api/go/migrations/113_portal_floorplans.sql:/docker-entrypoint-initdb.d/113_portal_floorplans.sql:ro
+      - ./api/go/migrations/114_portal_users.sql:/docker-entrypoint-initdb.d/114_portal_users.sql:ro
+      - ./api/go/migrations/115_avatars.sql:/docker-entrypoint-initdb.d/115_avatars.sql:ro
+      - ./api/go/migrations/116_portal_photo_source.sql:/docker-entrypoint-initdb.d/116_portal_photo_source.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

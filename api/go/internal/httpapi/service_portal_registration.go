@@ -293,7 +293,11 @@ func (s *Server) portalRegisterVerify(c fiber.Ctx) error {
 		if pending.MicrosoftTenantID != nil && (domain.MicrosoftTenantID == nil || *pending.MicrosoftTenantID != *domain.MicrosoftTenantID) {
 			return errForbidden()
 		}
-		contact := serviceContact{Email: pending.Email, Name: pending.Name, SiteID: domain.SiteID, ClientID: domain.ClientID, Enabled: true}
+		origin := "registration"
+		if pending.MicrosoftTenantID != nil {
+			origin = "microsoft"
+		}
+		contact := serviceContact{Email: pending.Email, Name: pending.Name, SiteID: domain.SiteID, ClientID: domain.ClientID, Enabled: true, Origin: &origin}
 		if err := tx.Table("go_service_contact").Clauses(clause.OnConflict{DoNothing: true}).Create(&contact).Error; err != nil {
 			return err
 		}
@@ -327,7 +331,7 @@ func (s *Server) portalRegisterVerify(c fiber.Ctx) error {
 		if err := tx.Table("go_service_portal_registration").Where("digest=?", pending.Digest).Delete(&portalRegistration{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Table("go_service_portal_token").Create(&session).Error; err != nil {
+		if err := storePortalSession(tx, session); err != nil {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "modify", Message: "Customer portal address verified", AfterValue: map[string]any{"contact_id": contact.ID, "client_id": contact.ClientID, "microsoft_linked": pending.MicrosoftTenantID != nil}})

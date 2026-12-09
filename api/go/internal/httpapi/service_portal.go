@@ -93,6 +93,15 @@ type serviceContact struct {
 	SiteID   int64  `json:"site_id"`
 	ClientID int64  `json:"client_id"`
 	Enabled  bool   `json:"enabled"`
+	// CustomerAdmin may view and edit floor plans that staff shared with the client,
+	// manage the client's portal users and always sees all of its portal tickets.
+	CustomerAdmin bool `json:"customer_admin"`
+	// Origin is staff, registration, microsoft or invited; nil means unknown.
+	Origin      *string    `json:"origin" gorm:"default:null"`
+	CreatedAt   *time.Time `json:"created_at" gorm:"->"`
+	LastLoginAt *time.Time `json:"last_login_at" gorm:"->"`
+	// LockedBy is staff or customer while the contact is disabled.
+	LockedBy *string `json:"locked_by" gorm:"->"`
 }
 type portalToken struct {
 	Digest    string `gorm:"primaryKey"`
@@ -145,13 +154,17 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	app.Get(base+"/tickets/:pk<regex(^[0-9]+$)>/", s.portalAuthenticate, s.portalDetail)
 	app.Post(base+"/tickets/:pk<regex(^[0-9]+$)>/comments/", s.portalAuthenticate, writeRate, s.portalComment)
 	s.registerPortalCSAT(app, base, writeRate)
+	s.registerPortalFloorplans(app, base, writeRate)
+	s.registerPortalUsers(app, base, writeRate)
+	s.registerAvatars(app, base, writeRate)
 	passwordPath := base + "/tickets/:pk<regex(^[0-9]+$)>/password-exchange/"
 	portalPassword := func(c fiber.Ctx) error { return s.servicePassword(c, true) }
 	app.Get(passwordPath, s.portalAuthenticate, portalPassword)
 	app.Post(passwordPath+":action/", s.portalAuthenticate, writeRate, portalPassword)
 	app.Get("/service_desk/contacts/", s.authenticate, ticketReadPermission, s.serviceContacts)
 	app.Post("/service_desk/contacts/", s.authenticate, inventoryWritePermission, s.serviceContactSave)
-	app.Put("/service_desk/contacts/:pk<regex(^[0-9]+$)>/", s.authenticate, inventoryWritePermission, s.serviceContactSave)
+	// PUT /service_desk/contacts/:pk is portalUserSave (registerPortalUsers): it carries the
+	// identity, lock and session checks of the customer user management.
 	app.Patch("/service_desk/contacts/:pk<regex(^[0-9]+$)>/", s.authenticate, inventoryWritePermission, s.serviceContactDetails)
 	app.Get("/service_desk/settings/", s.authenticate, serviceDeskAdminPermission, s.serviceDeskSettings)
 	app.Put("/service_desk/settings/", s.authenticate, serviceDeskAdminPermission, s.serviceDeskSettings)
@@ -196,10 +209,23 @@ func (s *Server) portalLogin(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	var raw string
-	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+	if _, err := s.portalLoginLink(c.Context(), config, "email=?", email); err != nil {
+		return err
+	}
+	return c.Status(202).JSON(fiber.Map{"detail": "Falls Ihre Adresse freigeschaltet ist, erhalten Sie einen Anmeldelink."})
+}
+
+// portalLoginLink mails a one-time login link to the enabled contact matching
+// where, at most once per minute per contact. It reports whether a link was
+// issued; unknown, locked or cooling-down contacts silently get none.
+func (s *Server) portalLoginLink(ctx context.Context, config ServiceDeskConfig, where string, arg any) (bool, error) {
+	if config.Graph == nil {
+		return false, nil
+	}
+	var raw, email string
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var contact serviceContact
-		result := tx.Table("go_service_contact").Clauses(clause.Locking{Strength: "UPDATE"}).Where("email=? AND enabled AND client_id=(SELECT client_id FROM clients_site WHERE id=site_id)", email).Take(&contact)
+		result := tx.Table("go_service_contact").Clauses(clause.Locking{Strength: "UPDATE"}).Where(where+" AND enabled AND client_id=(SELECT client_id FROM clients_site WHERE id=site_id)", arg).Take(&contact)
 		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -219,24 +245,24 @@ func (s *Server) portalLogin(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		email = contact.Email
 		return tx.Table("go_service_portal_token").Create(&token).Error
 	})
-	if err != nil {
-		return err
+	if err != nil || raw == "" {
+		return false, err
 	}
-	if raw != "" {
-		link := config.PortalURL + "/#login=" + raw
-		// Keep transport timing from disclosing whether a customer address is registered.
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			defer cancel()
-			if err := config.Graph.Send(ctx, email, "Ihr Zugang zum QDT Kundenportal", "Mit diesem einmaligen Link können Sie sich innerhalb von 15 Minuten anmelden:\n\n"+link+"\n\nFalls Sie die Anmeldung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
-				s.Logger.Warn("Portal login email delivery failed")
-			}
-		}()
-	}
-	return c.Status(202).JSON(fiber.Map{"detail": "Falls Ihre Adresse freigeschaltet ist, erhalten Sie einen Anmeldelink."})
+	link := config.PortalURL + "/#login=" + raw
+	// Keep transport timing from disclosing whether a customer address is registered.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if err := config.Graph.Send(ctx, email, "Ihr Zugang zum QDT Kundenportal", "Mit diesem einmaligen Link können Sie sich innerhalb von 15 Minuten anmelden:\n\n"+link+"\n\nFalls Sie die Anmeldung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
+			s.Logger.Warn("Portal login email delivery failed")
+		}
+	}()
+	return true, nil
 }
+
 func (s *Server) portalExchange(c fiber.Ctx) error {
 	var input struct {
 		Token string `json:"token"`
@@ -269,7 +295,7 @@ func (s *Server) portalExchange(c fiber.Ctx) error {
 		if err := tx.Table("go_service_portal_token").Where("digest=?", login.Digest).Delete(&portalToken{}).Error; err != nil {
 			return err
 		}
-		return tx.Table("go_service_portal_token").Create(&session).Error
+		return storePortalSession(tx, session)
 	})
 	if err != nil {
 		return err
@@ -319,9 +345,23 @@ func portalContact(c fiber.Ctx) serviceContact { return c.Locals("service_contac
 func portalVisible(db *gorm.DB, contact serviceContact) *gorm.DB {
 	q := db.Table("go_service_record").Where("kind='tickets' AND portal_visible AND portal_client_id=? AND site_id IN (SELECT id FROM clients_site WHERE client_id=?)", contact.ClientID, contact.ClientID)
 	if contact.AgentID != nil {
-		q = q.Where("agent_id=? AND site_id=?", *contact.AgentID, contact.SiteID)
+		return q.Where("agent_id=? AND site_id=?", *contact.AgentID, contact.SiteID)
+	}
+	// Customer admins always see the whole firm; everyone else follows the
+	// client's setting, read in SQL so every caller gets the same scope.
+	if !contact.CustomerAdmin {
+		q = q.Where(`CASE COALESCE((SELECT ticket_visibility FROM go_service_portal_client WHERE client_id=?),'company')
+ WHEN 'site' THEN site_id=? WHEN 'own' THEN COALESCE(requester_id=?,false) ELSE true END`, contact.ClientID, contact.SiteID, contact.ID)
 	}
 	return q
+}
+
+// storePortalSession records a new portal session and the contact's login time.
+func storePortalSession(tx *gorm.DB, session portalToken) error {
+	if err := tx.Table("go_service_portal_token").Create(&session).Error; err != nil {
+		return err
+	}
+	return tx.Table("go_service_contact").Where("id=?", session.ContactID).Update("last_login_at", time.Now().UTC()).Error
 }
 func (s *Server) portalMe(c fiber.Ctx) error {
 	contact := portalContact(c)
@@ -339,7 +379,7 @@ func (s *Server) portalMe(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles})
+	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles, "can_floorplans": portalCustomerAdmin(contact), "can_manage_users": portalCustomerAdmin(contact)})
 }
 func (s *Server) portalList(c fiber.Ctx) error {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)
@@ -440,7 +480,7 @@ func (s *Server) portalDetail(c fiber.Ctx) error {
 	record["csat"] = rating
 	record["can_rate"] = enabled && rating == nil && r.Status == "closed" && r.MergedIntoID == nil
 	comments := []serviceComment{}
-	if err := db.Table("go_service_comment").Select("id,record_id,body,author,created_at,public,source").Where("record_id=? AND public", r.ID).Order("id DESC").Limit(200).Find(&comments).Error; err != nil {
+	if err := db.Table("go_service_comment").Select("id,record_id,body,author,created_at,public,source,"+commentAuthorUserID).Where("record_id=? AND public", r.ID).Order("id DESC").Limit(200).Find(&comments).Error; err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"record": record, "comments": comments})
@@ -585,6 +625,8 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 		return fiber.NewError(400, "Name und Standort prüfen.")
 	}
 	contact.ID = 0
+	origin := "staff"
+	contact.Origin = &origin
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		var site struct{ ID, ClientID int64 }
 		if err := clientSiteScope(tx.Table("clients_site x"), c, false, false).Where("x.id=?", contact.SiteID).Select("x.id,x.client_id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&site).Error; err != nil {
@@ -594,54 +636,20 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 			return err
 		}
 		contact.ClientID = site.ClientID
-		if c.Method() == fiber.MethodPut {
-			id, err := identifier(c)
-			if err != nil {
+		// The unique email constraint prevents ambiguous company routing.
+		result := tx.Table("go_service_contact").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "email"}}, DoNothing: true}).Create(&contact)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fiber.NewError(409, "Diese Adresse ist bereits einem Portalzugang zugeordnet.")
+		}
+		if len(detailUpdates) > 0 {
+			if err := tx.Table("go_service_contact").Where("id=?", contact.ID).Updates(detailUpdates).Error; err != nil {
 				return err
-			}
-			var old serviceContact
-			if err := tx.Table("go_service_contact").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND site_id=?", id, contact.SiteID).Take(&old).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return fiber.NewError(404, "Kontakt nicht gefunden.")
-				}
-				return err
-			}
-			if old.Email != contact.Email {
-				return fiber.NewError(400, "Die E-Mail-Adresse eines Portalzugangs kann nicht geändert werden.")
-			}
-			if old.ClientID != contact.ClientID {
-				return fiber.NewError(400, "Die Firmenzuordnung des Portalzugangs muss administrativ geprüft werden.")
-			}
-			contact.ID = id
-			if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"name": contact.Name, "enabled": contact.Enabled}).Error; err != nil {
-				return err
-			}
-			if len(detailUpdates) > 0 {
-				if err := tx.Table("go_service_contact").Where("id=?", id).Updates(detailUpdates).Error; err != nil {
-					return err
-				}
-			}
-			if !contact.Enabled {
-				if err := tx.Table("go_service_portal_token").Where("contact_id=?", id).Delete(&portalToken{}).Error; err != nil {
-					return err
-				}
-			}
-		} else {
-			// The unique email constraint prevents ambiguous company routing.
-			result := tx.Table("go_service_contact").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "email"}}, DoNothing: true}).Create(&contact)
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected == 0 {
-				return fiber.NewError(409, "Diese Adresse ist bereits einem Portalzugang zugeordnet.")
-			}
-			if len(detailUpdates) > 0 {
-				if err := tx.Table("go_service_contact").Where("id=?", contact.ID).Updates(detailUpdates).Error; err != nil {
-					return err
-				}
 			}
 		}
-		after := map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled}
+		after := map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled, "customer_admin": contact.CustomerAdmin}
 		for key, value := range detailUpdates {
 			if key == "note" {
 				after["note_changed"] = true // the note text stays out of the audit log
@@ -654,10 +662,7 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if c.Method() == fiber.MethodPost {
-		c.Status(201)
-	}
-	return c.JSON(contact)
+	return c.Status(201).JSON(contact)
 }
 
 func serviceMailSubject(id int64, title string) string {
