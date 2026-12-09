@@ -60,7 +60,7 @@ func newPortalUsersFixture(t *testing.T) *portalUsersFixture {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, f := range []string{"051_service_desk", "055_service_desk_portal", "059_service_desk_workflow", "060_service_desk_templates", "061_service_desk_whatsapp", "062_service_desk_providers", "063_documentation_revisions", "064_service_desk_media", "065_service_desk_reply_channel", "064_documentation_word", "067_service_portal_screenshots", "068_service_desk_work_time", "069_service_portal_registration", "071_service_rmm_tickets", "075_service_time_entries", "076_documentation_visibility", "077_ticket_manager_role", "083_service_desk_sla", "084_service_desk_links", "085_service_desk_assignment", "086_service_desk_watchers_csat", "049_rustdesk", "087_service_desk_rustdesk", "088_service_desk_macros", "089_service_desk_recurring", "092_service_desk_closed_at", "042_inventory_floorplans", "043_inventory_placement_icon", "044_inventory_racks", "061_floorplan_backgrounds", "101_documentation_audience", "113_portal_floorplans", "114_portal_users", "115_avatars", "116_portal_photo_source"} {
+	for _, f := range []string{"051_service_desk", "055_service_desk_portal", "059_service_desk_workflow", "060_service_desk_templates", "061_service_desk_whatsapp", "062_service_desk_providers", "063_documentation_revisions", "064_service_desk_media", "065_service_desk_reply_channel", "064_documentation_word", "067_service_portal_screenshots", "068_service_desk_work_time", "069_service_portal_registration", "071_service_rmm_tickets", "075_service_time_entries", "076_documentation_visibility", "077_ticket_manager_role", "083_service_desk_sla", "084_service_desk_links", "085_service_desk_assignment", "086_service_desk_watchers_csat", "049_rustdesk", "087_service_desk_rustdesk", "088_service_desk_macros", "089_service_desk_recurring", "092_service_desk_closed_at", "042_inventory_floorplans", "043_inventory_placement_icon", "044_inventory_racks", "061_floorplan_backgrounds", "101_documentation_audience", "102_service_attachments", "103_service_attachment_s3", "104_service_ticket_plus", "113_portal_floorplans", "114_portal_users", "115_avatars", "116_portal_photo_source"} {
 		m, err := os.ReadFile("../../migrations/" + f + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -394,7 +394,7 @@ func TestPortalTicketVisibilityPostgres(t *testing.T) {
 		return id
 	}
 	own, colleague, warehouse := ticket(1, user.ID), ticket(1, admin.ID), ticket(2, lager.ID)
-	f.tx.Exec(`INSERT INTO go_service_portal_screenshot(record_id,actor,name,mime,data) VALUES(?,'x','a.png','image/png','\x89')`, warehouse)
+	f.tx.Exec(`INSERT INTO go_service_portal_screenshot(record_id,actor,name,mime,data,scan_status) VALUES(?,'x','a.png','image/png','\x89','clean')`, warehouse)
 	var shot int64
 	f.tx.Raw("SELECT id FROM go_service_portal_screenshot WHERE record_id=?", warehouse).Scan(&shot)
 	visible := func(session string) []int64 {
