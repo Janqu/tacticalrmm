@@ -154,6 +154,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	s.registerPortalCSAT(app, base, writeRate)
 	s.registerPortalFloorplans(app, base, writeRate)
 	s.registerPortalUsers(app, base, writeRate)
+	s.registerAvatars(app, base, writeRate)
 	passwordPath := base + "/tickets/:pk<regex(^[0-9]+$)>/password-exchange/"
 	portalPassword := func(c fiber.Ctx) error { return s.servicePassword(c, true) }
 	app.Get(passwordPath, s.portalAuthenticate, portalPassword)
@@ -470,7 +471,7 @@ func (s *Server) portalDetail(c fiber.Ctx) error {
 	record["csat"] = rating
 	record["can_rate"] = enabled && rating == nil && r.Status == "closed" && r.MergedIntoID == nil
 	comments := []serviceComment{}
-	if err := db.Table("go_service_comment").Select("id,record_id,body,author,created_at,public,source").Where("record_id=? AND public", r.ID).Order("id DESC").Limit(200).Find(&comments).Error; err != nil {
+	if err := db.Table("go_service_comment").Select("id,record_id,body,author,created_at,public,source,"+commentAuthorUserID).Where("record_id=? AND public", r.ID).Order("id DESC").Limit(200).Find(&comments).Error; err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"record": record, "comments": comments})

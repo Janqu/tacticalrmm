@@ -64,7 +64,12 @@ type serviceComment struct {
 	Author    string    `json:"author"`
 	CreatedAt time.Time `json:"created_at"`
 	Public    bool      `json:"public"`
+	// Avatar lookups: the staff user or portal contact behind Author, if any.
+	AuthorUserID    *int64 `json:"author_user_id,omitempty" gorm:"->"`
+	AuthorContactID *int64 `json:"author_contact_id,omitempty" gorm:"->"`
 }
+
+const commentAuthorUserID = "(SELECT id FROM accounts_user WHERE username=go_service_comment.author AND go_service_comment.source='staff' LIMIT 1) AS author_user_id"
 
 func serviceReadPermission(c fiber.Ctx) error {
 	if principal(c).User.AgentID != nil {
@@ -303,6 +308,7 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 		}
 		q = q.Where("id<?", before)
 	}
+	q = q.Select("go_service_comment.*, " + commentAuthorUserID + ", (SELECT id FROM go_service_contact WHERE email=go_service_comment.author AND go_service_comment.source IN ('portal','email')) AS author_contact_id")
 	if e = q.Order("id DESC").Limit(201).Find(&comments).Error; e != nil {
 		return e
 	}
