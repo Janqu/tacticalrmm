@@ -240,18 +240,8 @@ func (s *Server) openAICodeCompletion(c fiber.Ctx) error {
 	if provider.token == "" {
 		return c.Status(400).JSON(provider.missingKey())
 	}
-	if s.Cache == nil {
-		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
-	}
-	key := fmt.Sprintf("%s{ai-draft:%d}", s.Login.ThrottlePrefix, p.User.ID)
-	wait, err := loginThrottleScript.Run(c.Context(), s.Cache, []string{key + ":min", key + ":day"},
-		60, aiDraftRequestsPerMinute, 86400, aiDraftRequestsPerDay).Int()
-	if err != nil {
-		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
-	}
-	if wait > 0 {
-		c.Set("Retry-After", fmt.Sprint(wait))
-		return fiber.NewError(429, "AI drafting rate limit exceeded.")
+	if err := s.limitAIDraft(c); err != nil {
+		return err
 	}
 	status, body, err := provider.post(c.Context(), messages, 0.5, 60*time.Second)
 	if err != nil {
@@ -290,4 +280,22 @@ func aiCompletionContent(reply map[string]any) (any, bool) {
 		return nil, false
 	}
 	return message["content"], true
+}
+
+func (s *Server) limitAIDraft(c fiber.Ctx) error {
+	p := principal(c)
+	if s.Cache == nil {
+		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
+	}
+	key := fmt.Sprintf("%s{ai-draft:%d}", s.Login.ThrottlePrefix, p.User.ID)
+	wait, err := loginThrottleScript.Run(c.Context(), s.Cache, []string{key + ":min", key + ":day"},
+		60, aiDraftRequestsPerMinute, 86400, aiDraftRequestsPerDay).Int()
+	if err != nil {
+		return fiber.NewError(503, "AI drafting rate limiter unavailable.")
+	}
+	if wait > 0 {
+		c.Set("Retry-After", fmt.Sprint(wait))
+		return fiber.NewError(429, "AI drafting rate limit exceeded.")
+	}
+	return nil
 }

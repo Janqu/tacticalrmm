@@ -135,7 +135,7 @@ if not redis.call('ZSCORE', KEYS[2], ARGV[1]) and redis.call('ZCARD', KEYS[2]) >
   return 'busy'
 end
 local expires = now + 180
-redis.call('HSET', KEYS[3], 'device', device, 'state', 'pending', 'tool', ARGV[2], 'args', ARGV[3], 'client', ARGV[4], 'nonce', ARGV[5], 'grant', ARGV[7], 'expires', expires)
+redis.call('HSET', KEYS[3], 'device', device, 'state', 'pending', 'tool', ARGV[2], 'args', ARGV[3], 'client', ARGV[4], 'nonce', ARGV[5], 'grant', ARGV[7], 'expires', expires, 'request_context', ARGV[9])
 redis.call('EXPIREAT', KEYS[3], expires)
 redis.call('ZADD', KEYS[2], expires, ARGV[1])
 redis.call('EXPIRE', KEYS[2], 185)
@@ -157,6 +157,21 @@ func (g *mcpPhoneGate) checkTool(ctx context.Context, credential, tool string, a
 	if err := g.server.DB.WithContext(ctx).Select("name").Where("id = ?", grant.ClientID).Take(&client).Error; err != nil {
 		return errors.New("Could not verify the OAuth client")
 	}
+	origin, _ := ctx.Value(mcpOriginKey{}).(string)
+	contextFields := map[string]string{"request_user": p.User.Username, "source_ip": origin}
+	if id, ok := args["agent_id"].(string); ok && id != "" && p.Can("can_list_agents") {
+		var target struct{ Hostname, PublicIP, LoggedInUsername string }
+		query := g.server.DB.WithContext(ctx).Table("agents_agent a").Joins("JOIN clients_site s ON s.id=a.site_id").Where("a.agent_id=?", id)
+		if err := agentScopeFor(query, p).Select("a.hostname, COALESCE(a.public_ip::text,'') AS public_ip, COALESCE(a.logged_in_username,'') AS logged_in_username").Take(&target).Error; err == nil {
+			contextFields["target_hostname"] = target.Hostname
+			contextFields["target_ip"] = target.PublicIP
+			contextFields["target_user"] = target.LoggedInUsername
+		}
+	}
+	details, err := json.Marshal(contextFields)
+	if err != nil {
+		return errors.New("Phone approval context unavailable")
+	}
 	id := mcpOAuthHash(grant.ID + "\x00" + tool + "\x00" + string(payload))
 	prefix := g.prefix()
 	keys := []string{prefix + "device", prefix + "requests", prefix + "request:" + id, prefix + "public-key", prefix + "trust"}
@@ -164,7 +179,7 @@ func (g *mcpPhoneGate) checkTool(ctx context.Context, credential, tool string, a
 	// Scheduling a flow run always gets its own review, also inside a trust window.
 	claim := func(nonce string) (string, error) {
 		return mcpPhoneClaim.Run(ctx, g.server.Login.Redis, keys, id, tool, string(payload), client.Name, nonce,
-			strconv.FormatBool(g.requireSignatures), grant.ID, strconv.FormatBool(tool != "schedule_flow_run")).Text()
+			strconv.FormatBool(g.requireSignatures), grant.ID, strconv.FormatBool(tool != "schedule_flow_run"), string(details)).Text()
 	}
 	state, err := claim(fresh)
 	if err != nil {
@@ -244,9 +259,9 @@ var mcpPhoneList = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return '' end
 local rows = {}
 for _, id in ipairs(redis.call('ZRANGE', KEYS[2], 0, 15)) do
-  local row = redis.call('HMGET', ARGV[2] .. id, 'state', 'device', 'tool', 'args', 'client', 'expires', 'nonce')
+  local row = redis.call('HMGET', ARGV[2] .. id, 'state', 'device', 'tool', 'args', 'client', 'expires', 'nonce', 'request_context')
   if row[1] == 'pending' and row[2] == ARGV[1] then
-    rows[#rows + 1] = {id=id, tool=row[3], arguments=row[4], client=row[5], expires_at=tonumber(row[6]), nonce=row[7]}
+    rows[#rows + 1] = {id=id, tool=row[3], arguments=row[4], client=row[5], expires_at=tonumber(row[6]), nonce=row[7], request_context=row[8] and cjson.decode(row[8]) or nil}
   end
 end
 if #rows == 0 then return '[]' end

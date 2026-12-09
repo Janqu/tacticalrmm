@@ -14,6 +14,7 @@ func (s *Server) registerAgentCommands(app *fiber.App) {
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/agents/:agent_id/ping/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.pingAgent)
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/agents/:agent_id/health/", s.authenticate, requireRead("can_list_agents", "can_edit_agent"), s.agentHealth)
 	app.Get("/agents/:agent_id/live-metrics/", s.tokenAuthentication, require("can_list_agents"), s.mcpLimitRate("agent-live-metrics", 24, time.Minute, mcpRateOwner), s.agentLiveMetrics)
+	app.Get("/agents/:agent_id/network-map/", s.tokenAuthentication, require("can_list_agents"), s.mcpLimitRate("agent-network-map", 12, time.Minute, mcpRateOwner), s.agentNetworkMap)
 	app.Post("/agents/:agent_id/remote-control/session/", s.tokenAuthentication, require("can_use_mesh"), s.startRemoteControlSession)
 	app.Delete("/agents/:agent_id/remote-control/session/:session_id/", s.authenticate, require("can_use_mesh"), s.stopRemoteControlSession)
 	app.Post("/checks/:agent_id/run/", s.authenticate, require("can_run_checks"), s.runAgentChecks)

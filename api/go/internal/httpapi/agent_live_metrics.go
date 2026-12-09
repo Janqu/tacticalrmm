@@ -21,11 +21,21 @@ func (s *Server) agentLiveMetrics(c fiber.Ctx) error {
 	if err := s.hasPermOnAgent(c, id); err != nil {
 		return err
 	}
-	if _, err := s.agentPK(c, id); err != nil {
-		return err
+	var platform string
+	res := s.DB.WithContext(c.Context()).Table("agents_agent").Select("plat").Where("agent_id = ?", id).Limit(1).Scan(&platform)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return agentNotFound()
 	}
 	if s.NATS == nil {
 		return fiber.ErrNotImplemented
+	}
+	if platform == "linux" {
+		if sample := s.linuxMetrics(c.Context(), id); len(sample) > 0 {
+			return c.JSON(sample)
+		}
 	}
 	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": "live_metrics"}, 3*time.Second)
 	if errors.Is(err, agentbus.ErrTimeout) {

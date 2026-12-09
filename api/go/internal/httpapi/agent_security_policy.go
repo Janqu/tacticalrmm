@@ -19,6 +19,7 @@ var agentSecurityFeatures = []string{
 }
 
 type agentSecurityPolicyUpdate struct {
+	DNSDomains       *[]string `json:"dns_domains,omitempty"`
 	Revision         string    `json:"revision"`
 	Enabled          *bool     `json:"enabled"`
 	DetectionLevel   *int      `json:"detection_level"`
@@ -27,19 +28,24 @@ type agentSecurityPolicyUpdate struct {
 }
 
 type agentSecurityPolicy struct {
-	Revision           string   `json:"revision"`
-	Enabled            bool     `json:"enabled"`
-	DetectionLevel     int      `json:"detection_level"`
-	BlockingLevel      int      `json:"blocking_level"`
-	DisabledFeatures   []string `json:"disabled_features"`
-	SupportedFeatures  []string `json:"supported_features"`
-	SnortConfigured    bool     `json:"snort_configured"`
-	HTTPLogsConfigured bool     `json:"http_logs_configured"`
-	FirewallError      string   `json:"firewall_error,omitempty"`
-	CanEdit            bool     `json:"can_edit"`
+	DNSDomains         *[]string `json:"dns_domains,omitempty"`
+	Revision           string    `json:"revision"`
+	Enabled            bool      `json:"enabled"`
+	DetectionLevel     int       `json:"detection_level"`
+	BlockingLevel      int       `json:"blocking_level"`
+	DisabledFeatures   []string  `json:"disabled_features"`
+	SupportedFeatures  []string  `json:"supported_features"`
+	SnortConfigured    bool      `json:"snort_configured"`
+	HTTPLogsConfigured bool      `json:"http_logs_configured"`
+	FirewallError      string    `json:"firewall_error,omitempty"`
+	CanEdit            bool      `json:"can_edit"`
 }
 
 func (s *Server) registerAgentSecurityPolicy(app *fiber.App) {
+	app.Get("/ids-policy/:agentid/dns-filter/:scope/", s.authenticateAgentCallback, s.dnsFilterForResolver)
+	app.Add([]string{fiber.MethodGet, fiber.MethodPut}, "/agents/:agent_id/dns-filter/:scope/", s.authenticate, s.dnsFilter)
+	app.Get("/ids-policy/:agentid/allowlist/", s.authenticateAgentCallback, s.idsAgentAllowlist)
+	app.Add([]string{fiber.MethodGet, fiber.MethodPost, fiber.MethodDelete}, "/agents/:agent_id/ids-exceptions/", s.authenticate, s.idsExceptions)
 	app.Get("/agents/:agent_id/security-policy/", s.authenticate, s.agentSecurityPolicy)
 	app.Put("/agents/:agent_id/security-policy/", s.authenticate, s.agentSecurityPolicy)
 }
@@ -97,7 +103,7 @@ func (s *Server) agentSecurityPolicy(c fiber.Ctx) error {
 			Message: p.User.Username + " requested a security policy change on " + agent.Hostname + ".",
 			AfterValue: map[string]any{
 				"enabled": *update.Enabled, "detection_level": *update.DetectionLevel,
-				"blocking_level": *update.BlockingLevel, "disabled_features": *update.DisabledFeatures,
+				"dns_domains": update.DNSDomains, "blocking_level": *update.BlockingLevel, "disabled_features": *update.DisabledFeatures,
 			}, DebugInfo: map[string]any{"ip": c.IP()},
 		}); err != nil {
 			return err
@@ -126,7 +132,7 @@ func (s *Server) agentSecurityPolicy(c fiber.Ctx) error {
 func parseAgentSecurityPolicy(body []byte) (agentSecurityPolicyUpdate, error) {
 	var update agentSecurityPolicyUpdate
 	var fields map[string]json.RawMessage
-	if len(body) > 4096 || json.Unmarshal(body, &fields) != nil || len(fields) != 5 || json.Unmarshal(body, &update) != nil ||
+	if len(body) > 4096 || json.Unmarshal(body, &fields) != nil || (len(fields) != 5 && !(len(fields) == 6 && updateHasDomains(fields))) || json.Unmarshal(body, &update) != nil ||
 		!validAgentSecurityRevision(update.Revision) || update.Enabled == nil || update.DetectionLevel == nil ||
 		update.BlockingLevel == nil || update.DisabledFeatures == nil {
 		return update, fiber.NewError(400, "Incomplete or invalid security policy.")
@@ -141,6 +147,11 @@ func parseAgentSecurityPolicy(body []byte) (agentSecurityPolicyUpdate, error) {
 		}
 	}
 	return update, nil
+}
+
+func updateHasDomains(fields map[string]json.RawMessage) bool {
+	data, ok := fields["dns_domains"]
+	return ok && string(data) != "null"
 }
 
 func validAgentSecurityRevision(revision string) bool {

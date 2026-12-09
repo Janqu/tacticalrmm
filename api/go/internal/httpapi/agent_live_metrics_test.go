@@ -29,3 +29,15 @@ func TestLiveMetricsSample(t *testing.T) {
 		}
 	}
 }
+
+func TestProcMetrics(t *testing.T) {
+	got := fiber.Map{}
+	parseProcMetrics(got, "/proc/stat", "cpu 10 2 3 80 5 1 4 5 2 1")
+	parseProcMetrics(got, "/proc/meminfo", "MemTotal: 10 kB\nMemAvailable: 4 kB")
+	parseProcMetrics(got, "/proc/net/dev", " lo: 1 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0\n eth0: 12 0 0 0 0 0 0 0 24 0 0 0 0 0 0 0")
+	parseProcMetrics(got, "/proc/diskstats", "8 0 sda 1 0 4 2 3 0 8 4 0 4 1\n8 1 sda1 0 0 -2 0 3 0 3 0 0 0 0")
+	want := fiber.Map{"cpu_ticks": [2]uint64{110, 85}, "memory_total_bytes": uint64(10240), "memory_available_bytes": uint64(4096), "interfaces": map[string][2]uint64{"eth0": {12, 24}}, "disks": map[string][2]uint64{"sda": {2048, 4096}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("metrics: %#v", got)
+	}
+}

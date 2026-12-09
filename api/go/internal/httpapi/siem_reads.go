@@ -9,6 +9,10 @@ import (
 )
 
 func (s *Server) registerSIEMReads(app *fiber.App) {
+	app.Get("/agents/:agent_id/security-analytics/", s.authenticate, s.securityAnalytics)
+	base := "/alerts/siem/:pk<regex(^[0-9]+$)>/ai/"
+	app.Get(base, s.authenticate, ticketWritePermission, s.siemAI)
+	app.Post(base+":action<regex(^(analyze|ticket)$)>/", s.authenticate, ticketWritePermission, s.siemAI)
 	app.Get("/alerts/siem/", s.authenticate, s.readSIEMAlerts)
 	app.Get("/alerts/siem/:pk<regex(^[0-9]+$)>/", s.authenticate, s.readSIEMAlerts)
 }
@@ -37,6 +41,7 @@ type siemAlert struct {
 	Detail          string    `json:"detail,omitempty"`
 	EventID         int       `json:"event_id,omitempty"`
 	MuteID          int64     `json:"mute_id,omitempty" gorm:"->"`
+	CanReview       bool      `json:"can_review,omitempty" gorm:"-"`
 	CanMute         bool      `json:"can_mute,omitempty" gorm:"-"`
 }
 
@@ -90,6 +95,7 @@ func (s *Server) readSIEMAlerts(c fiber.Ctx) error {
 		if result.RowsAffected != 1 {
 			return fiber.NewError(404, "SIEM alert not found.")
 		}
+		alert.CanReview = ticketAIAllowed(p)
 		alert.MuteID, alert.CanMute, err = s.siemMuteInfo(c, id)
 		if err != nil {
 			return err
