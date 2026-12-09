@@ -325,15 +325,28 @@ func TestPortalUsersCustomerAdminPostgres(t *testing.T) {
 	if err := f.tx.Table("logs_auditlog").Select("debug_info::text").Where("username=? AND message=?", admin.Email, "Customer portal sessions revoked by customer admin").Scan(&debug).Error; err != nil || !strings.Contains(debug, fmt.Sprintf(`"portal_contact_id": %d`, admin.ID)) {
 		t.Fatalf("audit actor: %q %v", debug, err)
 	}
-	// Invitations: own sites only, unique addresses, never into another client's domain.
+	// Invitations: own sites only, and only addresses on the client's own
+	// approved portal domains; foreign or private addresses stay staff-only.
+	f.tx.Exec(`INSERT INTO go_service_portal_domain(domain,site_id) VALUES('kunde.test',1),('fremd.test',3)`)
 	f.portal(t, app, "POST", "users/", `{"email":"neu@kunde.test","name":"Neu","site_id":3}`, as, 404)
-	f.portal(t, app, "POST", "users/", `{"email":"user@kunde.test","name":"Doppelt","site_id":1}`, as, 409)
-	f.tx.Exec(`INSERT INTO go_service_portal_domain(domain,site_id) VALUES('fremd.test',3)`)
-	f.portal(t, app, "POST", "users/", `{"email":"neu@fremd.test","name":"Fremd","site_id":1}`, as, 409)
-	out := f.portal(t, app, "POST", "users/", `{"email":"Neu@Kunde.test","name":"Nina Neu","site_id":2}`, as, 201)
-	if !strings.Contains(string(out), `"mail_sent":false`) || f.count(t, "go_service_contact", "email='neu@kunde.test' AND origin='invited' AND client_id=1 AND site_id=2 AND enabled AND NOT customer_admin AND created_at IS NOT NULL") != 1 {
-		t.Fatalf("invite: %s", out)
+	f.portal(t, app, "POST", "users/", `{"email":"bob@fremd.test","name":"Bob","site_id":1}`, as, 400)
+	f.portal(t, app, "POST", "users/", `{"email":"bob@gmail.test","name":"Bob","site_id":1}`, as, 400)
+	if f.count(t, "go_service_contact", "email LIKE 'bob@%'") != 0 {
+		t.Fatal("foreign address claimed")
 	}
+	// Existing and new addresses answer alike.
+	existing := f.portal(t, app, "POST", "users/", `{"email":"user@kunde.test","name":"Doppelt","site_id":1}`, as, 202)
+	out := f.portal(t, app, "POST", "users/", `{"email":"Neu@Kunde.test","name":"Nina Neu","site_id":2}`, as, 202)
+	if string(existing) != string(out) || f.count(t, "go_service_contact", "email='neu@kunde.test' AND origin='invited' AND client_id=1 AND site_id=2 AND enabled AND NOT customer_admin AND created_at IS NOT NULL") != 1 {
+		t.Fatalf("invite: %s / %s", existing, out)
+	}
+	// Daily cap per client (lowered here to stay below the IP rate limit).
+	defer func(cap int64) { portalInviteDaily = cap }(portalInviteDaily)
+	portalInviteDaily = 3
+	for i := 1; i < 3; i++ {
+		f.portal(t, app, "POST", "users/", fmt.Sprintf(`{"email":"n%d@kunde.test","name":"","site_id":1}`, i), as, 202)
+	}
+	f.portal(t, app, "POST", "users/", `{"email":"zuviel@kunde.test","name":"","site_id":1}`, as, 429)
 	// Losing the flag closes the admin surface on the next request.
 	f.tx.Exec("UPDATE go_service_contact SET customer_admin=false WHERE id=?", admin.ID)
 	f.portal(t, app, "GET", "users/", "", as, 404)

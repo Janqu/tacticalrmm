@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -392,8 +393,19 @@ func (s *Server) portalAdminUsers(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"results": rows, "sites": sites, "self_id": contact.ID})
 }
 
-const portalInviteRefused = "Diese Adresse kann nicht eingeladen werden. Bitte wenden Sie sich an den Service Desk."
+const (
+	portalInviteForeign = "Diese Adresse kann nur QDT anlegen."
+	portalInviteNotice  = "Falls die Adresse noch keinen Zugang hat, wurde sie eingeladen und erhält einen Anmeldelink."
+)
 
+// portalInviteDaily caps invitations per client and 24 hours (a variable for tests).
+var portalInviteDaily int64 = 20
+
+// portalAdminInvite lets customer admins add colleagues, but only with an
+// address on a portal domain staff approved for their own client: anything
+// else could claim another firm's or a private address, whose inbound mail
+// would then be filed under this client. New and existing addresses get the
+// same answer, so the endpoint does not enumerate registrations.
 func (s *Server) portalAdminInvite(c fiber.Ctx) error {
 	var input struct {
 		Email  string `json:"email"`
@@ -414,35 +426,45 @@ func (s *Server) portalAdminInvite(c fiber.Ctx) error {
 	clientID := portalContact(c).ClientID
 	origin := "invited"
 	invited := serviceContact{Email: email, Name: input.Name, SiteID: input.SiteID, ClientID: clientID, Enabled: true, Origin: &origin}
+	created := false
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := portalOwnSite(tx, c, input.SiteID); err != nil {
 			return err
 		}
-		// A domain staff approved for another client belongs to that client.
-		var foreign int64
-		if err := portalDomainQuery(tx).Where("d.domain=? AND s.client_id<>?", portalEmailDomain(email), clientID).Count(&foreign).Error; err != nil {
+		var own int64
+		if err := portalDomainQuery(tx).Where("d.domain=? AND d.enabled AND s.client_id=?", portalEmailDomain(email), clientID).Count(&own).Error; err != nil {
 			return err
 		}
-		if foreign > 0 {
-			return fiber.NewError(409, portalInviteRefused)
+		if own == 0 {
+			return fiber.NewError(400, portalInviteForeign)
+		}
+		// Serialize per client so the daily cap holds under concurrent requests.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("portal-invite:%d", clientID)).Error; err != nil {
+			return err
+		}
+		var recent int64
+		if err := tx.Table("go_service_contact").Where("client_id=? AND origin='invited' AND created_at>now()-interval '24 hours'", clientID).Count(&recent).Error; err != nil {
+			return err
+		}
+		if recent >= portalInviteDaily {
+			return fiber.NewError(429, "Das Tageslimit für Einladungen ist erreicht. Bitte morgen erneut versuchen oder den Service Desk kontaktieren.")
 		}
 		result := tx.Table("go_service_contact").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "email"}}, DoNothing: true}).Create(&invited)
-		if result.Error != nil {
+		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		if result.RowsAffected == 0 {
-			return fiber.NewError(409, portalInviteRefused)
-		}
+		created = true
 		return audit.Write(tx, portalAdminAudit(c, "Customer portal user invited", nil, contactAuditValue(invited)))
 	})
 	if err != nil {
 		return err
 	}
-	sent, err := s.portalLoginLink(c.Context(), c.Locals("service_desk_config").(ServiceDeskConfig), "id=?", invited.ID)
-	if err != nil {
-		return err
+	if created {
+		if _, err := s.portalLoginLink(c.Context(), c.Locals("service_desk_config").(ServiceDeskConfig), "id=?", invited.ID); err != nil {
+			return err
+		}
 	}
-	return c.Status(201).JSON(fiber.Map{"id": invited.ID, "mail_sent": sent})
+	return c.Status(202).JSON(fiber.Map{"detail": portalInviteNotice})
 }
 
 func (s *Server) portalAdminUserSave(c fiber.Ctx) error {
