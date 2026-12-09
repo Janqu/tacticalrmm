@@ -50,6 +50,13 @@ func TestInventoryAttachmentsPostgres(t *testing.T) {
 	if err := tx.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
+	photoSource, err := os.ReadFile("../../migrations/116_portal_photo_source.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Exec(string(photoSource)).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, q := range []string{
 		`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Status test',false,'{}')`,
 		`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Local',1,false,'{}')`,

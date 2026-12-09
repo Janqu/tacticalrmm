@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -202,22 +204,54 @@ func (s *Server) inventoryAttachmentList(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	output, err := s.listAssetAttachments(db, id, nil)
+	output, err := s.listAssetAttachments(db, id, false)
 	if err != nil {
 		return err
 	}
 	return c.JSON(output)
 }
 
-// listAssetAttachments returns the decrypted metadata of an asset's attachments
-// whose names pass keep (all when nil).
-func (s *Server) listAssetAttachments(db *gorm.DB, assetID int64, keep func(string) bool) ([]fiber.Map, error) {
+// The customer portal sees only device photos staff took for a floor plan or
+// customers uploaded; other attachments (labels, password stickers) stay internal.
+const portalAttachmentSources = "source IN ('plan','portal')"
+
+// portalPhotoUploadMax caps customer uploads per device below the overall
+// 50-attachment limit, so customers cannot exhaust it for staff.
+const portalPhotoUploadMax = 20
+
+// imageMatchesName reports whether content decodes as the image format its
+// extension names.
+func imageMatchesName(name string, content []byte) bool {
+	_, format, err := image.DecodeConfig(bytes.NewReader(content))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png":
+		return format == "png"
+	case ".jpg", ".jpeg":
+		return format == "jpeg"
+	case ".webp":
+		return format == "webp"
+	case ".gif":
+		return format == "gif"
+	}
+	return false
+}
+
+// listAssetAttachments returns the decrypted metadata of an asset's attachments;
+// portal limits them to customer-visible photos.
+func (s *Server) listAssetAttachments(db *gorm.DB, assetID int64, portal bool) ([]fiber.Map, error) {
 	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
 	if err != nil {
 		return nil, err
 	}
 	rows := []inventoryAttachment{}
-	if err := db.Table("qdt_inventory_assetattachment").Select("id,encrypted_name,size,uploaded_at").Where("asset_id=?", assetID).Order("uploaded_at DESC,id DESC").Find(&rows).Error; err != nil {
+	q := db.Table("qdt_inventory_assetattachment").Select("id,encrypted_name,size,uploaded_at").Where("asset_id=?", assetID)
+	if portal {
+		q = q.Where(portalAttachmentSources)
+	}
+	if err := q.Order("uploaded_at DESC,id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	output := make([]fiber.Map, 0, len(rows))
@@ -226,7 +260,7 @@ func (s *Server) listAssetAttachments(db *gorm.DB, assetID int64, keep func(stri
 		if err != nil {
 			return nil, err
 		}
-		if keep == nil || keep(name) {
+		if !portal || portalPhoto(name) {
 			output = append(output, fiber.Map{"id": row.ID, "name": name, "size": row.Size, "uploaded_at": row.UploadedAt.Format(time.RFC3339Nano)})
 		}
 	}
@@ -255,7 +289,9 @@ type encryptedAttachment struct {
 	content       []byte
 }
 
-func (s *Server) readEncryptedAttachment(c fiber.Ctx, keep func(string) bool) (encryptedAttachment, error) {
+// readEncryptedAttachment validates and encrypts an upload; images requires a
+// photo whose content decodes in the format its extension names.
+func (s *Server) readEncryptedAttachment(c fiber.Ctx, images bool) (encryptedAttachment, error) {
 	var upload encryptedAttachment
 	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
 	if err != nil {
@@ -265,7 +301,7 @@ func (s *Server) readEncryptedAttachment(c fiber.Ctx, keep func(string) bool) (e
 	if err != nil {
 		return upload, err
 	}
-	if keep != nil && !keep(name) {
+	if images && (!portalPhoto(name) || !imageMatchesName(name, content)) {
 		return upload, fiber.NewError(400, "Bitte ein Bild im Format PNG, JPEG, WebP oder GIF hochladen.")
 	}
 	upload.name, upload.size = name, len(content)
@@ -279,7 +315,7 @@ func (s *Server) readEncryptedAttachment(c fiber.Ctx, keep func(string) bool) (e
 }
 
 // insertAssetAttachment stores an upload for a locked asset; uploadedBy is nil for portal contacts.
-func insertAssetAttachment(tx *gorm.DB, assetID int64, upload encryptedAttachment, now time.Time, uploadedBy *int64) (int64, error) {
+func insertAssetAttachment(tx *gorm.DB, assetID int64, upload encryptedAttachment, now time.Time, uploadedBy *int64, source *string) (int64, error) {
 	var count int64
 	if err := tx.Table("qdt_inventory_assetattachment").Where("asset_id=?", assetID).Count(&count).Error; err != nil {
 		return 0, err
@@ -287,8 +323,16 @@ func insertAssetAttachment(tx *gorm.DB, assetID int64, upload encryptedAttachmen
 	if count >= 50 {
 		return 0, fiber.NewError(400, "Maximal 50 Anhänge pro Gerät sind erlaubt.")
 	}
+	if source != nil && *source == "portal" {
+		if err := tx.Table("qdt_inventory_assetattachment").Where("asset_id=? AND source='portal'", assetID).Count(&count).Error; err != nil {
+			return 0, err
+		}
+		if count >= portalPhotoUploadMax {
+			return 0, fiber.NewError(400, fmt.Sprintf("Maximal %d Kundenfotos pro Gerät sind erlaubt.", portalPhotoUploadMax))
+		}
+	}
 	var id int64
-	err := tx.Raw(`INSERT INTO qdt_inventory_assetattachment(asset_id,encrypted_name,encrypted_content,size,uploaded_at,uploaded_by_id) VALUES(?,?,?,?,?,?) RETURNING id`, assetID, upload.encryptedName, upload.content, upload.size, now, uploadedBy).Scan(&id).Error
+	err := tx.Raw(`INSERT INTO qdt_inventory_assetattachment(asset_id,encrypted_name,encrypted_content,size,uploaded_at,uploaded_by_id,source) VALUES(?,?,?,?,?,?,?) RETURNING id`, assetID, upload.encryptedName, upload.content, upload.size, now, uploadedBy, source).Scan(&id).Error
 	return id, err
 }
 
@@ -298,7 +342,13 @@ func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
 	if _, err := attachmentAsset(db, c, false); err != nil {
 		return err
 	}
-	upload, err := s.readEncryptedAttachment(c, nil)
+	// Floor-plan photos (?source=plan) are images the customer portal may show.
+	var source *string
+	if c.Query("source") == "plan" {
+		plan := "plan"
+		source = &plan
+	}
+	upload, err := s.readEncryptedAttachment(c, source != nil)
 	if err != nil {
 		return err
 	}
@@ -309,7 +359,7 @@ func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if attachmentID, err = insertAssetAttachment(tx, assetID, upload, now, &principal(c).User.ID); err != nil {
+		if attachmentID, err = insertAssetAttachment(tx, assetID, upload, now, &principal(c).User.ID, source); err != nil {
 			return err
 		}
 		return attachmentEvent(tx, c, assetID, attachmentID, false)
@@ -339,14 +389,18 @@ func (s *Server) inventoryAttachmentDownload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return s.sendAssetAttachment(c, db, asset, id, nil)
+	return s.sendAssetAttachment(c, db, asset, id, false)
 }
 
 // sendAssetAttachment always downloads as an octet-stream attachment; names
 // failing keep are reported as missing.
-func (s *Server) sendAssetAttachment(c fiber.Ctx, db *gorm.DB, asset, id int64, keep func(string) bool) error {
+func (s *Server) sendAssetAttachment(c fiber.Ctx, db *gorm.DB, asset, id int64, portal bool) error {
 	var row inventoryAttachment
-	if err := db.Table("qdt_inventory_assetattachment").Where("id=? AND asset_id=?", id, asset).Take(&row).Error; err != nil {
+	q := db.Table("qdt_inventory_assetattachment").Where("id=? AND asset_id=?", id, asset)
+	if portal {
+		q = q.Where(portalAttachmentSources)
+	}
+	if err := q.Take(&row).Error; err != nil {
 		return lookupError(err, "Attachment")
 	}
 	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
@@ -357,7 +411,7 @@ func (s *Server) sendAssetAttachment(c fiber.Ctx, db *gorm.DB, asset, id int64, 
 	if err != nil {
 		return err
 	}
-	if keep != nil && !keep(name) {
+	if portal && !portalPhoto(name) {
 		return fiber.NewError(404, "Not found.")
 	}
 	if row.Size <= 0 || row.Size > inventoryAttachmentMax || len(row.Content) > 14*1024*1024 {

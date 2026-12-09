@@ -255,7 +255,7 @@ func (s *Server) portalDevicePhotos(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	photos, err := s.listAssetAttachments(db, asset, portalPhoto)
+	photos, err := s.listAssetAttachments(db, asset, true)
 	if err != nil {
 		return err
 	}
@@ -273,7 +273,7 @@ func (s *Server) portalDevicePhotoDownload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return s.sendAssetAttachment(c, db, asset, id, portalPhoto)
+	return s.sendAssetAttachment(c, db, asset, id, true)
 }
 
 func (s *Server) portalDevicePhotoUpload(c fiber.Ctx) error {
@@ -282,7 +282,7 @@ func (s *Server) portalDevicePhotoUpload(c fiber.Ctx) error {
 	if _, err := portalPhotoAsset(db, c, false); err != nil {
 		return err
 	}
-	upload, err := s.readEncryptedAttachment(c, portalPhoto)
+	upload, err := s.readEncryptedAttachment(c, true)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,8 @@ func (s *Server) portalDevicePhotoUpload(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if id, err = insertAssetAttachment(tx, asset, upload, now, nil); err != nil {
+		source := "portal"
+		if id, err = insertAssetAttachment(tx, asset, upload, now, nil, &source); err != nil {
 			return err
 		}
 		actor := "Kundenportal: " + contact.Email

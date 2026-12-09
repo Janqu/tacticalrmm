@@ -83,6 +83,7 @@ var migrations = []string{
 	"113_portal_floorplans.sql",
 	"114_portal_users.sql",
 	"115_avatars.sql",
+	"116_portal_photo_source.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

@@ -75,7 +75,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "113_portal_floorplans.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "113_portal_floorplans.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -269,6 +269,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	upload(1, "notiz.txt", []byte("hello world"), admin, 400)
+	upload(1, "fake.png", []byte("\x89PNG\r\n\x1a\nnot really an image"), admin, 400) // signature only, no decodable image
 	upload(3, "foto.png", pngData.Bytes(), admin, 404) // other client's device
 	upload(6, "foto.png", pngData.Bytes(), admin, 404) // not placed on the plan
 	upload(1, "foto.png", pngData.Bytes(), user, 404)
@@ -285,7 +286,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	key := fernet.MustDecodeKeys(attachmentFixtureKey)[0]
 	encName, _ := fernet.EncryptAndSign([]byte("vertrag.pdf"), key)
 	encContent, _ := fernet.EncryptAndSign([]byte("%PDF-1.4"), key)
-	pdfID, err := insertAssetAttachment(tx, 1, encryptedAttachment{name: "vertrag.pdf", size: 8, encryptedName: encName, content: encContent}, time.Now().UTC(), nil)
+	pdfID, err := insertAssetAttachment(tx, 1, encryptedAttachment{name: "vertrag.pdf", size: 8, encryptedName: encName, content: encContent}, time.Now().UTC(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,8 +301,29 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	if !bytes.Equal(data, pngData.Bytes()) || headers.Header.Get("Content-Type") != "application/octet-stream" || headers.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("photo download differs or is served inline")
 	}
-	staff, err := s.listAssetAttachments(tx, 1, nil)
-	if err != nil || len(staff) != 2 {
+	// Staff photos show only when taken for the plan; other staff images stay internal.
+	encLabel, _ := fernet.EncryptAndSign([]byte("etikett.png"), key)
+	encPNG, _ := fernet.EncryptAndSign(pngData.Bytes(), key)
+	plan := "plan"
+	labelID, _ := insertAssetAttachment(tx, 1, encryptedAttachment{name: "etikett.png", size: pngData.Len(), encryptedName: encLabel, content: encPNG}, time.Now().UTC(), nil, nil)
+	planID, _ := insertAssetAttachment(tx, 1, encryptedAttachment{name: "etikett.png", size: pngData.Len(), encryptedName: encLabel, content: encPNG}, time.Now().UTC(), nil, &plan)
+	var shown struct{ Results []struct{ ID int64 } }
+	json.Unmarshal(call("GET", planPath+"devices/1/photos/", "", admin, 200), &shown)
+	if len(shown.Results) != 2 || shown.Results[0].ID != planID && shown.Results[1].ID != planID {
+		t.Fatalf("portal photo list: %+v", shown)
+	}
+	call("GET", fmt.Sprintf("%sdevices/1/photos/%d/", planPath, labelID), "", admin, 404)
+	call("GET", fmt.Sprintf("%sdevices/1/photos/%d/", planPath, planID), "", admin, 200)
+	// Customer uploads have their own per-device cap.
+	portal := "portal"
+	for i := 0; i < portalPhotoUploadMax-1; i++ {
+		if _, err := insertAssetAttachment(tx, 1, encryptedAttachment{name: "foto.png", size: pngData.Len(), encryptedName: encLabel, content: encPNG}, time.Now().UTC(), nil, &portal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload(1, "foto.png", pngData.Bytes(), admin, 400)
+	staff, err := s.listAssetAttachments(tx, 1, false)
+	if err != nil || len(staff) != 4+portalPhotoUploadMax-1 {
 		t.Fatalf("staff list: %v %v", staff, err)
 	}
 
