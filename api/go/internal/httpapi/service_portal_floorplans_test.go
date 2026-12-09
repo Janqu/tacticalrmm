@@ -270,8 +270,8 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	upload(1, "notiz.txt", []byte("hello world"), admin, 400)
 	upload(1, "fake.png", []byte("\x89PNG\r\n\x1a\nnot really an image"), admin, 400) // signature only, no decodable image
-	upload(3, "foto.png", pngData.Bytes(), admin, 404) // other client's device
-	upload(6, "foto.png", pngData.Bytes(), admin, 404) // not placed on the plan
+	upload(3, "foto.png", pngData.Bytes(), admin, 404)                                // other client's device
+	upload(6, "foto.png", pngData.Bytes(), admin, 404)                                // not placed on the plan
 	upload(1, "foto.png", pngData.Bytes(), user, 404)
 	upload(1, "foto.png", pngData.Bytes(), foreign, 404)
 	var actor string
