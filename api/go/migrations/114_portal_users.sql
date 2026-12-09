@@ -13,3 +13,7 @@ CREATE TABLE IF NOT EXISTS go_service_portal_client (
  client_id bigint PRIMARY KEY REFERENCES clients_client(id) ON DELETE CASCADE,
  ticket_visibility text NOT NULL DEFAULT 'company' CHECK(ticket_visibility IN ('company','site','own'))
 );
+
+-- Who locked a contact: customer admins may only lift their own locks.
+ALTER TABLE go_service_contact ADD COLUMN IF NOT EXISTS locked_by text CHECK(locked_by IN ('staff','customer'));
+UPDATE go_service_contact SET locked_by='staff' WHERE NOT enabled AND locked_by IS NULL;

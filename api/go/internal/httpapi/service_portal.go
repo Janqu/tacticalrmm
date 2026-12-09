@@ -100,6 +100,8 @@ type serviceContact struct {
 	Origin      *string    `json:"origin" gorm:"default:null"`
 	CreatedAt   *time.Time `json:"created_at" gorm:"->"`
 	LastLoginAt *time.Time `json:"last_login_at" gorm:"->"`
+	// LockedBy is staff or customer while the contact is disabled.
+	LockedBy *string `json:"locked_by" gorm:"->"`
 }
 type portalToken struct {
 	Digest    string `gorm:"primaryKey"`

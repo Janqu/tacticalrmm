@@ -249,6 +249,9 @@ func TestPortalUsersStaffPostgres(t *testing.T) {
 	if f.count(t, "go_service_contact", "id=? AND NOT enabled", lager.ID) != 1 || f.count(t, "go_service_contact", "id=? AND enabled", foreign.ID) != 1 || f.count(t, "go_service_portal_token", "contact_id=?", lager.ID) != 0 {
 		t.Fatal("bulk lock applied wrongly")
 	}
+	if f.count(t, "go_service_contact", "id=? AND locked_by='staff'", lager.ID) != 1 {
+		t.Fatal("staff lock not marked")
+	}
 	if f.count(t, "logs_auditlog", "message='Customer portal user locked' AND username='tech'") != 1 {
 		t.Fatal("bulk lock audit")
 	}
@@ -320,6 +323,17 @@ func TestPortalUsersCustomerAdminPostgres(t *testing.T) {
 	if f.count(t, "go_service_contact", "customer_admin") != 2 || f.count(t, "go_service_contact", "NOT enabled") != 0 {
 		t.Fatal("refused changes applied")
 	}
+	// Other admins are QDT's business; so is a lock QDT set.
+	second := serviceContact{Email: "zweit@kunde.test", SiteID: 1, ClientID: 1, Enabled: true, CustomerAdmin: true}
+	f.tx.Table("go_service_contact").Create(&second)
+	for _, r := range []struct{ method, path, body string }{{"PUT", "users/%d/", `{"enabled":false}`}, {"PUT", "users/%d/", `{"site_id":2}`}, {"POST", "users/%d/logout/", ""}, {"DELETE", "users/%d/avatar/", ""}} {
+		f.portal(t, app, r.method, fmt.Sprintf(r.path, second.ID), r.body, as, 403)
+	}
+	f.tx.Exec("UPDATE go_service_contact SET enabled=false, locked_by='staff' WHERE id=?", user.ID)
+	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", user.ID), `{"enabled":true}`, as, 403)
+	f.tx.Exec("UPDATE go_service_contact SET enabled=false, locked_by=NULL WHERE id=?", user.ID)
+	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", user.ID), `{"enabled":true}`, as, 403)
+	f.tx.Exec("UPDATE go_service_contact SET enabled=true WHERE id=?", user.ID)
 	// Allowed: move, lock (revokes sessions), unlock, sign out.
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", user.ID), `{"site_id":2}`, as, 200)
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", lager.ID), `{"enabled":false}`, as, 200)
@@ -327,6 +341,11 @@ func TestPortalUsersCustomerAdminPostgres(t *testing.T) {
 		t.Fatal("admin edits not applied")
 	}
 	f.portal(t, app, "GET", "me/", "", f.sessions[lager.Email], 401)
+	if f.count(t, "go_service_contact", "id=? AND locked_by='customer'", lager.ID) != 1 {
+		t.Fatal("customer lock not marked")
+	}
+	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", lager.ID), `{"enabled":true}`, as, 200)
+	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", lager.ID), `{"enabled":false}`, as, 200)
 	f.portal(t, app, "POST", fmt.Sprintf("users/%d/logout/", user.ID), "", as, 204)
 	f.portal(t, app, "GET", "me/", "", f.sessions[user.Email], 401)
 	var debug string

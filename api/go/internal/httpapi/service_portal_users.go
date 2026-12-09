@@ -34,6 +34,8 @@ func (s *Server) registerPortalUsers(app *fiber.App, base string, writeRate fibe
 	app.Post(user+"logout/", s.portalAuthenticate, portalAdminGuard, writeRate, s.portalAdminUserLogout)
 }
 
+var lockStaff, lockCustomer = "staff", "customer"
+
 var portalVisibilityModes = []string{"company", "site", "own"}
 
 type portalUserRow struct {
@@ -47,6 +49,7 @@ type portalUserRow struct {
 	Origin        *string    `json:"origin"`
 	CreatedAt     *time.Time `json:"created_at"`
 	LastLoginAt   *time.Time `json:"last_login_at"`
+	LockedBy      *string    `json:"locked_by"`
 	SiteName      string     `json:"site_name"`
 	ClientName    string     `json:"client_name,omitempty"`
 }
@@ -209,7 +212,15 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		}
 		saved = old
 		saved.Email, saved.Name, saved.SiteID, saved.CustomerAdmin, saved.Enabled = email, input.Name, input.SiteID, input.CustomerAdmin, input.Enabled
-		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "enabled": saved.Enabled}).Error; err != nil {
+		// A new lock is QDT's; an existing lock keeps its origin, unlocking clears it.
+		lockedBy := old.LockedBy
+		if saved.Enabled {
+			lockedBy = nil
+		} else if old.Enabled {
+			lockedBy = &lockStaff
+		}
+		saved.LockedBy = lockedBy
+		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "enabled": saved.Enabled, "locked_by": lockedBy}).Error; err != nil {
 			return err
 		}
 		// A Microsoft link was proved for the old address; the new one must be proved again.
@@ -301,7 +312,11 @@ func (s *Server) portalUserActions(c fiber.Ctx) error {
 				if row.Enabled == enabled {
 					continue
 				}
-				if err := tx.Table("go_service_contact").Where("id=?", row.ID).Update("enabled", enabled).Error; err != nil {
+				lockedBy := &lockStaff
+				if enabled {
+					lockedBy = nil
+				}
+				if err := tx.Table("go_service_contact").Where("id=?", row.ID).Updates(map[string]any{"enabled": enabled, "locked_by": lockedBy}).Error; err != nil {
 					return err
 				}
 				if !enabled {
@@ -364,6 +379,10 @@ func portalAdminContact(tx *gorm.DB, c fiber.Ctx) (serviceContact, error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = fiber.NewError(404, "Nicht gefunden.")
 	}
+	// Customer admins are peers; only QDT changes another admin's account.
+	if err == nil && row.CustomerAdmin && row.ID != portalContact(c).ID {
+		err = fiber.NewError(403, "Andere Kunden-Admins verwaltet ausschließlich QDT.")
+	}
 	return row, err
 }
 
@@ -385,7 +404,7 @@ func (s *Server) portalAdminUsers(c fiber.Ctx) error {
 	contact := portalContact(c)
 	db := s.DB.WithContext(c.Context())
 	rows := []portalUserRow{}
-	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.origin,p.created_at,p.last_login_at,s.name AS site_name").
+	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.origin,p.created_at,p.last_login_at,p.locked_by,s.name AS site_name").
 		Order("lower(NULLIF(p.name,'')) NULLS LAST, p.email").Limit(2000).Find(&rows).Error; err != nil {
 		return err
 	}
@@ -497,7 +516,16 @@ func (s *Server) portalAdminUserSave(c fiber.Ctx) error {
 			if old.ID == self.ID && !*input.Enabled {
 				return fiber.NewError(400, "Das eigene Konto kann nicht gesperrt werden.")
 			}
+			// Customer admins lift only their own locks, never one set by QDT.
+			if *input.Enabled && !old.Enabled && (old.LockedBy == nil || *old.LockedBy != lockCustomer) {
+				return fiber.NewError(403, "Diese Sperre kann nur QDT aufheben.")
+			}
 			saved.Enabled = *input.Enabled
+			if saved.Enabled {
+				saved.LockedBy = nil
+			} else if old.Enabled {
+				saved.LockedBy = &lockCustomer
+			}
 		}
 		if input.SiteID != nil {
 			if err := portalOwnSite(tx, c, *input.SiteID); err != nil {
@@ -505,7 +533,7 @@ func (s *Server) portalAdminUserSave(c fiber.Ctx) error {
 			}
 			saved.SiteID = *input.SiteID
 		}
-		if err := tx.Table("go_service_contact").Where("id=?", old.ID).Updates(map[string]any{"enabled": saved.Enabled, "site_id": saved.SiteID}).Error; err != nil {
+		if err := tx.Table("go_service_contact").Where("id=?", old.ID).Updates(map[string]any{"enabled": saved.Enabled, "site_id": saved.SiteID, "locked_by": saved.LockedBy}).Error; err != nil {
 			return err
 		}
 		if !saved.Enabled {
