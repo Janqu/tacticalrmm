@@ -227,7 +227,15 @@ func TestPortalUsersStaffPostgres(t *testing.T) {
 	if f.count(t, "go_service_portal_token", "contact_id=?", user.ID) != 1 {
 		t.Fatal("site change revoked sessions")
 	}
+	f.tx.Exec(`INSERT INTO go_service_portal_identity(tenant_id,object_id,contact_id) VALUES(gen_random_uuid(),gen_random_uuid(),?)`, user.ID)
+	edit(user, user.Email, 2, 200)
+	if f.count(t, "go_service_portal_identity", "contact_id=?", user.ID) != 1 {
+		t.Fatal("unchanged address dropped Microsoft link")
+	}
 	edit(user, " Neu@Kunde.Test ", 2, 200)
+	if f.count(t, "go_service_portal_identity", "contact_id=?", user.ID) != 0 {
+		t.Fatal("Microsoft link survived e-mail change")
+	}
 	if f.count(t, "go_service_portal_token", "contact_id=?", user.ID) != 0 || f.count(t, "go_service_contact", "id=? AND email='neu@kunde.test' AND site_id=2", user.ID) != 1 {
 		t.Fatal("e-mail change not normalized or sessions kept")
 	}

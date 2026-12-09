@@ -212,6 +212,12 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "enabled": saved.Enabled}).Error; err != nil {
 			return err
 		}
+		// A Microsoft link was proved for the old address; the new one must be proved again.
+		if email != old.Email {
+			if err := tx.Table("go_service_portal_identity").Where("contact_id=?", id).Delete(&portalMicrosoftIdentity{}).Error; err != nil {
+				return err
+			}
+		}
 		// A new address or a lock ends every session and pending login link.
 		if email != old.Email || !saved.Enabled {
 			if err := revokePortalTokens(tx, id); err != nil {
