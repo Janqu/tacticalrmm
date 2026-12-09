@@ -21,22 +21,22 @@ func (s *Server) registerPortalFloorplans(app *fiber.App, base string, writeRate
 	plans := base + "/floorplans/"
 	plan := plans + ":pk<regex(^[0-9]+$)>/"
 	photos := plan + "devices/:asset<regex(^[0-9]+$)>/photos/"
-	app.Get(plans, s.portalAuthenticate, portalFloorplanGuard, s.portalFloorplanList)
-	app.Get(plan, s.portalAuthenticate, portalFloorplanGuard, s.portalFloorplanDetail)
-	app.Put(plan, s.portalAuthenticate, portalFloorplanGuard, writeRate, s.portalFloorplanSave)
-	app.Get(plan+"background/", s.portalAuthenticate, portalFloorplanGuard, s.portalFloorplanBackground)
-	app.Get(photos, s.portalAuthenticate, portalFloorplanGuard, s.portalDevicePhotos)
-	app.Post(photos, s.portalAuthenticate, portalFloorplanGuard, writeRate, s.portalDevicePhotoUpload)
-	app.Get(photos+":attachment<regex(^[0-9]+$)>/", s.portalAuthenticate, portalFloorplanGuard, s.portalDevicePhotoDownload)
+	app.Get(plans, s.portalAuthenticate, portalAdminGuard, s.portalFloorplanList)
+	app.Get(plan, s.portalAuthenticate, portalAdminGuard, s.portalFloorplanDetail)
+	app.Put(plan, s.portalAuthenticate, portalAdminGuard, writeRate, s.portalFloorplanSave)
+	app.Get(plan+"background/", s.portalAuthenticate, portalAdminGuard, s.portalFloorplanBackground)
+	app.Get(photos, s.portalAuthenticate, portalAdminGuard, s.portalDevicePhotos)
+	app.Post(photos, s.portalAuthenticate, portalAdminGuard, writeRate, s.portalDevicePhotoUpload)
+	app.Get(photos+":attachment<regex(^[0-9]+$)>/", s.portalAuthenticate, portalAdminGuard, s.portalDevicePhotoDownload)
 }
 
 // Device sessions share a machine, never a person, so they never get plan access.
-func portalFloorplanAdmin(contact serviceContact) bool {
+func portalCustomerAdmin(contact serviceContact) bool {
 	return contact.AgentID == nil && contact.Enabled && contact.CustomerAdmin
 }
 
-func portalFloorplanGuard(c fiber.Ctx) error {
-	if !portalFloorplanAdmin(portalContact(c)) {
+func portalAdminGuard(c fiber.Ctx) error {
+	if !portalCustomerAdmin(portalContact(c)) {
 		return fiber.NewError(404, "Nicht gefunden.")
 	}
 	return c.Next()
