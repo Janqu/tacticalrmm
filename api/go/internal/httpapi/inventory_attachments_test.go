@@ -50,6 +50,16 @@ func TestInventoryAttachmentsPostgres(t *testing.T) {
 	if err := tx.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Role permission columns the accounts.Role model writes.
+	for _, f := range []string{"023_mdm", "030_usb_control", "045_mcp_permissions", "048_remote_permissions", "077_ticket_manager_role"} {
+		m, err := os.ReadFile("../../migrations/" + f + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Exec(string(m)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	photoSource, err := os.ReadFile("../../migrations/116_portal_photo_source.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -162,10 +172,11 @@ func TestInventoryAttachmentsPostgres(t *testing.T) {
 	}
 	id := int64(asset["id"].(float64))
 	list := fmt.Sprintf("%s%d/attachments/", path, id)
+	query := ""
 	upload := func(name string, data []byte, token string, want int) []byte {
 		t.Helper()
 		body, kind := attachmentMultipart(t, name, data)
-		req := httptest.NewRequest("POST", list, bytes.NewReader(body))
+		req := httptest.NewRequest("POST", list+query, bytes.NewReader(body))
 		req.Header.Set("Content-Type", kind)
 		req.Header.Set("Authorization", "Token "+token)
 		res, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
@@ -224,6 +235,20 @@ func TestInventoryAttachmentsPostgres(t *testing.T) {
 	call("GET", list, "", "limited", 200)
 	upload("bad.exe", []byte("text"), "limited", 400)
 	upload("fake.png", []byte("<html>bad</html>"), "limited", 400)
+	// Floor-plan photos must be real images and are marked for the portal;
+	// ordinary uploads stay unmarked, i.e. internal.
+	query = "?source=plan"
+	upload("plan.txt", []byte("text"), "limited", 400)
+	upload("plan.png", []byte("\x89PNG\r\n\x1a\nnot an image"), "limited", 400)
+	upload("plan.png", testPNG(t, 4, 4), "limited", 201)
+	query = ""
+	upload("etikett.png", testPNG(t, 4, 4), "limited", 201)
+	var sources []string
+	tx.Table("qdt_inventory_assetattachment").Where("asset_id=? AND size=?", id, len(testPNG(t, 4, 4))).Order("id").Pluck("COALESCE(source,'')", &sources)
+	if len(sources) != 2 || sources[0] != "plan" || sources[1] != "" {
+		t.Fatalf("attachment sources: %v", sources)
+	}
+	exec("DELETE FROM qdt_inventory_assetattachment WHERE asset_id=? AND size=?", id, len(testPNG(t, 4, 4))) // keep the later counts unchanged
 	upload("manual.txt", []byte("text"), "readonly", 403)
 	exec("UPDATE qdt_inventory_asset SET site_id=2 WHERE id=?", id)
 	call("GET", list, "", "limited", 404)
