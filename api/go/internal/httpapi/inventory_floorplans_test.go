@@ -179,7 +179,7 @@ func TestFloorplansPostgres(t *testing.T) {
 	}
 	exec(string(backgrounds))
 	exec(string(backgrounds))
-	portalPlans, err := os.ReadFile("../../migrations/094_portal_floorplans.sql")
+	portalPlans, err := os.ReadFile("../../migrations/113_portal_floorplans.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
