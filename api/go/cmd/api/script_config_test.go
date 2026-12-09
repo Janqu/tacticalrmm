@@ -54,3 +54,17 @@ func TestServerScriptsDisabledByDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIWorkers(t *testing.T) {
+	all, err := apiWorkers(" ")
+	if err != nil || !all("service-desk-mail") || !all("task-dispatch") {
+		t.Fatal("unset must keep every worker")
+	}
+	some, err := apiWorkers("task-dispatch, matrix,email,")
+	if err != nil || !some("task-dispatch") || !some("matrix") || !some("email") || some("service-desk-mail") || some("attachment-scanner") {
+		t.Fatal("only listed workers may start")
+	}
+	if _, err := apiWorkers("task-dispatch,mail"); err == nil {
+		t.Fatal("unknown worker accepted")
+	}
+}

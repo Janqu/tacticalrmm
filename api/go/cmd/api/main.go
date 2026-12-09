@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -321,10 +323,17 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return errConfiguration
 	}
-	if workersEnabled {
+	apiWorker, err := apiWorkers(os.Getenv("QDT_API_WORKERS"))
+	if err != nil {
+		logger.Error("QDT_API_WORKERS is invalid", "reason", err.Error())
+		return errConfiguration
+	}
+	if workersEnabled && apiWorker("remediation-outbox") {
 		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled,
 			PushDeliveriesEnabled: scriptConfig.PushDeliveriesEnabled, PushSender: scriptConfig.PushSender}
 		go func() { _ = worker.RunRemediationOutboxMonitor(ctx) }()
+	}
+	if workersEnabled && apiWorker("service-desk-sla") {
 		var slaReady bool
 		if err := db.Raw("SELECT to_regclass('go_service_sla_policy') IS NOT NULL").Scan(&slaReady).Error; err != nil {
 			return err
@@ -334,15 +343,15 @@ func run(logger *slog.Logger) error {
 			go func() { _ = sla.RunServiceDeskSLA(ctx) }()
 		}
 	}
-	if workersEnabled {
+	if workersEnabled && apiWorker("attachment-scanner") {
 		scanner := &httpapi.Server{DB: db, Logger: logger, Scanner: scriptConfig.Scanner, Attachments: scriptConfig.Attachments}
 		go func() { _ = scanner.RunAttachmentScanner(ctx) }()
 	}
-	if workersEnabled && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {
+	if workersEnabled && apiWorker("service-desk-mail") && (scriptConfig.ServiceDesk.Graph != nil || scriptConfig.ServiceDesk.Settings != nil) {
 		worker := &httpapi.Server{DB: db, Logger: logger, ServiceDesk: scriptConfig.ServiceDesk}
 		go func() { _ = worker.RunServiceDeskMail(ctx) }()
 	}
-	if workersEnabled && bus != nil {
+	if workersEnabled && apiWorker("siem-import") && bus != nil {
 		var ready bool
 		if err := db.Raw("SELECT to_regclass('go_siem_cursor') IS NOT NULL AND to_regclass('go_siem_alert') IS NOT NULL").Scan(&ready).Error; err != nil {
 			return err
@@ -352,11 +361,11 @@ func run(logger *slog.Logger) error {
 			go worker.RunSIEMImport(ctx)
 		}
 	}
-	if workersEnabled && scriptConfig.AutomationFlowsEnabled {
+	if workersEnabled && apiWorker("automation-flows") && scriptConfig.AutomationFlowsEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AutomationFlowsEnabled: true, EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled}
 		go worker.RunAutomationFlows(ctx)
 	}
-	if workersEnabled && scriptConfig.TaskDispatchEnabled {
+	if workersEnabled && apiWorker("task-dispatch") && scriptConfig.TaskDispatchEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, TaskDispatchEnabled: true}
 		go func() {
 			if err := worker.RunTaskDispatch(ctx); err != nil && ctx.Err() == nil {
@@ -364,7 +373,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if workersEnabled && scriptConfig.MatrixDeliveriesEnabled {
+	if workersEnabled && apiWorker("matrix") && scriptConfig.MatrixDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, MatrixDeliveriesEnabled: true}
 		go func() {
 			if err := worker.RunMatrixDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -372,7 +381,7 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 	}
-	if workersEnabled && scriptConfig.EmailDeliveriesEnabled {
+	if workersEnabled && apiWorker("email") && scriptConfig.EmailDeliveriesEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, EmailDeliveriesEnabled: true}
 		go func() {
 			if err := worker.RunEmailDeliveries(ctx); err != nil && ctx.Err() == nil {
@@ -461,6 +470,35 @@ func run(logger *slog.Logger) error {
 		ShutdownTimeout:       15 * time.Second,
 		DisableStartupMessage: true,
 	})
+}
+
+// apiWorkerNames are the background workers QDT_API_WORKERS can select.
+var apiWorkerNames = []string{"task-dispatch", "matrix", "email", "remediation-outbox", "service-desk-sla",
+	"attachment-scanner", "service-desk-mail", "siem-import", "automation-flows"}
+
+// apiWorkers parses QDT_API_WORKERS, a comma-separated list of apiWorkerNames.
+// Unset or empty starts every one of them (the behaviour before the variable
+// existed); otherwise only the listed ones start. Either way each worker still
+// needs QDT_BACKGROUND_WORKERS_ENABLED and its own config flag. Use it to keep
+// workers that another service runs (rmm-service-desk: service-desk-mail,
+// attachment-scanner) out of the API. Workers not named here are unaffected.
+// Unknown names are a startup error so a typo cannot silently stop a worker.
+func apiWorkers(raw string) (func(string) bool, error) {
+	if strings.TrimSpace(raw) == "" {
+		return func(string) bool { return true }, nil
+	}
+	selected := map[string]bool{}
+	for _, name := range strings.Split(raw, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !slices.Contains(apiWorkerNames, name) {
+			return nil, fmt.Errorf("unknown worker %q", name)
+		}
+		selected[name] = true
+	}
+	return func(name string) bool { return selected[name] }, nil
 }
 
 func backgroundWorkersEnabled() (bool, error) {
