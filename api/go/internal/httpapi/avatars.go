@@ -26,10 +26,13 @@ import (
 // with the user or contact. Every avatar URL requires a session.
 const (
 	avatarMaxUpload = 5 << 20
-	avatarMaxSide   = 8192
-	avatarMaxPixels = 40_000_000
+	avatarMaxSide   = 4096
+	avatarMaxPixels = 16_000_000
 	avatarSize      = 256
 )
+
+// avatarDecodes bounds concurrent decodes: each may hold up to ~64 MB of pixels.
+var avatarDecodes = make(chan struct{}, 2)
 
 func processAvatar(data []byte) ([]byte, error) {
 	if len(data) == 0 || len(data) > avatarMaxUpload {
@@ -42,6 +45,12 @@ func processAvatar(data []byte) ([]byte, error) {
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > avatarMaxSide || config.Height > avatarMaxSide || config.Width*config.Height > avatarMaxPixels {
 		return nil, fiber.NewError(400, "Bildabmessungen sind zu groß.")
+	}
+	select {
+	case avatarDecodes <- struct{}{}:
+		defer func() { <-avatarDecodes }()
+	default:
+		return nil, fiber.NewError(503, "Gerade werden zu viele Bilder verarbeitet. Bitte gleich erneut versuchen.")
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

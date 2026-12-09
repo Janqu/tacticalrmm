@@ -53,14 +53,35 @@ func TestProcessAvatar(t *testing.T) {
 	binary.BigEndian.PutUint32(bomb[16:], 50000)
 	binary.BigEndian.PutUint32(bomb[20:], 50000)
 	binary.BigEndian.PutUint32(bomb[29:], crc32.ChecksumIEEE(bomb[12:29]))
+	// Within the old limits, now too large: 4097 px wide, or 4096x4000 (16.4 MP).
+	wide, big := testPNG(t, 1, 1), testPNG(t, 1, 1)
+	for b, size := range map[*[]byte][2]uint32{&wide: {4097, 10}, &big: {4096, 4000}} {
+		binary.BigEndian.PutUint32((*b)[16:], size[0])
+		binary.BigEndian.PutUint32((*b)[20:], size[1])
+		binary.BigEndian.PutUint32((*b)[29:], crc32.ChecksumIEEE((*b)[12:29]))
+	}
+	for name, data := range map[string][]byte{"4097 px": wide, "16.4 MP": big} {
+		if _, err := processAvatar(data); err == nil || err.Error() != "Bildabmessungen sind zu groß." {
+			t.Errorf("%s not refused by the size cap: %v", name, err)
+		}
+	}
 	gif := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;")
-	for name, data := range map[string][]byte{"empty": nil, "text": []byte("hello"), "gif": gif, "bomb": bomb, "too wide": testPNG(t, 9000, 1),
+	for name, data := range map[string][]byte{"empty": nil, "text": []byte("hello"), "gif": gif, "bomb": bomb, "too wide": testPNG(t, 9000, 1), "4097 px": wide, "16.4 MP": big,
 		"truncated": testPNG(t, 64, 64)[:60], "oversized": make([]byte, avatarMaxUpload+1)} {
 		if _, err := processAvatar(data); err == nil {
 			t.Errorf("%s accepted", name)
 		} else if fe, ok := err.(*fiber.Error); !ok || fe.Code != 400 {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// With both decode slots taken, further uploads are turned away at once.
+	avatarDecodes <- struct{}{}
+	avatarDecodes <- struct{}{}
+	_, err = processAvatar(testPNG(t, 8, 8))
+	<-avatarDecodes
+	<-avatarDecodes
+	if fe, ok := err.(*fiber.Error); !ok || fe.Code != 503 {
+		t.Fatalf("busy decoder: %v", err)
 	}
 	if !avatarLargeUpload("PUT", "/service_desk/avatars/contacts/12/") || avatarLargeUpload("POST", "/service_desk/avatars/me/") || avatarLargeUpload("PUT", "/service_desk/avatars/contacts/x/") {
 		t.Fatal("upload limit routing")
