@@ -93,6 +93,8 @@ type serviceContact struct {
 	SiteID   int64  `json:"site_id"`
 	ClientID int64  `json:"client_id"`
 	Enabled  bool   `json:"enabled"`
+	// CustomerAdmin may view and edit floor plans that staff shared with the client.
+	CustomerAdmin bool `json:"customer_admin"`
 }
 type portalToken struct {
 	Digest    string `gorm:"primaryKey"`
@@ -145,6 +147,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	app.Get(base+"/tickets/:pk<regex(^[0-9]+$)>/", s.portalAuthenticate, s.portalDetail)
 	app.Post(base+"/tickets/:pk<regex(^[0-9]+$)>/comments/", s.portalAuthenticate, writeRate, s.portalComment)
 	s.registerPortalCSAT(app, base, writeRate)
+	s.registerPortalFloorplans(app, base, writeRate)
 	passwordPath := base + "/tickets/:pk<regex(^[0-9]+$)>/password-exchange/"
 	portalPassword := func(c fiber.Ctx) error { return s.servicePassword(c, true) }
 	app.Get(passwordPath, s.portalAuthenticate, portalPassword)
@@ -334,7 +337,7 @@ func (s *Server) portalMe(c fiber.Ctx) error {
 	if contact.AgentID != nil {
 		mode = "device"
 	}
-	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name})
+	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "can_floorplans": portalFloorplanAdmin(contact)})
 }
 func (s *Server) portalList(c fiber.Ctx) error {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)
@@ -601,7 +604,7 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 				return fiber.NewError(400, "Die Firmenzuordnung des Portalzugangs muss administrativ geprüft werden.")
 			}
 			contact.ID = id
-			if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"name": contact.Name, "enabled": contact.Enabled}).Error; err != nil {
+			if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"name": contact.Name, "enabled": contact.Enabled, "customer_admin": contact.CustomerAdmin}).Error; err != nil {
 				return err
 			}
 			if !contact.Enabled {
@@ -619,7 +622,7 @@ func (s *Server) serviceContactSave(c fiber.Ctx) error {
 				return fiber.NewError(409, "Diese Adresse ist bereits einem Portalzugang zugeordnet.")
 			}
 		}
-		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Customer portal access updated", AfterValue: map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled}})
+		return audit.Write(tx, audit.Entry{Username: principal(c).User.Username, ObjectType: "service_desk", Action: "modify", Message: "Customer portal access updated", AfterValue: map[string]any{"contact_id": contact.ID, "site_id": contact.SiteID, "enabled": contact.Enabled, "customer_admin": contact.CustomerAdmin}})
 	})
 	if err != nil {
 		return err

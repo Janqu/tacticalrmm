@@ -38,6 +38,12 @@ func inventoryWritePermission(c fiber.Ctx) error {
 func inventoryVisibleAssets(db *gorm.DB, c fiber.Ctx) *gorm.DB {
 	sites := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.id")
 	clients := clientSiteScope(db.Table("clients_site x"), c, false, false).Select("x.client_id")
+	return scopedInventoryAssets(db, sites, clients)
+}
+
+// scopedInventoryAssets limits assets, and their linked agent, SNMP device and
+// profile, to the given site and client sets.
+func scopedInventoryAssets(db *gorm.DB, sites, clients any) *gorm.DB {
 	return db.Table("qdt_inventory_asset a").Where("a.site_id IN (?)", sites).
 		Where("a.agent_id IS NULL OR a.agent_id IN (SELECT id FROM agents_agent WHERE site_id IN (?))", sites).
 		Where("a.snmp_device_id IS NULL OR a.snmp_device_id IN (SELECT id FROM qdt_snmp_snmpdevice WHERE site_id IN (?))", sites).

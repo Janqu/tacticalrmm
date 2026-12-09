@@ -1,0 +1,317 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fernet/fernet-go"
+	"github.com/gofiber/fiber/v3"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func TestPortalFloorplanRoutesRejectAnonymous(t *testing.T) {
+	s := &Server{ServiceDesk: ServiceDeskConfig{PortalURL: "https://portal.example.test"}}
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	s.registerServicePortal(app)
+	for _, r := range []struct{ method, path string }{
+		{"GET", "/service_desk/portal/floorplans/"},
+		{"GET", "/service_desk/portal/floorplans/1/"},
+		{"PUT", "/service_desk/portal/floorplans/1/"},
+		{"GET", "/service_desk/portal/floorplans/1/background/"},
+		{"GET", "/service_desk/portal/floorplans/1/devices/2/photos/"},
+		{"POST", "/service_desk/portal/floorplans/1/devices/2/photos/"},
+	} {
+		req := httptest.NewRequest(r.method, r.path, nil)
+		req.Header.Set("X-Portal-Request", "1")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 401 {
+			t.Fatalf("%s %s: %d", r.method, r.path, res.StatusCode)
+		}
+	}
+}
+
+func TestPortalFloorplansPostgres(t *testing.T) {
+	dsn := os.Getenv("TRMM_SERVICE_DESK_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := tx.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := fmt.Sprintf("portal_plan_test_%d", time.Now().UnixNano())
+	initial, err := os.ReadFile("../../migrations/000_initial.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
+	exec("SET LOCAL search_path TO " + schema)
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "094_portal_floorplans.sql"} {
+		sql, err := os.ReadFile("../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(sql))
+	}
+	exec(`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Kunde',false,'{}'),(2,'Fremd',false,'{}')`)
+	exec(`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Zentrale',1,false,'{}'),(2,'Lager',1,false,'{}'),(3,'Fremdsitz',2,false,'{}')`)
+	for _, a := range []struct {
+		id   int
+		site int
+		name string
+	}{{1, 1, "PC Empfang"}, {2, 1, "Drucker"}, {3, 3, "Fremdgerät"}, {4, 1, "Switch"}, {5, 2, "Lagerscanner"}, {6, 1, "Unplatziert"}} {
+		exec(`INSERT INTO qdt_inventory_asset(id,site_id,inventory_number,name,category,state,manufacturer,model_name,serial_number,location,assigned_to,supplier,documentation_url,notes,attributes,version,created_at,updated_at)
+			VALUES(?,?,?,?,'computer','active','Acme','M1',?,'','Max Mustermann','','https://docs.example.test','geheime Notiz','{"ip":"10.0.0.1"}',1,now(),now())`, a.id, a.site, fmt.Sprintf("INV-%d", a.id), a.name, fmt.Sprintf("SN-SECRET-%d", a.id))
+	}
+	contacts := []serviceContact{
+		{Email: "admin@kunde.test", SiteID: 1, ClientID: 1, Enabled: true, CustomerAdmin: true},
+		{Email: "user@kunde.test", SiteID: 1, ClientID: 1, Enabled: true},
+		{Email: "admin@fremd.test", SiteID: 3, ClientID: 2, Enabled: true, CustomerAdmin: true},
+	}
+	sessions := []string{}
+	for i := range contacts {
+		if err := tx.Table("go_service_contact").Create(&contacts[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw, token, err := newPortalToken(contacts[i].ID, "session", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Table("go_service_portal_token").Create(&token).Error; err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, raw)
+	}
+	admin, user, foreign := sessions[0], sessions[1], sessions[2]
+	room := floorplanRoom{ID: "r1", Name: "Empfang", Number: "001", X: 0, Y: 0, Width: 400, Height: 400}
+	plans := []inventoryFloorplan{
+		{Site: 1, Name: "EG", Width: 1000, Height: 800, Rooms: []floorplanRoom{room}, Racks: []floorplanRack{{ID: "k1", Name: "Rack", Units: 42, RoomID: "r1", X: 300, Y: 300}}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
+		{Site: 1, Name: "Intern", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Version: 1, BackgroundOpacity: 1},
+		{Site: 3, Name: "Fremd", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
+	}
+	for i := range plans {
+		plans[i].UpdatedAt = time.Now().UTC()
+		if err := tx.Table("go_inventory_floorplan").Create(&plans[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared, internal, other := plans[0].ID, plans[1].ID, plans[2].ID
+	placements := []floorplanPlacement{{AssetID: 1, PlanID: shared, RoomID: "r1", X: 50, Y: 50}, {AssetID: 4, PlanID: shared, RoomID: "r1", RackID: "k1", UStart: 1, UHeight: 1, X: 300, Y: 300}, {AssetID: 3, PlanID: other, X: 10, Y: 10}}
+	if err := tx.Table("go_inventory_placement").Create(&placements).Error; err != nil {
+		t.Fatal(err)
+	}
+	keyFile := t.TempDir() + "/attachment.key"
+	if err := os.WriteFile(keyFile, []byte(attachmentFixtureKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{DB: tx, ServiceDesk: ServiceDeskConfig{PortalURL: "https://portal.example.test"}, InventoryAttachmentKeyFile: keyFile}
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	s.registerServicePortal(app)
+	send := func(method, path, contentType string, body []byte, session string, want int) ([]byte, *http.Response) {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://api.example.test/service_desk/portal/"+path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("X-Portal-Request", "1")
+		req.AddCookie(&http.Cookie{Name: portalCookie, Value: session})
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("%s %s: %d want %d: %s", method, path, res.StatusCode, want, data)
+		}
+		return data, res
+	}
+	call := func(method, path, body, session string, want int) []byte {
+		t.Helper()
+		data, _ := send(method, path, "application/json", []byte(body), session, want)
+		return data
+	}
+	planPath := fmt.Sprintf("floorplans/%d/", shared)
+
+	if me := call("GET", "me/", "", admin, 200); !strings.Contains(string(me), `"can_floorplans":true`) {
+		t.Fatalf("admin me: %s", me)
+	}
+	if me := call("GET", "me/", "", user, 200); !strings.Contains(string(me), `"can_floorplans":false`) {
+		t.Fatalf("user me: %s", me)
+	}
+	// Non-admin contacts learn nothing about plans.
+	call("GET", "floorplans/", "", user, 404)
+	call("GET", planPath, "", user, 404)
+	call("PUT", planPath, `{}`, user, 404)
+	// Unshared plans and plans of other clients are indistinguishable from missing ones.
+	call("GET", fmt.Sprintf("floorplans/%d/", internal), "", admin, 404)
+	call("GET", fmt.Sprintf("floorplans/%d/", other), "", admin, 404)
+	call("GET", planPath, "", foreign, 404)
+	call("GET", "floorplans/999999/", "", admin, 404)
+	var list struct{ Results []struct{ ID int64 } }
+	if err := json.Unmarshal(call("GET", "floorplans/", "", admin, 200), &list); err != nil || len(list.Results) != 1 || list.Results[0].ID != shared {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	// Device sessions never reach plan handlers, whatever the contact flags say.
+	agentID := int64(7)
+	device := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	device.Use(func(c fiber.Ctx) error {
+		c.Locals("service_contact", serviceContact{AgentID: &agentID, SiteID: 1, ClientID: 1, Enabled: true, CustomerAdmin: true})
+		return c.Next()
+	})
+	device.Get("/p/:pk/", portalFloorplanGuard, s.portalFloorplanDetail)
+	res, err := device.Test(httptest.NewRequest("GET", fmt.Sprintf("/p/%d/", shared), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("device mode: %d", res.StatusCode)
+	}
+
+	raw := call("GET", planPath, "", admin, 200)
+	for _, secret := range []string{"SN-SECRET", "serial", "INV-", "inventory_number", "geheime Notiz", "10.0.0.1", "Mustermann", "docs.example.test", "agent_id", "snmp", "Fremdgerät", "Lagerscanner", "customer_shared", "background_id", "site\":"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("portal plan leaks %q: %s", secret, raw)
+		}
+	}
+	var view portalFloorplanView
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Placements) != 2 || len(view.Devices) != 4 || view.SiteName != "Zentrale" || len(view.Racks) != 1 || view.HasBackground {
+		t.Fatalf("unexpected view: %+v", view)
+	}
+	call("GET", planPath+"background/", "", admin, 404)
+
+	edit := func(version int64, rooms []floorplanRoom, placements []floorplanPlacement) string {
+		b, _ := json.Marshal(map[string]any{"expected_version": version, "rooms": rooms, "placements": placements})
+		return string(b)
+	}
+	rooms := append(view.Rooms, floorplanRoom{ID: "r2", Name: "Büro", Number: "002", X: 500, Y: 0, Width: 300, Height: 300})
+	moved := []floorplanPlacement{{AssetID: 1, RoomID: "r2", X: 600, Y: 100}, {AssetID: 2, X: 900, Y: 700}}
+	call("PUT", planPath, edit(0, rooms, moved), admin, 409)
+	call("PUT", planPath, edit(1, rooms, append(moved, floorplanPlacement{AssetID: 3, X: 950, Y: 750})), admin, 400)
+	call("PUT", planPath, edit(1, rooms, append(moved, floorplanPlacement{AssetID: 5, X: 950, Y: 750})), admin, 400)
+	call("PUT", planPath, edit(1, rooms, append(moved, floorplanPlacement{AssetID: 6, RoomID: "r1", RackID: "k1", UStart: 5, UHeight: 1})), admin, 400)
+	call("PUT", planPath, edit(1, rooms[1:], moved), admin, 400) // the rack's room cannot be removed
+	var count int64
+	tx.Table("logs_auditlog").Where("username=?", "admin@kunde.test").Count(&count)
+	if count != 0 {
+		t.Fatal("rejected edits were audited")
+	}
+	// The rack population is omitted on purpose: it stays staff-owned.
+	if err := json.Unmarshal(call("PUT", planPath, edit(1, rooms, moved), admin, 200), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Version != 2 || len(view.Rooms) != 2 || len(view.Placements) != 3 {
+		t.Fatalf("saved view: %+v", view)
+	}
+	var stored inventoryFloorplan
+	if err := tx.Table("go_inventory_floorplan").Where("id=?", shared).Take(&stored).Error; err != nil || stored.Name != "EG" || !stored.CustomerShared || len(stored.Racks) != 1 {
+		t.Fatalf("plan properties changed: %+v %v", stored, err)
+	}
+	var rack floorplanPlacement
+	if err := tx.Table("go_inventory_placement").Where("asset_id=4").Take(&rack).Error; err != nil || rack.RackID != "k1" || rack.UStart != 1 {
+		t.Fatalf("rack placement lost: %+v %v", rack, err)
+	}
+	var entry struct {
+		Message   string
+		DebugInfo string
+	}
+	if err := tx.Table("logs_auditlog").Select("message, debug_info::text AS debug_info").Where("username=? AND object_type='inventory'", "admin@kunde.test").Take(&entry).Error; err != nil ||
+		entry.Message != "Customer portal floorplan saved" || !strings.Contains(entry.DebugInfo, fmt.Sprintf(`"portal_contact_id": %d`, contacts[0].ID)) {
+		t.Fatalf("audit: %+v %v", entry, err)
+	}
+	call("PUT", planPath, edit(1, rooms, moved), admin, 409)
+
+	// Photos: images of devices placed on the shared plan only.
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(asset int64, name string, data []byte, session string, want int) []byte {
+		t.Helper()
+		body, kind := attachmentMultipart(t, name, data)
+		out, _ := send("POST", fmt.Sprintf("%sdevices/%d/photos/", planPath, asset), kind, body, session, want)
+		return out
+	}
+	var photo struct{ ID int64 }
+	if err := json.Unmarshal(upload(1, "foto.png", pngData.Bytes(), admin, 201), &photo); err != nil || photo.ID == 0 {
+		t.Fatal(err)
+	}
+	upload(1, "notiz.txt", []byte("hello world"), admin, 400)
+	upload(3, "foto.png", pngData.Bytes(), admin, 404) // other client's device
+	upload(6, "foto.png", pngData.Bytes(), admin, 404) // not placed on the plan
+	upload(1, "foto.png", pngData.Bytes(), user, 404)
+	upload(1, "foto.png", pngData.Bytes(), foreign, 404)
+	var actor string
+	if err := tx.Table("qdt_inventory_assetevent").Select("actor_name").Where("asset_id=1 AND actor_id IS NULL").Scan(&actor).Error; err != nil || actor != "Kundenportal: admin@kunde.test" {
+		t.Fatalf("asset event actor %q %v", actor, err)
+	}
+	tx.Table("logs_auditlog").Where("username=? AND message=?", "admin@kunde.test", "Customer portal device photo added").Count(&count)
+	if count != 1 {
+		t.Fatal("photo upload not audited")
+	}
+	// Staff-only document attachments never appear through the portal.
+	key := fernet.MustDecodeKeys(attachmentFixtureKey)[0]
+	encName, _ := fernet.EncryptAndSign([]byte("vertrag.pdf"), key)
+	encContent, _ := fernet.EncryptAndSign([]byte("%PDF-1.4"), key)
+	pdfID, err := insertAssetAttachment(tx, 1, encryptedAttachment{name: "vertrag.pdf", size: 8, encryptedName: encName, content: encContent}, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	photos := call("GET", planPath+"devices/1/photos/", "", admin, 200)
+	if strings.Contains(string(photos), "vertrag") || !strings.Contains(string(photos), "foto.png") {
+		t.Fatalf("photo list: %s", photos)
+	}
+	call("GET", fmt.Sprintf("%sdevices/1/photos/%d/", planPath, pdfID), "", admin, 404)
+	call("GET", planPath+"devices/3/photos/", "", admin, 404)
+	call("GET", planPath+"devices/1/photos/", "", foreign, 404)
+	data, headers := send("GET", fmt.Sprintf("%sdevices/1/photos/%d/", planPath, photo.ID), "", nil, admin, 200)
+	if !bytes.Equal(data, pngData.Bytes()) || headers.Header.Get("Content-Type") != "application/octet-stream" || headers.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("photo download differs or is served inline")
+	}
+	staff, err := s.listAssetAttachments(tx, 1, nil)
+	if err != nil || len(staff) != 2 {
+		t.Fatalf("staff list: %v %v", staff, err)
+	}
+
+	// Revoking the flag or the share applies to the very next request.
+	exec("UPDATE go_service_contact SET customer_admin=false WHERE id=?", contacts[0].ID)
+	call("GET", planPath, "", admin, 404)
+	call("GET", planPath+"devices/1/photos/", "", admin, 404)
+	exec("UPDATE go_service_contact SET customer_admin=true WHERE id=?", contacts[0].ID)
+	call("GET", planPath, "", admin, 200)
+	exec("UPDATE go_inventory_floorplan SET customer_shared=false WHERE id=?", shared)
+	call("GET", planPath, "", admin, 404)
+	call("PUT", planPath, edit(2, rooms, moved), admin, 404)
+}

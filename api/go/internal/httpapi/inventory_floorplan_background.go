@@ -105,6 +105,10 @@ func (s *Server) inventoryBackgroundDownload(c fiber.Ctx) error {
 	if err != nil || background <= 0 {
 		return fiber.NewError(404, "Not found.")
 	}
+	return s.sendFloorplanBackground(c, db, id, background)
+}
+
+func (s *Server) sendFloorplanBackground(c fiber.Ctx, db *gorm.DB, id, background int64) error {
 	var row floorplanBackground
 	if err := db.Table("go_inventory_planbackground").Where("id=? AND plan_id=?", background, id).Take(&row).Error; err != nil {
 		return lookupError(err, "Background")

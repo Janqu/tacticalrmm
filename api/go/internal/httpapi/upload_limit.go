@@ -3,7 +3,7 @@ package httpapi
 import "strings"
 
 func largeUpload(method, path string) bool {
-	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) ||
+	return inventoryLargeUpload(method, path) || backupLargeUpload(method, path) || portalPhotoLargeUpload(method, path) ||
 		method == "POST" && path == "/reporting/assets/upload/"
 }
 
@@ -30,6 +30,26 @@ func inventoryLargeUpload(method, path string) bool {
 		}
 	}
 	return true
+}
+
+// portalPhotoLargeUpload admits POST /service_desk/portal/floorplans/<id>/devices/<id>/photos/.
+func portalPhotoLargeUpload(method, path string) bool {
+	rest, ok := strings.CutPrefix(path, "/service_desk/portal/floorplans/")
+	if method != "POST" || !ok {
+		return false
+	}
+	plan, rest, ok := strings.Cut(rest, "/devices/")
+	asset, ok2 := strings.CutSuffix(rest, "/photos/")
+	return ok && ok2 && digits(plan) && digits(asset)
+}
+
+func digits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func backupLargeUpload(method, path string) bool {

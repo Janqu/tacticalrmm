@@ -179,6 +179,13 @@ func TestFloorplansPostgres(t *testing.T) {
 	}
 	exec(string(backgrounds))
 	exec(string(backgrounds))
+	portalPlans, err := os.ReadFile("../../migrations/094_portal_floorplans.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`CREATE TABLE go_service_contact(id bigserial PRIMARY KEY)`)
+	exec(string(portalPlans))
+	exec(string(portalPlans))
 	exec(`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Test',false,'{}')`)
 	exec(`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Visible',1,false,'{}'),(2,'Hidden',1,false,'{}')`)
 	exec(`INSERT INTO accounts_user(id,password,is_superuser,username,first_name,last_name,email,is_staff,date_joined,is_active,block_dashboard_login,dark_mode,show_community_scripts,agent_dblclick_action,default_agent_tbl_tab,agents_per_page,client_tree_sort,client_tree_splitter,loading_bar_color,dash_info_color,dash_positive_color,dash_negative_color,dash_warning_color,clear_search_when_switching,is_installer_user)
@@ -437,5 +444,20 @@ func TestFloorplansPostgres(t *testing.T) {
 	foreignID := int64(999999)
 	loaded.BackgroundID = &foreignID
 	call("PUT", fmt.Sprintf("/plans/%d/", loaded.ID), body(loaded), "limited", 400)
-
+	// Sharing is a plan property; editors that predate it keep the current share.
+	loaded.BackgroundID = &background.ID
+	loaded.CustomerShared = true
+	if err := json.Unmarshal(call("PUT", fmt.Sprintf("/plans/%d/", loaded.ID), body(loaded), "limited", 200), &loaded); err != nil || !loaded.CustomerShared {
+		t.Fatalf("share not saved: %v", err)
+	}
+	loaded.ExpectedVersion = loaded.Version
+	var unaware map[string]any
+	json.Unmarshal([]byte(body(loaded)), &unaware)
+	delete(unaware, "customer_shared")
+	unawareJSON, _ := json.Marshal(unaware)
+	call("PUT", fmt.Sprintf("/plans/%d/", loaded.ID), string(unawareJSON), "limited", 200)
+	var stillShared bool
+	if err := tx.Table("go_inventory_floorplan").Select("customer_shared").Where("id=?", loaded.ID).Scan(&stillShared).Error; err != nil || !stillShared {
+		t.Fatal("legacy save revoked the customer share")
+	}
 }

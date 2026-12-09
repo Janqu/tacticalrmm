@@ -202,33 +202,94 @@ func (s *Server) inventoryAttachmentList(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
+	output, err := s.listAssetAttachments(db, id, nil)
 	if err != nil {
 		return err
 	}
+	return c.JSON(output)
+}
+
+// listAssetAttachments returns the decrypted metadata of an asset's attachments
+// whose names pass keep (all when nil).
+func (s *Server) listAssetAttachments(db *gorm.DB, assetID int64, keep func(string) bool) ([]fiber.Map, error) {
+	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
+	if err != nil {
+		return nil, err
+	}
 	rows := []inventoryAttachment{}
-	if err := db.Table("qdt_inventory_assetattachment").Select("id,encrypted_name,size,uploaded_at").Where("asset_id=?", id).Order("uploaded_at DESC,id DESC").Find(&rows).Error; err != nil {
-		return err
+	if err := db.Table("qdt_inventory_assetattachment").Select("id,encrypted_name,size,uploaded_at").Where("asset_id=?", assetID).Order("uploaded_at DESC,id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	output := make([]fiber.Map, 0, len(rows))
 	for _, row := range rows {
 		name, err := attachmentName(row.Name, key)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		output = append(output, fiber.Map{"id": row.ID, "name": name, "size": row.Size, "uploaded_at": row.UploadedAt.Format(time.RFC3339Nano)})
+		if keep == nil || keep(name) {
+			output = append(output, fiber.Map{"id": row.ID, "name": name, "size": row.Size, "uploaded_at": row.UploadedAt.Format(time.RFC3339Nano)})
+		}
 	}
-	return c.JSON(output)
+	return output, nil
 }
 
 func attachmentEvent(tx *gorm.DB, c fiber.Ctx, assetID, attachmentID int64, deleted bool) error {
+	actor := principal(c).User
+	return assetAttachmentEvent(tx, assetID, attachmentID, deleted, &actor.ID, actor.Username)
+}
+
+func assetAttachmentEvent(tx *gorm.DB, assetID, attachmentID int64, deleted bool, actorID *int64, actorName string) error {
 	before, after := any(nil), any(fmt.Sprintf("Anhang #%d hinzugefügt", attachmentID))
 	if deleted {
 		before, after = fmt.Sprintf("Anhang #%d", attachmentID), "Entfernt"
 	}
 	raw, _ := json.Marshal(map[string]any{"attachment": map[string]any{"before": before, "after": after}})
-	actor := principal(c).User
-	return tx.Exec(`INSERT INTO qdt_inventory_assetevent(asset_id,actor_id,actor_name,timestamp,changes) VALUES(?,?,?,?,?::jsonb)`, assetID, actor.ID, actor.Username, time.Now().UTC(), string(raw)).Error
+	return tx.Exec(`INSERT INTO qdt_inventory_assetevent(asset_id,actor_id,actor_name,timestamp,changes) VALUES(?,?,?,?,?::jsonb)`, assetID, actorID, actorName, time.Now().UTC(), string(raw)).Error
+}
+
+// encryptedAttachment is a validated upload, encrypted before any transaction starts.
+type encryptedAttachment struct {
+	name          string
+	size          int
+	encryptedName []byte
+	content       []byte
+}
+
+func (s *Server) readEncryptedAttachment(c fiber.Ctx, keep func(string) bool) (encryptedAttachment, error) {
+	var upload encryptedAttachment
+	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
+	if err != nil {
+		return upload, err
+	}
+	name, content, err := readAttachmentUpload(c.Get("Content-Type"), c.Body())
+	if err != nil {
+		return upload, err
+	}
+	if keep != nil && !keep(name) {
+		return upload, fiber.NewError(400, "Bitte ein Bild im Format PNG, JPEG, WebP oder GIF hochladen.")
+	}
+	upload.name, upload.size = name, len(content)
+	if upload.encryptedName, err = fernet.EncryptAndSign([]byte(name), key); err != nil {
+		return upload, attachmentUnavailable()
+	}
+	if upload.content, err = fernet.EncryptAndSign(content, key); err != nil {
+		return upload, attachmentUnavailable()
+	}
+	return upload, nil
+}
+
+// insertAssetAttachment stores an upload for a locked asset; uploadedBy is nil for portal contacts.
+func insertAssetAttachment(tx *gorm.DB, assetID int64, upload encryptedAttachment, now time.Time, uploadedBy *int64) (int64, error) {
+	var count int64
+	if err := tx.Table("qdt_inventory_assetattachment").Where("asset_id=?", assetID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	if count >= 50 {
+		return 0, fiber.NewError(400, "Maximal 50 Anhänge pro Gerät sind erlaubt.")
+	}
+	var id int64
+	err := tx.Raw(`INSERT INTO qdt_inventory_assetattachment(asset_id,encrypted_name,encrypted_content,size,uploaded_at,uploaded_by_id) VALUES(?,?,?,?,?,?) RETURNING id`, assetID, upload.encryptedName, upload.content, upload.size, now, uploadedBy).Scan(&id).Error
+	return id, err
 }
 
 func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
@@ -237,21 +298,9 @@ func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
 	if _, err := attachmentAsset(db, c, false); err != nil {
 		return err
 	}
-	key, err := inventoryAttachmentKey(s.InventoryAttachmentKeyFile)
+	upload, err := s.readEncryptedAttachment(c, nil)
 	if err != nil {
 		return err
-	}
-	name, content, err := readAttachmentUpload(c.Get("Content-Type"), c.Body())
-	if err != nil {
-		return err
-	}
-	encryptedName, err := fernet.EncryptAndSign([]byte(name), key)
-	if err != nil {
-		return attachmentUnavailable()
-	}
-	encryptedContent, err := fernet.EncryptAndSign(content, key)
-	if err != nil {
-		return attachmentUnavailable()
 	}
 	now := time.Now().UTC()
 	var attachmentID int64
@@ -260,14 +309,7 @@ func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		var count int64
-		if err := tx.Table("qdt_inventory_assetattachment").Where("asset_id=?", assetID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= 50 {
-			return fiber.NewError(400, "Maximal 50 Anhänge pro Gerät sind erlaubt.")
-		}
-		if err := tx.Raw(`INSERT INTO qdt_inventory_assetattachment(asset_id,encrypted_name,encrypted_content,size,uploaded_at,uploaded_by_id) VALUES(?,?,?,?,?,?) RETURNING id`, assetID, encryptedName, encryptedContent, len(content), now, principal(c).User.ID).Scan(&attachmentID).Error; err != nil {
+		if attachmentID, err = insertAssetAttachment(tx, assetID, upload, now, &principal(c).User.ID); err != nil {
 			return err
 		}
 		return attachmentEvent(tx, c, assetID, attachmentID, false)
@@ -275,7 +317,7 @@ func (s *Server) inventoryAttachmentUpload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.Status(201).JSON(fiber.Map{"id": attachmentID, "name": name, "size": len(content), "uploaded_at": now.Format(time.RFC3339Nano)})
+	return c.Status(201).JSON(fiber.Map{"id": attachmentID, "name": upload.name, "size": upload.size, "uploaded_at": now.Format(time.RFC3339Nano)})
 }
 
 func attachmentID(c fiber.Ctx) (int64, error) {
@@ -297,6 +339,12 @@ func (s *Server) inventoryAttachmentDownload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	return s.sendAssetAttachment(c, db, asset, id, nil)
+}
+
+// sendAssetAttachment always downloads as an octet-stream attachment; names
+// failing keep are reported as missing.
+func (s *Server) sendAssetAttachment(c fiber.Ctx, db *gorm.DB, asset, id int64, keep func(string) bool) error {
 	var row inventoryAttachment
 	if err := db.Table("qdt_inventory_assetattachment").Where("id=? AND asset_id=?", id, asset).Take(&row).Error; err != nil {
 		return lookupError(err, "Attachment")
@@ -308,6 +356,9 @@ func (s *Server) inventoryAttachmentDownload(c fiber.Ctx) error {
 	name, err := attachmentName(row.Name, key)
 	if err != nil {
 		return err
+	}
+	if keep != nil && !keep(name) {
+		return fiber.NewError(404, "Not found.")
 	}
 	if row.Size <= 0 || row.Size > inventoryAttachmentMax || len(row.Content) > 14*1024*1024 {
 		return attachmentUnavailable()

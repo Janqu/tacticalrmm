@@ -44,3 +44,24 @@ func TestBackupLargeUploadLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestPortalPhotoLargeUploadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		allowed      bool
+	}{
+		{"POST", "/service_desk/portal/floorplans/3/devices/9/photos/", true},
+		{"PUT", "/service_desk/portal/floorplans/3/devices/9/photos/", false},
+		{"POST", "/service_desk/portal/floorplans/3/devices/9/photos/1/", false},
+		{"POST", "/service_desk/portal/floorplans//devices/9/photos/", false},
+		{"POST", "/service_desk/portal/floorplans/3/devices//photos/", false},
+		{"POST", "/service_desk/portal/floorplans/3/devices/9/../photos/", false},
+		{"POST", "/service_desk/portal/floorplans/3/x/devices/9/photos/", false},
+		{"POST", "/service_desk/portal/floorplans/3/", false},
+		{"POST", "/service_desk/portal/tickets/3/devices/9/photos/", false},
+	} {
+		if largeUpload(tc.method, tc.path) != tc.allowed {
+			t.Fatalf("%s %s", tc.method, tc.path)
+		}
+	}
+}
