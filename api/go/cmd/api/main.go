@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
@@ -143,6 +144,13 @@ func run(logger *slog.Logger) error {
 	}
 	if scriptConfig.Attachments, err = httpapi.LoadAttachmentStore(os.Getenv); err != nil {
 		logger.Error("ticket attachment storage misconfigured", "reason", err.Error())
+		return errConfiguration
+	}
+	// Device credentials share the attachment keyring (QDT_ATTACHMENT_KEY); S3 is not required.
+	if scriptConfig.Attachments != nil {
+		scriptConfig.CredentialKeys = scriptConfig.Attachments.Keys
+	} else if scriptConfig.CredentialKeys, err = attachcrypt.FromEnv(os.Getenv); err != nil {
+		logger.Error("attachment key misconfigured", "reason", err.Error())
 		return errConfiguration
 	}
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus

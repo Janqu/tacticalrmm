@@ -83,7 +83,7 @@ func newPortalUsersFixture(t *testing.T) *portalUsersFixture {
 		f.sessions[p.Email] = f.session(t, p.ID)
 	}
 	f.role = accounts.Role{Name: "Kundenbetreuung", CanManageSites: true, CanListSites: true}
-	if err := tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanSendDeviceMessages", "CanViewCustomerPrivateNotes").Create(&f.role).Error; err != nil {
+	if err := tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanSendDeviceMessages", "CanViewCustomerPrivateNotes", "CanViewDeviceCredentials").Create(&f.role).Error; err != nil {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO accounts_role_can_view_sites(role_id,site_id) VALUES(?,1),(?,2)`, f.role.ID, f.role.ID)
@@ -280,7 +280,7 @@ func TestPortalUsersStaffPostgres(t *testing.T) {
 
 	// Read-only staff may list but not change anything.
 	reader := accounts.Role{Name: "Leser", CanListSites: true}
-	if err := f.tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanSendDeviceMessages", "CanViewCustomerPrivateNotes").Create(&reader).Error; err != nil {
+	if err := f.tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanSendDeviceMessages", "CanViewCustomerPrivateNotes", "CanViewDeviceCredentials").Create(&reader).Error; err != nil {
 		t.Fatal(err)
 	}
 	ro := portalStaffApp(f, &accounts.Principal{User: accounts.User{Username: "leser"}, Role: &reader})

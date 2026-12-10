@@ -78,7 +78,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql", "122_asset_notes.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql", "122_asset_notes.sql", "123_asset_credentials.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -151,7 +151,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		}
 		defer res.Body.Close()
 		data, _ := io.ReadAll(res.Body)
-		if res.StatusCode != want {
+		if want != 0 && res.StatusCode != want { // 0: any status
 			t.Fatalf("%s %s: %d want %d: %s", method, path, res.StatusCode, want, data)
 		}
 		return data, res
@@ -381,6 +381,11 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		a.Get(base, inventoryReadPermission, s.staffAssetNotes)
 		a.Post(base, inventoryWritePermission, s.staffAssetNotes)
 		a.Add([]string{fiber.MethodPut, fiber.MethodDelete}, base+":note<regex(^[0-9]+$)>/", inventoryWritePermission, s.staffAssetNotes)
+		creds := "/qdt_inventory/assets/:pk<regex(^[0-9]+$)>/credentials/"
+		a.Get(creds, inventoryReadPermission, s.staffAssetCredentials)
+		a.Post(creds, inventoryWritePermission, credentialPermission, s.staffAssetCredentials)
+		a.Add([]string{fiber.MethodPut, fiber.MethodDelete}, creds+":credential<regex(^[0-9]+$)>/", inventoryWritePermission, credentialPermission, s.staffAssetCredentials)
+		a.Post(creds+":credential<regex(^[0-9]+$)>/reveal/", inventoryReadPermission, credentialPermission, credentialRevealRate(), s.staffAssetCredentials)
 		return func(method, path, body string, want int) []byte {
 			t.Helper()
 			res, err := a.Test(httptest.NewRequest(method, "/qdt_inventory/assets/"+path, strings.NewReader(body)))
@@ -464,6 +469,84 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	if len(noteAudits) != 9 || strings.Contains(fmt.Sprint(noteAudits), "Nur für uns") || strings.Contains(fmt.Sprint(noteAudits), "Tresor") || strings.Contains(fmt.Sprint(noteAudits), "Wartung") {
 		t.Fatalf("note audit: %d %v", len(noteAudits), noteAudits)
 	}
+	app = fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	s.registerServicePortal(app)
+
+	// Credentials: sealed with the keyring, never listed, every reveal audited.
+	credPath := planPath + "devices/1/credentials/"
+	call("GET", credPath, "", admin, 503) // no keyring configured
+	tech("GET", "1/credentials/", "", 503)
+	s.CredentialKeys = testCredentialKeys(t)
+	keeper := staffApp(accounts.Role{CanListSites: true, CanManageSites: true, CanViewDeviceCredentials: true})
+	var custCred, internalCred assetCredential
+	json.Unmarshal(call("POST", credPath, `{"label":"Router","username":"admin","url":"https://192.168.0.1","password":"Kunde-Geheim","note":"Notiz-Geheim"}`, admin, 201), &custCred)
+	if custCred.Visibility != "shared" || custCred.ID == 0 {
+		t.Fatalf("customer credential: %+v", custCred)
+	}
+	call("POST", credPath, `{"label":"x","visibility":"internal"}`, admin, 400)
+	call("POST", credPath, `{"label":" "}`, admin, 400)
+	call("GET", credPath, "", user, 404)
+	call("GET", credPath, "", foreign, 404)
+	call("GET", planPath+"devices/3/credentials/", "", admin, 404)
+	tech("POST", "1/credentials/", `{"label":"x"}`, 403) // inventory rights without the credential right
+	json.Unmarshal(keeper("POST", "1/credentials/", `{"label":"BIOS","password":"Intern-Geheim"}`, 201), &internalCred)
+	if internalCred.Visibility != "internal" {
+		t.Fatalf("staff default: %+v", internalCred)
+	}
+	if list := string(tech("GET", "1/credentials/", "", 200)); !strings.Contains(list, `"can_reveal":false`) || !strings.Contains(list, "BIOS") || strings.Contains(list, "Geheim") {
+		t.Fatalf("staff list: %s", list)
+	}
+	reader("GET", "1/credentials/", "", 200)
+	tech("POST", fmt.Sprintf("1/credentials/%d/reveal/", internalCred.ID), "", 403)
+	if list := string(call("GET", credPath, "", admin, 200)); !strings.Contains(list, "Router") || strings.Contains(list, "BIOS") || strings.Contains(list, "Geheim") {
+		t.Fatalf("customer list: %s", list)
+	}
+	call("POST", fmt.Sprintf("%s%d/reveal/", credPath, internalCred.ID), "", admin, 404)
+	call("PUT", fmt.Sprintf("%s%d/", credPath, internalCred.ID), `{"label":"x"}`, admin, 404)
+	reveal := func(raw []byte) credentialSecret {
+		var secret credentialSecret
+		json.Unmarshal(raw, &secret)
+		return secret
+	}
+	if got := reveal(call("POST", fmt.Sprintf("%s%d/reveal/", credPath, custCred.ID), "", admin, 200)); got != (credentialSecret{"Kunde-Geheim", "Notiz-Geheim"}) {
+		t.Fatalf("customer reveal: %+v", got)
+	}
+	if got := reveal(keeper("POST", fmt.Sprintf("1/credentials/%d/reveal/", internalCred.ID), "", 200)); got.Password != "Intern-Geheim" {
+		t.Fatalf("staff reveal: %+v", got)
+	}
+	keeper("PUT", fmt.Sprintf("1/credentials/%d/", custCred.ID), `{"label":"Router EG"}`, 200) // secret untouched
+	call("PUT", fmt.Sprintf("%s%d/", credPath, custCred.ID), `{"password":"Neu-Geheim"}`, admin, 200)
+	if got := reveal(keeper("POST", fmt.Sprintf("1/credentials/%d/reveal/", custCred.ID), "", 200)); got != (credentialSecret{"Neu-Geheim", "Notiz-Geheim"}) {
+		t.Fatalf("after update: %+v", got)
+	}
+	tx.Table("go_inventory_asset_credential").Where("position(convert_to('Geheim','UTF8') in secret_ciphertext) > 0 OR label LIKE '%Geheim%'").Count(&count)
+	if count != 0 {
+		t.Fatal("plaintext secret stored")
+	}
+	var credAudits []string
+	tx.Table("logs_auditlog").Select("action || COALESCE(before_value::text,'') || COALESCE(after_value::text,'') || COALESCE(debug_info::text,'')").Where("message LIKE '%device credential%'").Scan(&credAudits)
+	reveals := 0
+	for _, entry := range credAudits {
+		if strings.Contains(entry, "Geheim") {
+			t.Fatalf("secret in audit: %s", entry)
+		}
+		if strings.HasPrefix(entry, "credential_reveal") {
+			reveals++
+		}
+	}
+	if len(credAudits) != 7 || reveals != 3 {
+		t.Fatalf("credential audit: %d entries, %d reveals", len(credAudits), reveals)
+	}
+	for i := 1; ; i++ { // reveals are limited to 10 per minute and contact
+		if _, res := send("POST", fmt.Sprintf("%s%d/reveal/", credPath, custCred.ID), "application/json", nil, admin, 0); res.StatusCode == 429 {
+			if i != 9 { // two reveal requests above (one refused) already counted
+				t.Fatalf("reveal limit after %d", i)
+			}
+			break
+		}
+	}
+	call("DELETE", fmt.Sprintf("%s%d/", credPath, custCred.ID), "", admin, 204)
+	keeper("DELETE", fmt.Sprintf("1/credentials/%d/", internalCred.ID), "", 204)
 	app = fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	s.registerServicePortal(app)
 

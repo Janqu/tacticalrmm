@@ -135,6 +135,7 @@ services:
       - ./api/go/migrations/120_toner_report.sql:/docker-entrypoint-initdb.d/120_toner_report.sql:ro
       - ./api/go/migrations/121_portal_power_lock.sql:/docker-entrypoint-initdb.d/121_portal_power_lock.sql:ro
       - ./api/go/migrations/122_asset_notes.sql:/docker-entrypoint-initdb.d/122_asset_notes.sql:ro
+      - ./api/go/migrations/123_asset_credentials.sql:/docker-entrypoint-initdb.d/123_asset_credentials.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

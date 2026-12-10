@@ -13,6 +13,7 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/Janqu/qdt-rmm-go/internal/avscan"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
@@ -56,8 +57,9 @@ type Server struct {
 	TOTPIssuer                 string
 	Login                      LoginConfig
 	ServiceDesk                ServiceDeskConfig
-	Scanner                    *avscan.Scanner  // nil: attachments stay unscanned
-	Attachments                *AttachmentStore // nil: ticket attachments stay in PostgreSQL
+	Scanner                    *avscan.Scanner      // nil: attachments stay unscanned
+	Attachments                *AttachmentStore     // nil: ticket attachments stay in PostgreSQL
+	CredentialKeys             *attachcrypt.Keyring // nil: device credential endpoints answer 503
 	passwordExchange           *servicePasswordExchange
 	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
@@ -75,6 +77,7 @@ type Config struct {
 	ServiceDesk                ServiceDeskConfig
 	Scanner                    *avscan.Scanner
 	Attachments                *AttachmentStore
+	CredentialKeys             *attachcrypt.Keyring
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -115,6 +118,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.ServiceDesk = config.ServiceDesk
 	s.Scanner = config.Scanner
 	s.Attachments = config.Attachments
+	s.CredentialKeys = config.CredentialKeys
 	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
 	s.WindowsSetupFile = config.WindowsSetupFile
 	s.WindowsSetupSHA256 = config.WindowsSetupSHA256
@@ -231,6 +235,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerInventorySourceWrites(app)
 	s.registerInventoryAttachments(app)
 	s.registerInventoryNotes(app)
+	s.registerInventoryCredentials(app)
 	s.registerInventoryFloorplans(app)
 	s.registerBackupRoutes(app)
 	s.registerBackupControl(app)
