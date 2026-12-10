@@ -490,7 +490,7 @@ func printerLabel(name string) string {
 	}
 	words := strings.FieldsFunc(key, func(r rune) bool { return r == '_' || r == ' ' || r == '.' || r == '-' })
 	colour := map[string]string{"black": "Schwarz", "schwarz": "Schwarz", "cyan": "Cyan", "magenta": "Magenta", "yellow": "Gelb", "gelb": "Gelb"}
-	kind := map[string]string{"toner": "Toner", "drum": "Trommel", "waste": "Resttonerbehälter", "fuser": "Fixiereinheit", "bypass": "Mehrzweckeinzug", "manual": "Mehrzweckeinzug"}
+	kind := map[string]string{"toner": "Toner", "drum": "Trommel", "waste": "Resttonerbehälter", "fuser": "Fixiereinheit", "bypass": "Mehrzweckeinzug", "manual": "Mehrzweckeinzug", "mp": "Mehrzweckeinzug", "mpt": "Mehrzweckeinzug", "multipurpose": "Mehrzweckeinzug", "multi": "Mehrzweckeinzug", "purpose": "Mehrzweckeinzug"}
 	var c, k, number string
 	for _, word := range words {
 		if v, ok := colour[word]; ok {
@@ -498,7 +498,9 @@ func printerLabel(name string) string {
 		} else if v, ok := kind[word]; ok {
 			k = v
 		} else if word == "tray" || word == "kassette" || word == "cassette" || word == "fach" {
-			k = "Fach"
+			if k == "" {
+				k = "Fach"
+			}
 		} else if _, err := strconv.Atoi(word); err == nil {
 			number = word
 		} else {
@@ -609,6 +611,10 @@ func printerCard(p mailPrinter, zone *time.Location) string {
 				state, color = "leer", "#d92d20"
 			case "low":
 				state, color = "niedrig", "#f79009"
+			case "manual_empty":
+				state, color = "leer (normal)", "#8a94a3"
+			case "manual_low":
+				state, color = "niedrig (normal)", "#8a94a3"
 			case "unknown":
 				state, color = "nicht gemeldet", "#8a94a3"
 			}

@@ -60,7 +60,37 @@ func snmpThresholdSpec(source, metric string) (json.RawMessage, bool, error) {
 	return prefix, matched, nil
 }
 
+// manualFeedTray: the multi-purpose/bypass tray is filled per job and is
+// usually empty, so it is shown but never alerts — unless a threshold names
+// exactly this metric.
+func manualFeedTray(metric string) bool {
+	name, ok := strings.CutPrefix(strings.ToLower(metric), "tray.")
+	if !ok {
+		return false
+	}
+	for _, word := range strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' || r == '.' || r == ' ' }) {
+		switch word {
+		case "mp", "mpt", "bypass", "manual", "multipurpose", "handeinzug", "mehrzweck", "mehrzweckeinzug", "mehrzweckzufuhr", "universalzufuhr", "stapeleinzug":
+			return true
+		}
+	}
+	return strings.Contains(name, "multi_purpose") || strings.Contains(name, "multi-purpose")
+}
+
+func exactSNMPThreshold(source, metric string) bool {
+	var thresholds map[string]json.RawMessage
+	if json.Unmarshal([]byte(source), &thresholds) != nil {
+		return false
+	}
+	_, ok := thresholds[metric]
+	return ok
+}
+
 func snmpSeverity(device snmpPollDevice, metric string, value float64) (string, bool, error) {
+	// Evaluated with no severity, so an alert raised before this rule closes.
+	if manualFeedTray(metric) && !exactSNMPThreshold(device.Thresholds, metric) {
+		return "", true, nil
+	}
 	var raw json.RawMessage
 	for _, source := range []string{device.Thresholds, snmpDefaultThresholds[device.DeviceType]} {
 		spec, found, err := snmpThresholdSpec(source, metric)

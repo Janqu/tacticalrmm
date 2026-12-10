@@ -265,6 +265,7 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 			case strings.HasPrefix(metric, "tray."):
 				// Trays reporting only "present" or "unknown" have no stored level.
 				state := "unknown"
+				manual := manualFeedTray(metric) && !exactSNMPThreshold(string(device.Thresholds), metric)
 				if value != nil {
 					state = "ok"
 					if *value <= 0 {
@@ -272,8 +273,12 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 					} else if printerSeverity(device.Thresholds, metric, *value) != "" || *value < 15 {
 						state = "low"
 					}
+					// Shown, but neither a warning nor counted as "Papier leer".
+					if manual && state != "ok" {
+						state = "manual_" + state
+					}
 				}
-				trays = append(trays, fiber.Map{"name": strings.TrimPrefix(metric, "tray."), "level": value, "state": state})
+				trays = append(trays, fiber.Map{"name": strings.TrimPrefix(metric, "tray."), "level": value, "state": state, "manual_feed": manual})
 			case metric == "pages.total" && value != nil:
 				pagesTotal = value
 			}
@@ -297,7 +302,7 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 					add("Füllstandsverlauf", metric+fmt.Sprintf(": Wechsel/Nachfüllungen (Anstieg ab %d Punkten)", tonerRiseThreshold), strconv.Itoa(consumed.Changes), nil)
 				}
 			}
-			if value != nil {
+			if value != nil && !(manualFeedTray(metric) && !exactSNMPThreshold(string(device.Thresholds), metric)) {
 				if severity := printerSeverity(device.Thresholds, metric, *value); severity != "" {
 					attention[device.ID] = true
 					if severity == "error" {

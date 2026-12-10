@@ -139,3 +139,17 @@ func TestReportMailLogo(t *testing.T) {
 		t.Fatal("preview keeps cid")
 	}
 }
+
+func TestReportMailManualFeedTray(t *testing.T) {
+	snapshot := `{"client":{"name":"C"},"generated_at":"2026-12-10T05:50:00Z","summary":{},"agents":[],"devices":[
+ {"device_id":1,"name":"P","site":"S","ip":"10.0.0.5","status":"online","state":"ok","stale":false,"measured_at":"2026-12-10T05:40:00Z","pages_total":null,
+  "supplies":[],"trays":[{"name":"mp_tray","level":0,"state":"manual_empty","manual_feed":true},{"name":"tray_2","level":70,"state":"ok"}]}],
+"topic":{"table_title":"Drucker","headers":[],"rows":[],"metrics":[],"notes":[],"actions":[],"empty_message":""}}`
+	mail, err := RenderReportMail("D", ReportRenderConfig{Template: "printers", Sections: []string{"summary", "agents"}}, json.RawMessage(snapshot), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mail.Subject != "D: Drucker in Ordnung" || !strings.Contains(mail.HTML, "Mehrzweckeinzug") || !strings.Contains(mail.HTML, "leer (normal)") {
+		t.Fatalf("%s", mail.Subject)
+	}
+}
