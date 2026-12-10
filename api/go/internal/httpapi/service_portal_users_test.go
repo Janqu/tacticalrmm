@@ -312,8 +312,14 @@ func TestPortalUsersCustomerAdminPostgres(t *testing.T) {
 		Sites   []struct{ ID int64 }
 		SelfID  int64 `json:"self_id"`
 	}
+	f.tx.Exec("UPDATE go_service_contact SET toner_report=true WHERE id=?", user.ID)
 	if err := json.Unmarshal(f.portal(t, app, "GET", "users/", "", as, 200), &list); err != nil || len(list.Results) != 3 || len(list.Sites) != 2 || list.SelfID != admin.ID {
 		t.Fatalf("admin list: %+v %v", list, err)
+	}
+	for _, row := range list.Results {
+		if row.TonerReport != (row.ID == user.ID) {
+			t.Fatalf("toner_report in admin list: %+v", row)
+		}
 	}
 	if err := json.Unmarshal(f.portal(t, app, "GET", "users/", "", f.sessions[foreign.Email], 200), &list); err != nil || len(list.Results) != 1 {
 		t.Fatalf("foreign list: %+v", list)

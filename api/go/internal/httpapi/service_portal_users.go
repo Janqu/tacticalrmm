@@ -416,7 +416,7 @@ func (s *Server) portalAdminUsers(c fiber.Ctx) error {
 	contact := portalContact(c)
 	db := s.DB.WithContext(c.Context())
 	rows := []portalUserRow{}
-	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.device_power,p.origin,p.created_at,p.last_login_at,p.locked_by,s.name AS site_name").
+	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.device_power,p.toner_report,p.origin,p.created_at,p.last_login_at,p.locked_by,s.name AS site_name").
 		Order("lower(NULLIF(p.name,'')) NULLS LAST, p.email").Limit(2000).Find(&rows).Error; err != nil {
 		return err
 	}
