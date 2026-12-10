@@ -51,3 +51,63 @@ func TestReportMailHeadlines(t *testing.T) {
 		}
 	}
 }
+
+func TestReportMailPrinters(t *testing.T) {
+	snapshot := `{"client":{"name":"IPG"},"generated_at":"2026-12-10T05:50:00Z","site_scope":[{"name":"Büro"}],"summary":{},"agents":[],
+"devices":[
+ {"device_id":1,"name":"Alles gut","site":"Büro","ip":"10.0.0.5","model":"","status":"online","state":"ok","stale":false,"measured_at":"2026-12-10T05:40:00Z","pages_total":12345,
+  "supplies":[{"name":"black_toner","level":80,"severity":""}],"trays":[{"name":"tray_1","level":60,"state":"ok"}]},
+ {"device_id":2,"name":"<b>Farbe</b>","site":"Büro","ip":"10.0.0.6","model":"MFP & Co","status":"online","state":"error","stale":false,"measured_at":"2026-12-10T05:41:00Z","pages_total":null,
+  "supplies":[{"name":"cyan_toner","level":55,"severity":""},{"name":"magenta_toner","level":8,"severity":"error"},{"name":"waste","level":null,"severity":""}],
+  "trays":[{"name":"kassette_2","level":0,"state":"empty"},{"name":"bypass","level":null,"state":"unknown"}]},
+ {"device_id":3,"name":"Alt","site":"Lager","ip":"10.0.0.7","model":"","status":"online","state":"warning","stale":true,"measured_at":"2026-12-08T10:00:00Z","pages_total":null,"supplies":[],"trays":[]},
+ {"device_id":4,"name":"Weg","site":"Lager","ip":"10.0.0.8","model":"","status":"offline","state":"offline","stale":false,"measured_at":null,"pages_total":null,"supplies":[],"trays":[]}],
+"topic":{"table_title":"Drucker","headers":[],"rows":[["generic row marker"]],"metrics":[{"key":"total_printers","label":"SNMP-Drucker","value":4}],"notes":["lange Notiz"],
+ "actions":[{"title":"<b>Farbe</b>: supply.magenta_toner","text":"Wert 8"}],"empty_message":"Keine Drucker."}}`
+	zone, _ := time.LoadLocation("Europe/Berlin")
+	mail, err := RenderReportMail("Drucker Büro", ReportRenderConfig{Template: "printers", Sections: []string{"summary", "agents", "recommendations"}}, json.RawMessage(snapshot), zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mail.Subject != "Drucker Büro: 3 Drucker mit Handlungsbedarf" {
+		t.Fatal(mail.Subject)
+	}
+	html := mail.HTML
+	if strings.Contains(html, "<b>") || !strings.Contains(html, "&lt;b&gt;Farbe&lt;/b&gt;") || !strings.Contains(html, "MFP &amp; Co") {
+		t.Fatal("unescaped printer value")
+	}
+	// Worst first: Kritisch, nicht erreichbar, Warnung, OK.
+	order := []string{"&lt;b&gt;Farbe&lt;/b&gt;</td>", ">Weg</td>", ">Alt</td>", ">Alles gut</td>"}
+	last := -1
+	for _, name := range order {
+		i := strings.Index(html, name)
+		if i < last {
+			t.Fatalf("order: %s at %d before %d", name, i, last)
+		}
+		last = i
+	}
+	for _, want := range []string{
+		"Handlungsbedarf", ">Drucker gesamt<", ">Toner niedrig<", ">Papier leer<", ">Nicht erreichbar<",
+		`width="80%" style="background:#1f2328`, // black bar at 80 %
+		`width="55%" style="background:#0093d0`, // cyan colorant
+		`width="8%" style="background:#d92d20`,  // magenta below threshold: red
+		">unbekannt<", ">leer<", "Füllstand nicht gemeldet", "(veraltet)", "keine Messwerte", "Seitenzähler: 12345",
+		">Kritisch<", ">nicht erreichbar<", ">Warnung<", ">OK<", "10.12.2026, 06:40 Uhr",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(html, "generic row marker") || strings.Contains(html, "lange Notiz") {
+		t.Fatal("generic printer table rendered in mail")
+	}
+	all := `{"generated_at":"2026-12-10T05:50:00Z","summary":{},"devices":[{"name":"A","state":"ok"},{"name":"B","state":"ok"}],"topic":{"metrics":[],"actions":[]}}`
+	if mail, err := RenderReportMail("D", ReportRenderConfig{Template: "printers", Sections: []string{"agents"}}, json.RawMessage(all), nil); err != nil || mail.Subject != "D: Alle 2 Drucker in Ordnung" {
+		t.Fatal(mail.Subject, err)
+	}
+	// Archived snapshots without structured data keep the generic layout.
+	old := `{"generated_at":"2026-12-10T05:50:00Z","summary":{},"devices":[{"device_id":1,"name":"A","site_id":1}],"topic":{"headers":["Drucker"],"rows":[["A"]],"metrics":[],"actions":[]}}`
+	if mail, err := RenderReportMail("D", ReportRenderConfig{Template: "printers", Sections: []string{"agents"}}, json.RawMessage(old), nil); err != nil || mail.Subject != "D" || !strings.Contains(mail.HTML, ">A<") {
+		t.Fatal(mail.Subject, err)
+	}
+}

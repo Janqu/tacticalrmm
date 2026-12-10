@@ -54,8 +54,11 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 		subject += ": " + headline
 	}
 
+	printers := config.Template == "printers" && slices.ContainsFunc(report.Devices, func(p mailPrinter) bool { return p.State != "" })
 	metrics := []mailMetric{}
-	if topic != nil {
+	if printers {
+		metrics = printerTiles(report.Devices)
+	} else if topic != nil {
 		for _, m := range topic.Metrics {
 			metrics = append(metrics, mailMetric{m.Label, m.Value})
 		}
@@ -137,22 +140,44 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 
 	if len(metrics) > 0 {
 		write(`<tr><td style="padding:12px 18px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">`)
-		for start := 0; start < len(metrics); start += 4 {
-			chunk := metrics[start:min(start+4, len(metrics))]
+		perRow := 4
+		if len(metrics) == 5 {
+			perRow = 5
+		}
+		width := fmt.Sprintf("%d%%", 100/perRow)
+		for start := 0; start < len(metrics); start += perRow {
+			chunk := metrics[start:min(start+perRow, len(metrics))]
 			write(`<tr>`)
 			for _, metric := range chunk {
-				write(`<td valign="top" width="25%" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f6fa;border:1px solid `, mailLine, `;">`,
+				write(`<td valign="top" width="`, width, `" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f6fa;border:1px solid `, mailLine, `;">`,
 					`<tr><td style="padding:12px 12px 2px;font-size:24px;line-height:28px;font-weight:bold;color:#0f2a44;">`, reportText(metric.Value), `</td></tr>`,
 					`<tr><td style="padding:0 12px 12px;font-size:12px;line-height:16px;color:`, mailMuted, `;">`, reportText(metric.Label), `</td></tr></table></td>`)
 			}
-			for range 4 - len(chunk) {
-				write(`<td width="25%" style="padding:6px;"></td>`)
+			for range perRow - len(chunk) {
+				write(`<td width="`, width, `" style="padding:6px;"></td>`)
 			}
 			write(`</tr>`)
 		}
 		write(`</table></td></tr>`)
 	}
-	if topic != nil {
+	if printers {
+		if len(topic.Actions) > 0 {
+			heading("Handlungsbedarf")
+			rows := [][]any{}
+			for _, action := range topic.Actions {
+				rows = append(rows, []any{action.Title, action.Text})
+			}
+			table([]string{"Maßnahme", "Details"}, rows, "")
+		}
+		heading("Drucker")
+		if len(report.Devices) == 0 {
+			paragraph(topic.EmptyMessage)
+		}
+		for _, printer := range sortedPrinters(report.Devices) {
+			write(printerCard(printer, zone))
+		}
+	}
+	if topic != nil && !printers {
 		for _, note := range topic.Notes {
 			paragraph(note)
 		}
@@ -165,7 +190,7 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 		}
 		table([]string{"Kennzahl", "Anzahl"}, rows, "")
 	}
-	if slices.Contains(config.Sections, "recommendations") {
+	if slices.Contains(config.Sections, "recommendations") && !printers {
 		rows := [][]any{}
 		if topic != nil {
 			for _, action := range topic.Actions {
@@ -181,7 +206,7 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 		heading("Handlungsbedarf")
 		table([]string{"Maßnahme", "Details"}, rows, "Kein Handlungsbedarf.")
 	}
-	if slices.Contains(config.Sections, "agents") {
+	if slices.Contains(config.Sections, "agents") && !printers {
 		if topic != nil {
 			heading(topic.TableTitle)
 			if len(topic.DeviceGroups) == 0 {
@@ -337,6 +362,210 @@ func reportHeadline(template string, report reportDocument, issueRows int) strin
 		return count("unreachable_devices", "Gerät nicht erreichbar", "Geräte nicht erreichbar")
 	case "backup":
 		return count("backup_rpo_violations", "RPO-Verstoß", "RPO-Verstöße")
+	case "printers":
+		if !slices.ContainsFunc(report.Devices, func(p mailPrinter) bool { return p.State != "" }) {
+			return ""
+		}
+		attention := 0
+		for _, printer := range report.Devices {
+			if printer.State != "ok" {
+				attention++
+			}
+		}
+		switch {
+		case len(report.Devices) == 0:
+			return "keine Drucker"
+		case attention == 1:
+			return "1 Drucker mit Handlungsbedarf"
+		case attention > 1:
+			return fmt.Sprintf("%d Drucker mit Handlungsbedarf", attention)
+		case len(report.Devices) == 1:
+			return "Drucker in Ordnung"
+		}
+		return fmt.Sprintf("Alle %d Drucker in Ordnung", len(report.Devices))
 	}
 	return ""
+}
+
+// mailPrinter is the structured printer data of the printers snapshot.
+type mailPrinter struct {
+	Name, Site, IP, Model, Status string
+	// State: ok, warning, error or offline.
+	State      string
+	Stale      bool
+	MeasuredAt *time.Time `json:"measured_at"`
+	PagesTotal *float64   `json:"pages_total"`
+	Supplies   []struct {
+		Name     string
+		Level    *float64
+		Severity string
+	}
+	Trays []struct {
+		Name  string
+		Level *float64
+		State string
+	}
+}
+
+var printerStateOrder = map[string]int{"error": 0, "offline": 1, "warning": 2, "ok": 3}
+
+func sortedPrinters(printers []mailPrinter) []mailPrinter {
+	out := slices.Clone(printers)
+	slices.SortStableFunc(out, func(a, b mailPrinter) int {
+		if d := printerStateOrder[a.State] - printerStateOrder[b.State]; d != 0 {
+			return d
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out
+}
+
+func printerTiles(printers []mailPrinter) []mailMetric {
+	warning, toner, paper, offline := 0, 0, 0, 0
+	for _, p := range printers {
+		if p.State != "ok" {
+			warning++
+		}
+		if p.State == "offline" {
+			offline++
+		}
+		for _, supply := range p.Supplies {
+			if supply.Severity != "" {
+				toner++
+				break
+			}
+		}
+		for _, tray := range p.Trays {
+			if tray.State == "empty" {
+				paper++
+				break
+			}
+		}
+	}
+	return []mailMetric{{"Drucker gesamt", len(printers)}, {"Mit Warnung", warning}, {"Toner niedrig", toner}, {"Papier leer", paper}, {"Nicht erreichbar", offline}}
+}
+
+// colorantColor guesses the bar colour from the supply name.
+func colorantColor(name string) string {
+	lower := strings.ToLower(name)
+	for _, c := range []struct {
+		words []string
+		color string
+	}{
+		{[]string{"cyan"}, "#0093d0"},
+		{[]string{"magenta"}, "#d0007e"},
+		{[]string{"yellow", "gelb"}, "#e8b800"},
+		{[]string{"black", "schwarz", "noir"}, "#1f2328"},
+	} {
+		for _, word := range c.words {
+			if strings.Contains(lower, word) {
+				return c.color
+			}
+		}
+	}
+	return "#8a94a3"
+}
+
+func printerLabel(name string) string {
+	return strings.ReplaceAll(name, "_", " ")
+}
+
+// levelBar is a table-based bar; Outlook ignores div widths.
+func levelBar(level *float64, color string) string {
+	bar := `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#e9edf2;"><tr>`
+	if level != nil {
+		percent := int(*level + 0.5)
+		if percent > 0 {
+			bar += fmt.Sprintf(`<td width="%d%%" style="background:%s;height:10px;font-size:0;line-height:0;">&nbsp;</td>`, percent, color)
+		}
+		if percent < 100 {
+			bar += `<td style="height:10px;font-size:0;line-height:0;">&nbsp;</td>`
+		}
+	} else {
+		bar += `<td style="height:10px;font-size:0;line-height:0;">&nbsp;</td>`
+	}
+	return bar + `</tr></table>`
+}
+
+func formatLevel(level *float64) string {
+	if level == nil {
+		return "unbekannt"
+	}
+	return strconv.FormatFloat(*level, 'f', -1, 64) + " %"
+}
+
+func printerCard(p mailPrinter, zone *time.Location) string {
+	var out strings.Builder
+	write := func(parts ...string) {
+		for _, part := range parts {
+			out.WriteString(part)
+		}
+	}
+	label := map[string]string{"ok": "OK", "warning": "Warnung", "error": "Kritisch", "offline": "nicht erreichbar"}[p.State]
+	pillColors := map[string][2]string{"ok": {"#e3f4e8", "#1a7f37"}, "warning": {"#fff4dc", "#9a6700"}, "error": {"#fde8e8", "#b42318"}, "offline": {"#eceff3", "#4a5563"}}[p.State]
+	if label == "" {
+		label, pillColors = p.State, [2]string{"#eceff3", "#4a5563"}
+	}
+	details := []string{}
+	for _, value := range []string{p.Site, p.IP, p.Model} {
+		if value != "" {
+			details = append(details, value)
+		}
+	}
+	measured := "keine Messwerte"
+	if p.MeasuredAt != nil {
+		measured = "Messung: " + p.MeasuredAt.In(zone).Format("02.01.2006, 15:04") + " Uhr"
+		if p.Stale {
+			measured += " (veraltet)"
+		}
+	}
+	cell := `padding:5px 0;font-size:13px;line-height:18px;`
+	write(`<tr><td style="padding:6px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid `, mailLine, `;">`,
+		`<tr><td style="padding:12px 14px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>`,
+		`<td style="font-size:15px;font-weight:bold;color:#18212b;">`, reportText(p.Name), `</td>`,
+		`<td align="right"><span style="display:inline-block;padding:2px 10px;border-radius:10px;background:`, pillColors[0], `;color:`, pillColors[1], `;font-size:12px;font-weight:bold;white-space:nowrap;">`, reportText(label), `</span></td>`,
+		`</tr></table></td></tr>`,
+		`<tr><td style="padding:0 14px 8px;font-size:12px;line-height:16px;color:`, mailMuted, `;">`, reportText(strings.Join(details, " · ")), `<br>`, reportText(measured), `</td></tr>`,
+		`<tr><td style="padding:0 14px 12px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">`)
+	section := func(title string) {
+		write(`<tr><td colspan="3" style="padding:8px 0 2px;font-size:12px;font-weight:600;color:#33404f;text-transform:uppercase;letter-spacing:.5px;">`, title, `</td></tr>`)
+	}
+	if len(p.Supplies) > 0 {
+		section("Toner")
+		for _, supply := range p.Supplies {
+			color := colorantColor(supply.Name)
+			switch supply.Severity {
+			case "error":
+				color = "#d92d20"
+			case "warning":
+				color = "#f79009"
+			}
+			write(`<tr><td width="38%" style="`, cell, `padding-right:10px;">`, reportText(printerLabel(supply.Name)), `</td><td style="`, cell, `">`, levelBar(supply.Level, color), `</td>`,
+				`<td width="80" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;">`, reportText(formatLevel(supply.Level)), `</td></tr>`)
+		}
+	}
+	if len(p.Trays) > 0 {
+		section("Papier")
+		for _, tray := range p.Trays {
+			state, color := "ok", "#1a7f37"
+			switch tray.State {
+			case "empty":
+				state, color = "leer", "#d92d20"
+			case "low":
+				state, color = "niedrig", "#f79009"
+			case "unknown":
+				state, color = "Füllstand nicht gemeldet", "#8a94a3"
+			}
+			write(`<tr><td width="38%" style="`, cell, `padding-right:10px;">`, reportText(printerLabel(tray.Name)), `</td><td style="`, cell, `">`, levelBar(tray.Level, color), `</td>`,
+				`<td width="80" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;color:`, color, `;">`, reportText(state), `</td></tr>`)
+		}
+	}
+	if len(p.Supplies) == 0 && len(p.Trays) == 0 {
+		write(`<tr><td colspan="3" style="`, cell, `color:`, mailMuted, `;">Keine Füllstände gemeldet.</td></tr>`)
+	}
+	if p.PagesTotal != nil {
+		write(`<tr><td colspan="3" style="padding:8px 0 0;font-size:12px;color:`, mailMuted, `;">Seitenzähler: `, reportText(strconv.FormatFloat(*p.PagesTotal, 'f', -1, 64)), `</td></tr>`)
+	}
+	write(`</table></td></tr></table></td></tr>`)
+	return out.String()
 }

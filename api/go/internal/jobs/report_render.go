@@ -38,7 +38,9 @@ type reportDocument struct {
 		AlertTime          any `json:"alert_time"`
 	} `json:"alerts"`
 	AlertsTruncated bool `json:"alerts_truncated"`
-	Topic           *struct {
+	// Devices carries structured printer data (printers template, mail only).
+	Devices []mailPrinter `json:"devices"`
+	Topic   *struct {
 		Notes   []string
 		Metrics []struct {
 			Key, Label string

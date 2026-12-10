@@ -182,7 +182,11 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 			}
 			data = append(data, []any{device.Name, device.SiteName, device.IP, section, label, reportInventoryValue(value), timestamp})
 		}
-		deviceRows = append(deviceRows, fiber.Map{"device_id": device.ID, "name": device.Name, "site_id": device.Site})
+		// Structured per-printer data for the mail layout (additive to the
+		// generic topic rows that archives and the web viewer use).
+		supplies, trays := []fiber.Map{}, []fiber.Map{}
+		var pagesTotal *float64
+		var measuredAt *time.Time
 		for _, field := range assets[device.ID] {
 			add("Geräteakte", field[0].(string), field[1], nil)
 		}
@@ -248,6 +252,31 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 				}
 			}
 			add(section, metric, display, stamp)
+			if stamp != nil && (measuredAt == nil || stamp.After(*measuredAt)) {
+				measuredAt = stamp
+			}
+			switch {
+			case strings.HasPrefix(metric, "supply."):
+				severity := ""
+				if value != nil {
+					severity = printerSeverity(device.Thresholds, metric, *value)
+				}
+				supplies = append(supplies, fiber.Map{"name": strings.TrimPrefix(metric, "supply."), "level": value, "severity": severity})
+			case strings.HasPrefix(metric, "tray."):
+				// Trays reporting only "present" or "unknown" have no stored level.
+				state := "unknown"
+				if value != nil {
+					state = "ok"
+					if *value <= 0 {
+						state = "empty"
+					} else if printerSeverity(device.Thresholds, metric, *value) != "" || *value < 15 {
+						state = "low"
+					}
+				}
+				trays = append(trays, fiber.Map{"name": strings.TrimPrefix(metric, "tray."), "level": value, "state": state})
+			case metric == "pages.total" && value != nil:
+				pagesTotal = value
+			}
 			if stamp != nil && now.Sub(*stamp).Seconds() > float64(device.OfflineMinutes)*60 {
 				staleDevices[device.ID] = true
 				add("Datenqualität", metric, "Veraltet: Messwert älter als das konfigurierte Offline-Intervall", stamp)
@@ -304,6 +333,34 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 				measured++
 			}
 		}
+		state := "ok"
+		for _, supply := range supplies {
+			if supply["severity"] == "error" {
+				state = "error"
+			} else if supply["severity"] == "warning" && state == "ok" {
+				state = "warning"
+			}
+		}
+		for _, tray := range trays {
+			if tray["state"] == "empty" {
+				state = "error"
+			} else if tray["state"] == "low" && state == "ok" {
+				state = "warning"
+			}
+		}
+		if staleDevices[device.ID] && state == "ok" {
+			state = "warning"
+		}
+		if device.Status != "online" {
+			state = "offline"
+		}
+		model := ""
+		if device.ModelName != nil {
+			model = *device.ModelName
+		}
+		deviceRows = append(deviceRows, fiber.Map{"device_id": device.ID, "name": device.Name, "site_id": device.Site,
+			"site": device.SiteName, "ip": device.IP, "model": model, "status": device.Status, "state": state, "stale": staleDevices[device.ID],
+			"measured_at": datetime(measuredAt), "pages_total": pagesTotal, "supplies": supplies, "trays": trays})
 	}
 	var alertCount int64
 	alertRows := []fiber.Map{}
