@@ -25,6 +25,10 @@ must be trusted by the operating system. There is no `--insecure` option.
 - SNMPv2c via pinned GoSNMP; no Python, net-snmp executable or CGO dependency.
 - Printer page counters, serial/model, supplies and paper trays; negative
   capacity/level sentinels remain unknown rather than becoming empty readings.
+  Supply and tray tables are walked (any hrDeviceIndex, sparse indexes, up to
+  24 supplies and 8 trays); a failed walk falls back to indexes 1–8 on device 1.
+  A supply name without a colour gets the colorant (`supply.toner_cyan`);
+  duplicate names keep the first plain and add the index to later ones.
 - USV charge, remaining minutes, battery status and output load; generic uptime
   and interface counts; custom OID maps with scale and percentage conversion.
 - Brother toner records and Zebra status/error bits. Explicit Brother metric

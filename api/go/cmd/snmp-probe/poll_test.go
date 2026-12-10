@@ -149,3 +149,28 @@ func TestInputValidation(t *testing.T) {
 		t.Fatal("non-increasing OID accepted")
 	}
 }
+
+func TestPrinterSupplyWalk(t *testing.T) {
+	data := map[string]any{
+		// marker on hrDeviceIndex 2, sparse indexes beyond 8, generic names
+		supplyTable + ".3.2.1": 1, supplyTable + ".6.2.1": "Toner", supplyTable + ".8.2.1": 100, supplyTable + ".9.2.1": 40,
+		supplyTable + ".3.2.12": 2, supplyTable + ".6.2.12": "Toner", supplyTable + ".8.2.12": 200, supplyTable + ".9.2.12": 50,
+		supplyTable + ".6.2.13": "Drum", supplyTable + ".8.2.13": 10, supplyTable + ".9.2.13": 9,
+		supplyTable + ".6.2.14": "Drum", supplyTable + ".8.2.14": 10, supplyTable + ".9.2.14": 1,
+		supplyTable + ".6.2.15": "Waste", supplyTable + ".8.2.15": -2, supplyTable + ".9.2.15": -3,
+		colorantValue + ".2.1": "black", colorantValue + ".2.2": "cyan",
+		trayTable + ".13.2.5": "Kassette", trayTable + ".9.2.5": 250, trayTable + ".10.2.5": 125,
+	}
+	metrics := map[string]any{}
+	pollPrinterExtras(fakeSNMP{data: data, complete: true}, metrics)
+	want := map[string]any{"supply.toner_black": 40.0, "supply.toner_cyan": 25.0, "supply.drum": 90.0, "supply.drum_2_14": 10.0, "tray.kassette": 50.0}
+	if !reflect.DeepEqual(metrics, want) {
+		t.Fatalf("got %v", metrics)
+	}
+	// An incomplete walk falls back to the fixed hrDeviceIndex 1 reads.
+	metrics = map[string]any{}
+	pollPrinterExtras(fakeSNMP{data: map[string]any{supplyDesc + "1": "Black", supplyMax + "1": 10, supplyLevel + "1": 5}}, metrics)
+	if !reflect.DeepEqual(metrics, map[string]any{"supply.black": 50.0}) {
+		t.Fatalf("fallback got %v", metrics)
+	}
+}

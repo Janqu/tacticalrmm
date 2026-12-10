@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -168,8 +169,111 @@ func pollDevice(d device, s snmpReader) reading {
 	return result
 }
 
+const (
+	supplyTable   = "1.3.6.1.2.1.43.11.1.1"   // prtMarkerSuppliesEntry.<column>.<hrDeviceIndex>.<index>
+	colorantValue = "1.3.6.1.2.1.43.12.1.1.4" // prtMarkerColorantValue.<hrDeviceIndex>.<colorantIndex>
+	trayTable     = "1.3.6.1.2.1.43.8.2.1"    // prtInputEntry.<column>.<hrDeviceIndex>.<index>
+	maxSupplies   = 24
+	maxTrays      = 8
+)
+
+var colourWord = regexp.MustCompile(`(?i)black|cyan|magenta|yellow|schwarz|gelb|photo|gr[ae]y|matte`)
+
+// printerRows groups a walked Printer-MIB table by "<hrDeviceIndex>.<index>",
+// returned in numeric index order so duplicate names resolve deterministically.
+func printerRows(values map[string]any, root string) ([]string, map[string]map[string]any) {
+	rows := map[string]map[string]any{}
+	for oid, value := range values {
+		column, key, ok := strings.Cut(strings.TrimPrefix(oid, root+"."), ".")
+		if !ok || strings.Count(key, ".") != 1 {
+			continue
+		}
+		if rows[key] == nil {
+			rows[key] = map[string]any{}
+		}
+		rows[key][column] = value
+	}
+	keys := make([]string, 0, len(rows))
+	for key := range rows {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := strings.Split(keys[i], "."), strings.Split(keys[j], ".")
+		for k := range a {
+			x, _ := strconv.Atoi(a[k])
+			y, _ := strconv.Atoi(b[k])
+			if x != y {
+				return x < y
+			}
+		}
+		return false
+	})
+	return keys, rows
+}
+
+// uniqueMetric keeps the first supply under its plain name, so existing
+// history continues; later supplies with the same name get their index.
+func uniqueMetric(metrics map[string]any, metric, key string) string {
+	if _, taken := metrics[metric]; !taken {
+		return metric
+	}
+	return metric + "_" + strings.ReplaceAll(key, ".", "_")
+}
+
+// pollPrinterExtras walks the supply and input tables, so printers with more
+// than eight supplies, sparse indexes or a marker on hrDeviceIndex != 1 are
+// read completely. Agents whose walk fails fall back to the fixed GET.
 func pollPrinterExtras(s snmpReader, metrics map[string]any) {
-	for _, tray := range []bool{false, true} {
+	values, complete := s.walk(supplyTable, 512, true)
+	keys, rows := printerRows(values, supplyTable)
+	if !complete || len(keys) == 0 {
+		pollPrinterExtrasFixed(s, metrics, false)
+	} else {
+		colours, _ := s.walk(colorantValue, 64, true)
+		count := 0
+		for _, key := range keys {
+			row := rows[key]
+			v, ok := percent(row["9"], row["8"])
+			if !ok || count >= maxSupplies {
+				continue
+			}
+			desc, _ := row["6"].(string)
+			device, _, _ := strings.Cut(key, ".")
+			if colour, _ := colours[fmt.Sprint(colorantValue, ".", device, ".", row["3"])].(string); colour != "" && !colourWord.MatchString(desc) && !strings.EqualFold(colour, "unknown") {
+				desc = strings.TrimSpace(desc + " " + colour)
+			}
+			metrics[uniqueMetric(metrics, "supply."+slug(desc), key)] = v
+			count++
+		}
+	}
+	values, complete = s.walk(trayTable, 256, true)
+	keys, rows = printerRows(values, trayTable)
+	if !complete || len(keys) == 0 {
+		pollPrinterExtrasFixed(s, metrics, true)
+		return
+	}
+	count := 0
+	for _, key := range keys {
+		row := rows[key]
+		v, ok := percent(row["10"], row["9"])
+		if !ok || count >= maxTrays {
+			continue
+		}
+		name, _ := row["13"].(string)
+		if name == "" {
+			name, _ = row["18"].(string)
+		}
+		metric := "tray." + strings.ReplaceAll(key, ".", "_")
+		if name != "" {
+			metric = "tray." + slug(name)
+		}
+		metrics[uniqueMetric(metrics, metric, key)] = v
+		count++
+	}
+}
+
+func pollPrinterExtrasFixed(s snmpReader, metrics map[string]any, tray bool) {
+	{
 		columns := []string{supplyDesc, supplyMax, supplyLevel}
 		if tray {
 			columns = []string{trayName, trayDesc, trayMax, trayLevel}
@@ -182,7 +286,7 @@ func pollPrinterExtras(s snmpReader, metrics map[string]any) {
 		}
 		data, err := s.get(oids)
 		if err != nil {
-			continue
+			return
 		}
 		for i := 1; i <= 8; i++ {
 			suffix := fmt.Sprint(i)
