@@ -66,6 +66,16 @@ func (s *printerSeries) add(reading printerReading, supply bool) {
 	s.Previous = reading.Value
 }
 
+// retiredSNMPMetric: go_snmp_latest keeps a metric's last row after the device
+// stops reporting it (renamed metric, or a tray level that turned into the SNMP
+// code -3 "paper present", which the probe drops). A row older than the
+// device's newest reading by more than its offline interval (at least an hour)
+// is no longer current and would show a stale "leer".
+func retiredSNMPMetric(newest, stamp time.Time, offlineMinutes int64) bool {
+	window := time.Duration(max(offlineMinutes, 60)) * time.Minute
+	return newest.Sub(stamp) > window
+}
+
 func printerSeverity(raw []byte, metric string, value float64) string {
 	thresholds, err := decodeRow(raw)
 	if err != nil {
@@ -225,8 +235,17 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 		if len(samples) == 0 {
 			missing++
 		}
+		var newest time.Time
+		for _, sample := range samples {
+			if sample.Timestamp.After(newest) {
+				newest = sample.Timestamp
+			}
+		}
 		for _, metric := range metrics {
 			reading, exists := samples[metric]
+			if exists && configured[metric] == nil && retiredSNMPMetric(newest, reading.Timestamp, device.OfflineMinutes) {
+				continue
+			}
 			var stamp *time.Time
 			if exists {
 				stamp = &reading.Timestamp

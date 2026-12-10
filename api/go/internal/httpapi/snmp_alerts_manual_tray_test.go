@@ -1,6 +1,9 @@
 package httpapi
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestManualFeedTray(t *testing.T) {
 	for metric, want := range map[string]bool{
@@ -21,5 +24,18 @@ func TestManualFeedTray(t *testing.T) {
 	device.Thresholds = `{"tray.mp_tray":{"error":0,"direction":"below"}}`
 	if severity, _, _ := snmpSeverity(device, "tray.mp_tray", 0); severity != "error" {
 		t.Fatalf("explicit threshold ignored: %q", severity)
+	}
+}
+
+func TestRetiredSNMPMetric(t *testing.T) {
+	newest := time.Date(2026, 12, 10, 23, 40, 0, 0, time.UTC)
+	for _, c := range []struct {
+		age     time.Duration
+		offline int64
+		want    bool
+	}{{5 * time.Minute, 15, false}, {59 * time.Minute, 15, false}, {61 * time.Minute, 15, true}, {90 * time.Minute, 120, false}, {48 * 24 * time.Hour, 15, true}} {
+		if got := retiredSNMPMetric(newest, newest.Add(-c.age), c.offline); got != c.want {
+			t.Errorf("age %v offline %d: %v", c.age, c.offline, got)
+		}
 	}
 }
