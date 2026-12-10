@@ -205,7 +205,7 @@ func newBulkFixture(t *testing.T) bulkFixture {
 	}
 	f := bulkFixture{t: t, tx: tx}
 	f.exec(`DELETE FROM agents_agent`)
-	f.exec(`ALTER TABLE agents_agent ADD COLUMN plat text, ADD COLUMN version text, ADD COLUMN monitoring_type text, ADD COLUMN maintenance_mode boolean NOT NULL DEFAULT false, ADD COLUMN mesh_node_id text, ADD COLUMN goarch text`)
+	f.exec(`ALTER TABLE agents_agent ADD COLUMN plat text, ADD COLUMN version text, ADD COLUMN monitoring_type text, ADD COLUMN maintenance_mode boolean NOT NULL DEFAULT false, ADD COLUMN mesh_node_id text, ADD COLUMN goarch text, ADD COLUMN tags text[] NOT NULL DEFAULT '{}'`)
 	f.exec(`CREATE TABLE clients_client (id bigint PRIMARY KEY, name text)`)
 	f.exec(`ALTER TABLE clients_site ADD COLUMN name text`)
 	f.exec(`INSERT INTO clients_client VALUES (1,'Acme')`)
@@ -352,6 +352,17 @@ func TestBulkActionsPostgres(t *testing.T) {
 	}
 	if m := drain(received, 1, t)[0]; m["func"] != "getwinupdates" || m["subject"] != bulkVisibleWin {
 		t.Fatalf("scan payload %v", m)
+	}
+
+	// Tag target: case-insensitive match, still limited to the caller's scope.
+	f.exec(`UPDATE agents_agent SET tags='{Buchhaltung}' WHERE id IN (21,22)`)
+	f.call("POST", path, `{"target":"tag","tag":" ","monType":"all","osType":"all","mode":"command"}`, 400)
+	got = f.call("POST", path, `{"target":"tag","tag":"buchhaltung","monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":30,"run_as_user":false}`, 200)
+	if got != `"Command will now be run on 1 agents. Check the History tab on the agent to view the results."` {
+		t.Fatal(got)
+	}
+	if m := drain(received, 1, t)[0]; m["subject"] != bulkVisibleWin {
+		t.Fatalf("tag payload %v", m)
 	}
 
 	// Unknown mode is audited then rejected, as in Django.

@@ -162,6 +162,7 @@ type agentListRow struct {
 	PendingActions        int64           `gorm:"column:pending_actions_count"`
 	MatrixNames           json.RawMessage `gorm:"column:matrix_names"`
 	CustomFields          json.RawMessage `gorm:"column:custom_fields"`
+	Tags                  json.RawMessage `gorm:"column:tags"`
 }
 
 const agentListSelect = `a.id, a.agent_id, a.hostname, a.monitoring_type, a.description, a.needs_reboot,
@@ -179,7 +180,8 @@ const agentListSelect = `a.id, a.agent_id, a.hostname, a.monitoring_type, a.desc
 	COALESCE((SELECT jsonb_agg(jsonb_build_object('id', v.id, 'field', v.field_id, 'agent', v.agent_id,
 		'value', CASE f.type WHEN 'multiple' THEN to_jsonb(v.multiple_value) WHEN 'checkbox' THEN to_jsonb(v.bool_value)
 			ELSE to_jsonb(v.string_value) END) ORDER BY v.id)
-		FROM agents_agentcustomfield v JOIN core_customfield f ON f.id = v.field_id WHERE v.agent_id = a.id), '[]'::jsonb) AS custom_fields`
+		FROM agents_agentcustomfield v JOIN core_customfield f ON f.id = v.field_id WHERE v.agent_id = a.id), '[]'::jsonb) AS custom_fields,
+	to_jsonb(a.tags) AS tags`
 
 // GET /agents/. Django's AgentPerms sends HEAD down the edit branch, which
 // reads a missing agent_id kwarg and crashes; keep the 403/500 outcomes.
@@ -309,7 +311,7 @@ func agentTableEntry(r *agentListRow, checks map[string]any, now time.Time) fibe
 		"public_ip": r.PublicIP, "cpu_model": cpuModel(r.Plat, wmi), "graphics": graphics(r.Plat, wmi),
 		"local_ips": localIPs(r.Plat, wmi), "make_model": makeModel(r.Plat, wmi),
 		"physical_disks": physicalDisks(r.Plat, wmi), "custom_fields": r.CustomFields,
-		"serial_number": serialNumber(r.Plat, wmi),
+		"serial_number": serialNumber(r.Plat, wmi), "tags": r.Tags,
 	}
 	if proxmox := agentProxmox(r.Plat, wmi); proxmox != nil {
 		entry["proxmox"] = proxmox

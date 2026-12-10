@@ -102,7 +102,7 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range migrations[1:] {
+	for _, file := range append(migrations[1:], "../../migrations/118_agent_tags.sql") {
 		sql, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -323,6 +323,17 @@ func TestAgentEditPostgres(t *testing.T) {
 	f.call("PUT", path, "scoped-key", `{"custom_fields":[{"field":3,"string_value":"Bob"}]}`, 200)
 	if f.count("agents_agentcustomfield", "agent_id=21 AND string_value='Bob'") != 1 || f.count("agents_agentcustomfield", "true") != 1 {
 		t.Fatal("custom field not updated in place")
+	}
+
+	// Tags: trimmed, case-insensitively unique, stored as text[].
+	f.call("PUT", path, "scoped-key", `{"tags":"server"}`, 400)
+	f.call("PUT", path, "scoped-key", `{"tags":[" Server ","server","O'Brien"]}`, 200)
+	if f.count("agents_agent", `id=21 AND tags='{Server,"O''Brien"}'`) != 1 {
+		t.Fatal("tags not stored")
+	}
+	f.call("PUT", path, "scoped-key", `{"tags":[]}`, 200)
+	if f.count("agents_agent", "id=21 AND tags='{}'") != 1 {
+		t.Fatal("tags not cleared")
 	}
 }
 

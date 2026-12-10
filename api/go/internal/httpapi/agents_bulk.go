@@ -201,6 +201,17 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 			}
 			auditTarget = "on all agents within site: " + names.Client + " - " + names.Site
 		}
+	case "tag":
+		tag, err := requiredString(input, "tag")
+		if err != nil {
+			return err
+		}
+		if tag = strings.TrimSpace(tag); tag == "" {
+			return validationError{"tag": {"This field may not be blank."}}
+		}
+		// Tags are matched like they are deduplicated: case-insensitively.
+		q = q.Where("EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE lower(t) = lower(?))", tag)
+		auditTarget = "on all agents with tag: " + tag
 	case "all":
 		auditTarget = "on all agents"
 	default:

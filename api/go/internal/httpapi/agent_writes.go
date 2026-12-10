@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/Janqu/qdt-rmm-go/internal/mesh"
@@ -160,6 +161,14 @@ func validateAgentEdit(tx *gorm.DB, input map[string]json.RawMessage, current ma
 			values[field] = *pk
 		}
 	}
+	if raw, ok := input["tags"]; ok {
+		tags, err := agentTags(raw)
+		if err != nil {
+			problems["tags"] = []string{err.Error()}
+		} else {
+			values["tags"] = tags
+		}
+	}
 	_, channelsSet := input["matrix_channels"]
 	channels, messages, err := roleRelation(tx, input, "matrix_channels", "alerts_matrixchannel")
 	if err != nil {
@@ -206,6 +215,31 @@ func validateAgentEdit(tx *gorm.DB, input map[string]json.RawMessage, current ma
 	}
 	values["default_shell"] = shell
 	return values, channels, channelsSet, nil
+}
+
+// agentTags normalises a tag list: trimmed, case-insensitively unique, at
+// most 30 tags of 1..40 characters. Order is kept for display.
+func agentTags(raw json.RawMessage) ([]string, error) {
+	list, err := bulkStringList(raw, "tags", true)
+	if err != nil {
+		return nil, errors.New("A list of strings is required.")
+	}
+	out, seen := []string{}, map[string]bool{}
+	for _, tag := range list {
+		tag = strings.TrimSpace(tag)
+		if tag == "" || seen[strings.ToLower(tag)] {
+			continue
+		}
+		if utf8.RuneCountInString(tag) > 40 {
+			return nil, errors.New("A tag may have at most 40 characters.")
+		}
+		seen[strings.ToLower(tag)] = true
+		out = append(out, tag)
+	}
+	if len(out) > 30 {
+		return nil, errors.New("At most 30 tags are allowed.")
+	}
+	return out, nil
 }
 
 // agentPolicyEdit is the WinUpdatePolicySerializer step of the agent edit.
@@ -451,6 +485,10 @@ func (s *Server) editAgent(c fiber.Ctx) error {
 		for key, value := range values {
 			if key == "site" || key == "policy" {
 				key += "_id"
+			}
+			if tags, ok := value.([]string); ok {
+				raw, _ := json.Marshal(tags)
+				value = gorm.Expr("ARRAY(SELECT jsonb_array_elements_text(?::jsonb))", string(raw))
 			}
 			columns[key] = value
 		}
