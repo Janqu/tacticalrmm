@@ -79,6 +79,8 @@ func TestPortalPrintersAndTonerReportPostgres(t *testing.T) {
 	reading(1, "pages.total", 1400, time.Hour)
 	reading(2, "supply.cyan", 50, time.Hour)
 	reading(3, "supply.black", 5, time.Hour)
+	// A renamed metric's leftover latest row, 3 days older than the device's newest reading.
+	exec(`INSERT INTO go_snmp_latest(device_id,metric,value,timestamp,reading_id) VALUES(2,'supply.cyan_old',90,?,0)`, now.Add(-3*day-time.Hour))
 	exec(`INSERT INTO go_snmp_hourly(device_id,metric,hour,samples,value,timestamp) VALUES(1,'supply.black',?,1,70,?)`, now.Add(-40*day).Truncate(time.Hour), now.Add(-40*day))
 
 	contacts := []serviceContact{
@@ -140,6 +142,9 @@ func TestPortalPrintersAndTonerReportPostgres(t *testing.T) {
 	}
 	if other := call("GET", "printers/", "", foreign, 200); !strings.Contains(string(other), "Fremddrucker") || strings.Contains(string(other), "Empfangsdrucker") {
 		t.Fatalf("foreign client printers: %s", other)
+	}
+	if lager := page.Printers[0]; len(lager.Supplies) != 1 || lager.Supplies[0].Name != "cyan" {
+		t.Fatalf("stale supply row shown: %+v", lager.Supplies)
 	}
 	empfang := page.Printers[1] // ordered by site name: Lager, Zentrale
 	if empfang.Name != "Empfangsdrucker" || page.Printers[0].Name != "Lagerdrucker" || empfang.Pages == nil || *empfang.Pages != 400 || len(empfang.Supplies) != 1 {

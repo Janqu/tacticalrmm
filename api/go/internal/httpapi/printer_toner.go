@@ -128,7 +128,9 @@ type printerSupply struct {
 }
 
 // latestPrinterSupplies returns the newest valid supply levels per printer with
-// the device's threshold severity ("", "warning", "error").
+// the device's threshold severity ("", "warning", "error"). A renamed metric leaves
+// its old latest row behind, so rows older than 2 days before the device's newest
+// reading are stale and skipped.
 func latestPrinterSupplies(db *gorm.DB, ids []int64) (map[int64][]printerSupply, error) {
 	out := map[int64][]printerSupply{}
 	if len(ids) == 0 {
@@ -143,6 +145,7 @@ func latestPrinterSupplies(db *gorm.DB, ids []int64) (map[int64][]printerSupply,
 	}
 	if err := db.Table("go_snmp_latest l").Joins("JOIN qdt_snmp_snmpdevice d ON d.id=l.device_id").
 		Where("l.device_id IN ? AND d.device_type='printer' AND l.metric LIKE 'supply.%'", ids).
+		Where("l.timestamp >= (SELECT max(m.timestamp) FROM go_snmp_latest m WHERE m.device_id=l.device_id) - interval '2 days'").
 		Select("l.device_id,l.metric,l.value,l.timestamp,d.thresholds").Order("l.device_id,l.metric").Find(&rows).Error; err != nil {
 		return nil, err
 	}
