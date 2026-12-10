@@ -33,6 +33,7 @@ func TestPortalFloorplanRoutesRejectAnonymous(t *testing.T) {
 		{"GET", "/service_desk/portal/floorplans/1/background/"},
 		{"GET", "/service_desk/portal/floorplans/1/devices/2/photos/"},
 		{"POST", "/service_desk/portal/floorplans/1/devices/2/photos/"},
+		{"POST", "/service_desk/portal/floorplans/1/devices/2/power/"},
 	} {
 		req := httptest.NewRequest(r.method, r.path, nil)
 		req.Header.Set("X-Portal-Request", "1")
@@ -76,7 +77,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "119_portal_device_power.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -253,6 +254,48 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		t.Fatalf("audit: %+v %v", entry, err)
 	}
 	call("PUT", planPath, edit(1, rooms, moved), admin, 409)
+
+	// Power: asset 1 is an online laptop agent, asset 3 an agent of the other client.
+	exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,version,plat,monitoring_type,overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,last_seen,wmi_detail)
+		VALUES(11,'agent-own','pc-empfang',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{"comp_sys":[[{"PCSystemType":2}]]}'),
+		(12,'agent-foreign','pc-fremd',3,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now() - interval '1 day','{}')`)
+	exec(`UPDATE qdt_inventory_asset SET agent_id=11 WHERE id=1`)
+	exec(`UPDATE qdt_inventory_asset SET agent_id=12 WHERE id=3`)
+	powered := call("GET", planPath, "", admin, 200)
+	if !strings.Contains(string(powered), `"watts":15,"estimated":true`) || !strings.Contains(string(powered), `"can_power_devices":false`) || strings.Contains(string(powered), "pc-empfang") {
+		t.Fatalf("plan power: %s", powered)
+	}
+	power := func(asset int64, action, session string, want int) {
+		t.Helper()
+		call("POST", fmt.Sprintf("%sdevices/%d/power/", planPath, asset), `{"action":"`+action+`"}`, session, want)
+	}
+	power(1, "reboot", admin, 403) // admin without the flag
+	power(1, "reboot", user, 404)  // not an admin
+	exec("UPDATE go_service_contact SET device_power=true WHERE id IN (?,?,?)", contacts[0].ID, contacts[1].ID, contacts[2].ID)
+	power(1, "reboot", user, 404) // the flag alone grants nothing
+	power(1, "reboot", foreign, 404)
+	power(3, "wake", admin, 404)   // other client's device
+	power(6, "reboot", admin, 404) // not placed on the plan
+	power(2, "reboot", admin, 404) // placed, but no agent
+	power(1, "explode", admin, 400)
+	power(1, "wake", admin, 409)                                                                          // already online
+	power(1, "reboot", admin, 501)                                                                        // scoped and permitted; no agent messaging in tests
+	call("POST", fmt.Sprintf("floorplans/%d/devices/3/power/", other), `{"action":"wake"}`, foreign, 503) // the WOL path answers 503 without messaging
+	tx.Table("logs_auditlog").Where("username=? AND action='agent_power' AND agent_id='agent-own'", "admin@kunde.test").Count(&count)
+	if count != 1 {
+		t.Fatalf("power audit entries: %d", count)
+	}
+	deviceSession := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	deviceSession.Use(func(c fiber.Ctx) error {
+		c.Locals("service_contact", serviceContact{AgentID: &agentID, SiteID: 1, ClientID: 1, Enabled: true, CustomerAdmin: true, DevicePower: true})
+		return c.Next()
+	})
+	deviceSession.Post("/p/:pk/devices/:asset/power/", portalAdminGuard, s.portalDevicePowerAction)
+	req := httptest.NewRequest("POST", fmt.Sprintf("/p/%d/devices/1/power/", shared), strings.NewReader(`{"action":"reboot"}`))
+	if res, err = deviceSession.Test(req); err != nil || res.StatusCode != 404 {
+		t.Fatalf("device session power: %v %v", res, err)
+	}
+	exec("UPDATE go_service_contact SET device_power=false WHERE id IN (?,?)", contacts[1].ID, contacts[2].ID)
 
 	// Photos: images of devices placed on the shared plan only.
 	var pngData bytes.Buffer

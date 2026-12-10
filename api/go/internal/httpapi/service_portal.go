@@ -96,6 +96,9 @@ type serviceContact struct {
 	// CustomerAdmin may view and edit floor plans that staff shared with the client,
 	// manage the client's portal users and always sees all of its portal tickets.
 	CustomerAdmin bool `json:"customer_admin"`
+	// DevicePower lets an enabled customer admin reboot, shut down or wake
+	// agent devices placed on a shared floor plan. Only QDT staff grant it.
+	DevicePower bool `json:"device_power"`
 	// Origin is staff, registration, microsoft or invited; nil means unknown.
 	Origin      *string    `json:"origin" gorm:"default:null"`
 	CreatedAt   *time.Time `json:"created_at" gorm:"->"`
@@ -379,7 +382,7 @@ func (s *Server) portalMe(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles, "can_floorplans": portalCustomerAdmin(contact), "can_manage_users": portalCustomerAdmin(contact)})
+	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles, "can_floorplans": portalCustomerAdmin(contact), "can_manage_users": portalCustomerAdmin(contact), "can_power_devices": portalDevicePower(contact)})
 }
 func (s *Server) portalList(c fiber.Ctx) error {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)

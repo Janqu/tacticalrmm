@@ -28,20 +28,34 @@ func (s *Server) agentPower(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if s.NATS == nil {
-		return fiber.NewError(501, "Agent messaging is not configured.")
-	}
 	command := "shutdown"
 	if c.Route().Path == "/agents/:agent_id/reboot/" {
 		command = "rebootnow"
 	}
-	// A lost reply cannot prove the command was not executed; never retry.
-	reply, err := s.NATS.Request(c.Context(), id, map[string]any{"func": command}, 10*time.Second)
-	ack, _ := reply.(string)
-	if err != nil || ack != "ok" {
-		return c.Status(400).JSON("Unable to contact the agent")
+	if err := s.sendAgentPower(c.Context(), id, command); err != nil {
+		if errors.Is(err, errAgentUnreachable) {
+			return c.Status(400).JSON("Unable to contact the agent")
+		}
+		return err
 	}
 	return c.JSON("ok")
+}
+
+var errAgentUnreachable = errors.New("unable to contact the agent")
+
+// sendAgentPower sends "rebootnow" or "shutdown" to one agent. Callers check
+// permission and scope first; staff and the customer portal share this path.
+func (s *Server) sendAgentPower(ctx context.Context, agentID, command string) error {
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	// A lost reply cannot prove the command was not executed; never retry.
+	reply, err := s.NATS.Request(ctx, agentID, map[string]any{"func": command}, 10*time.Second)
+	ack, _ := reply.(string)
+	if err != nil || ack != "ok" {
+		return errAgentUnreachable
+	}
+	return nil
 }
 
 func (s *Server) refreshAgentWMI(c fiber.Ctx) error {

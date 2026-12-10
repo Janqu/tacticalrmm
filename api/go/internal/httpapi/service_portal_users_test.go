@@ -60,7 +60,7 @@ func newPortalUsersFixture(t *testing.T) *portalUsersFixture {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, f := range []string{"051_service_desk", "055_service_desk_portal", "059_service_desk_workflow", "060_service_desk_templates", "061_service_desk_whatsapp", "062_service_desk_providers", "063_documentation_revisions", "064_service_desk_media", "065_service_desk_reply_channel", "064_documentation_word", "067_service_portal_screenshots", "068_service_desk_work_time", "069_service_portal_registration", "071_service_rmm_tickets", "075_service_time_entries", "076_documentation_visibility", "077_ticket_manager_role", "083_service_desk_sla", "084_service_desk_links", "085_service_desk_assignment", "086_service_desk_watchers_csat", "049_rustdesk", "087_service_desk_rustdesk", "088_service_desk_macros", "089_service_desk_recurring", "092_service_desk_closed_at", "042_inventory_floorplans", "043_inventory_placement_icon", "044_inventory_racks", "061_floorplan_backgrounds", "101_documentation_audience", "102_service_attachments", "103_service_attachment_s3", "104_service_ticket_plus", "113_portal_floorplans", "114_portal_users", "115_avatars", "116_portal_photo_source", "117_floorplan_panels"} {
+	for _, f := range []string{"051_service_desk", "055_service_desk_portal", "059_service_desk_workflow", "060_service_desk_templates", "061_service_desk_whatsapp", "062_service_desk_providers", "063_documentation_revisions", "064_service_desk_media", "065_service_desk_reply_channel", "064_documentation_word", "067_service_portal_screenshots", "068_service_desk_work_time", "069_service_portal_registration", "071_service_rmm_tickets", "075_service_time_entries", "076_documentation_visibility", "077_ticket_manager_role", "083_service_desk_sla", "084_service_desk_links", "085_service_desk_assignment", "086_service_desk_watchers_csat", "049_rustdesk", "087_service_desk_rustdesk", "088_service_desk_macros", "089_service_desk_recurring", "092_service_desk_closed_at", "042_inventory_floorplans", "043_inventory_placement_icon", "044_inventory_racks", "061_floorplan_backgrounds", "101_documentation_audience", "102_service_attachments", "103_service_attachment_s3", "104_service_ticket_plus", "113_portal_floorplans", "114_portal_users", "115_avatars", "116_portal_photo_source", "117_floorplan_panels", "119_portal_device_power"} {
 		m, err := os.ReadFile("../../migrations/" + f + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -222,6 +222,12 @@ func TestPortalUsersStaffPostgres(t *testing.T) {
 	if f.count(t, "go_service_portal_token", "contact_id=?", user.ID) != 1 {
 		t.Fatal("rejected edits touched sessions")
 	}
+	// The device power flag is set only when sent; rows without it keep it.
+	portalUsersCall(t, staff, "PUT", fmt.Sprintf("/users/%d/", user.ID), fmt.Sprintf(`{"email":%q,"name":%q,"site_id":1,"enabled":true,"device_power":true}`, user.Email, user.Name), 200)
+	edit(user, user.Email, 1, 200)
+	if f.count(t, "go_service_contact", "id=? AND device_power", user.ID) != 1 {
+		t.Fatal("device power flag lost or not stored")
+	}
 	// Site change within the client keeps sessions; a new e-mail revokes them.
 	edit(user, user.Email, 2, 200)
 	if f.count(t, "go_service_portal_token", "contact_id=?", user.ID) != 1 {
@@ -318,6 +324,7 @@ func TestPortalUsersCustomerAdminPostgres(t *testing.T) {
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", user.ID), `{"site_id":3}`, as, 404)
 	// No admin grants and no self-lockout.
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", user.ID), `{"customer_admin":true}`, as, 403)
+	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", admin.ID), `{"device_power":true}`, as, 403) // staff-only, even for oneself
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", admin.ID), `{"customer_admin":false}`, as, 403)
 	f.portal(t, app, "PUT", fmt.Sprintf("users/%d/", admin.ID), `{"enabled":false}`, as, 400)
 	if f.count(t, "go_service_contact", "customer_admin") != 2 || f.count(t, "go_service_contact", "NOT enabled") != 0 {

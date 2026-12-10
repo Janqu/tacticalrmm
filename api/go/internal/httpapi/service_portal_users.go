@@ -46,6 +46,7 @@ type portalUserRow struct {
 	ClientID      int64      `json:"client_id"`
 	Enabled       bool       `json:"enabled"`
 	CustomerAdmin bool       `json:"customer_admin"`
+	DevicePower   bool       `json:"device_power"`
 	Origin        *string    `json:"origin"`
 	CreatedAt     *time.Time `json:"created_at"`
 	LastLoginAt   *time.Time `json:"last_login_at"`
@@ -154,7 +155,7 @@ func staffAudit(c fiber.Ctx, message string, before, after map[string]any) audit
 }
 
 func contactAuditValue(p serviceContact) map[string]any {
-	return map[string]any{"contact_id": p.ID, "email": p.Email, "name": p.Name, "site_id": p.SiteID, "enabled": p.Enabled, "customer_admin": p.CustomerAdmin}
+	return map[string]any{"contact_id": p.ID, "email": p.Email, "name": p.Name, "site_id": p.SiteID, "enabled": p.Enabled, "customer_admin": p.CustomerAdmin, "device_power": p.DevicePower}
 }
 
 func validPortalUserName(name string) bool {
@@ -172,6 +173,8 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		SiteID        int64  `json:"site_id"`
 		CustomerAdmin bool   `json:"customer_admin"`
 		Enabled       bool   `json:"enabled"`
+		// nil keeps the flag: the contact list PUTs rows without it.
+		DevicePower *bool `json:"device_power"`
 	}
 	// 8 KiB like serviceContactSave: the contact list PUTs whole rows incl. phone and note.
 	if len(c.Body()) > 8192 || json.Unmarshal(c.Body(), &input) != nil {
@@ -213,6 +216,9 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		}
 		saved = old
 		saved.Email, saved.Name, saved.SiteID, saved.CustomerAdmin, saved.Enabled = email, input.Name, input.SiteID, input.CustomerAdmin, input.Enabled
+		if input.DevicePower != nil {
+			saved.DevicePower = *input.DevicePower
+		}
 		// A new lock is QDT's; an existing lock keeps its origin, unlocking clears it.
 		lockedBy := old.LockedBy
 		if saved.Enabled {
@@ -221,7 +227,7 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 			lockedBy = &lockStaff
 		}
 		saved.LockedBy = lockedBy
-		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "enabled": saved.Enabled, "locked_by": lockedBy}).Error; err != nil {
+		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "device_power": saved.DevicePower, "enabled": saved.Enabled, "locked_by": lockedBy}).Error; err != nil {
 			return err
 		}
 		// A Microsoft link was proved for the old address; the new one must be proved again.
@@ -405,7 +411,7 @@ func (s *Server) portalAdminUsers(c fiber.Ctx) error {
 	contact := portalContact(c)
 	db := s.DB.WithContext(c.Context())
 	rows := []portalUserRow{}
-	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.origin,p.created_at,p.last_login_at,p.locked_by,s.name AS site_name").
+	if err := portalUserQuery(db).Where("p.client_id=?", contact.ClientID).Select("p.id,p.email,p.name,p.site_id,p.client_id,p.enabled,p.customer_admin,p.device_power,p.origin,p.created_at,p.last_login_at,p.locked_by,s.name AS site_name").
 		Order("lower(NULLIF(p.name,'')) NULLS LAST, p.email").Limit(2000).Find(&rows).Error; err != nil {
 		return err
 	}
@@ -498,11 +504,12 @@ func (s *Server) portalAdminUserSave(c fiber.Ctx) error {
 		SiteID        *int64 `json:"site_id"`
 		Enabled       *bool  `json:"enabled"`
 		CustomerAdmin *bool  `json:"customer_admin"`
+		DevicePower   *bool  `json:"device_power"`
 	}
 	if len(c.Body()) > 1024 || json.Unmarshal(c.Body(), &input) != nil {
 		return fiber.NewError(400, "Ungültige Änderung.")
 	}
-	if input.CustomerAdmin != nil {
+	if input.CustomerAdmin != nil || input.DevicePower != nil {
 		return fiber.NewError(403, "Kunden-Admin-Rechte vergibt ausschließlich QDT.")
 	}
 	self := portalContact(c)

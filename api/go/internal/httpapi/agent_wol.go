@@ -21,6 +21,14 @@ func (s *Server) registerAgentWOL(app *fiber.App) {
 
 func (s *Server) agentWOL(c fiber.Ctx) error { return s.dispatchAgentWOL(c) }
 
+type wolAgent struct {
+	Hostname, PublicIP string
+	SiteID             int64
+	WMIDetail          json.RawMessage `gorm:"column:wmi_detail"`
+}
+
+const wolAgentColumns = "hostname,COALESCE(public_ip,'') AS public_ip,site_id,wmi_detail"
+
 func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 	id, err := agentID(c)
 	if err != nil {
@@ -29,29 +37,23 @@ func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 	if err := s.hasPermOnAgent(c, id); err != nil {
 		return err
 	}
-	var agent struct {
-		Hostname, PublicIP string
-		SiteID             int64
-		WMIDetail          json.RawMessage `gorm:"column:wmi_detail"`
-	}
+	var agent wolAgent
 	db := s.DB.WithContext(c.Context())
-	if err := db.Table("agents_agent").Select("hostname,COALESCE(public_ip,'') AS public_ip,site_id,wmi_detail").Where("agent_id=?", id).Take(&agent).Error; err != nil {
+	if err := db.Table("agents_agent").Select(wolAgentColumns).Where("agent_id=?", id).Take(&agent).Error; err != nil {
 		return lookupError(err, "Agent")
 	}
-	return s.dispatchNativeWOL(c, id, agent)
+	return s.dispatchNativeWOL(c, principal(c).User.Username, id, agent)
 }
 
-func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
-	Hostname, PublicIP string
-	SiteID             int64
-	WMIDetail          json.RawMessage `gorm:"column:wmi_detail"`
-}) error {
+// dispatchNativeWOL is shared by staff and the customer portal; actor names the
+// requester in the audit log. Callers check permission and scope first.
+func (s *Server) dispatchNativeWOL(c fiber.Ctx, actor, targetID string, target wolAgent) error {
 	if s.NATS == nil {
 		return fiber.NewError(503, "Agent messaging is not configured.")
 	}
 	targets := wolTargets(target.WMIDetail)
 	if len(targets) == 0 {
-		if err := s.auditNativeWOL(c, targetID, target.Hostname, map[string]any{"outcome": "target_inventory_missing"}); err != nil {
+		if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{"outcome": "target_inventory_missing"}); err != nil {
 			return err
 		}
 		return wolFailure(c, 400, "wol_target_inventory_missing", "Wake-on-LAN requires a current MAC address in agent inventory.")
@@ -70,7 +72,7 @@ func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
 	discovered := len(relays)
 	relays = prioritizeWOLRelays(relays, target.PublicIP, target.WMIDetail)
 	if len(relays) == 0 {
-		if err := s.auditNativeWOL(c, targetID, target.Hostname, map[string]any{"outcome": "no_eligible_relay", "relays_discovered": discovered}); err != nil {
+		if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{"outcome": "no_eligible_relay", "relays_discovered": discovered}); err != nil {
 			return err
 		}
 		return wolFailure(c, 400, "wol_no_eligible_relay", "Wake-on-LAN requires an eligible online relay agent in the same site.")
@@ -81,7 +83,7 @@ func (s *Server) dispatchNativeWOL(c fiber.Ctx, targetID string, target struct {
 			advertised++
 		}
 	}
-	if err := s.auditNativeWOL(c, targetID, target.Hostname, map[string]any{
+	if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{
 		"outcome": "dispatching", "relay_candidates": len(relays), "advertised_wol_relays": advertised, "target_network_hints": hasNetworkHints,
 	}); err != nil {
 		return err
@@ -203,8 +205,7 @@ func wolRelayCapability(raw json.RawMessage) int {
 	return 0
 }
 
-func (s *Server) auditNativeWOL(c fiber.Ctx, agentID, hostname string, debug map[string]any) error {
-	actor := principal(c).User.Username
+func (s *Server) auditNativeWOL(c fiber.Ctx, actor, agentID, hostname string, debug map[string]any) error {
 	debug["ip"] = c.IP()
 	return audit.Write(s.DB.WithContext(c.Context()), audit.Entry{
 		Username: actor, Agent: &hostname, AgentID: &agentID, ObjectType: "agent", Action: "wake_on_lan",

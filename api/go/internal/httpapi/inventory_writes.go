@@ -55,7 +55,7 @@ func inventorySavedAsset(db *gorm.DB, c fiber.Ctx, id int64) (map[string]any, er
 	row := inventoryVisibleAssets(db, c).Joins("JOIN clients_site x ON x.id=a.site_id JOIN clients_client parent ON parent.id=x.client_id").
 		Joins("LEFT JOIN qdt_inventory_deviceprofile p ON p.id=a.profile_id LEFT JOIN agents_agent g ON g.id=a.agent_id LEFT JOIN qdt_snmp_snmpdevice d ON d.id=a.snmp_device_id").Where("a.id=?", id).
 		Select(`to_jsonb(a) || jsonb_build_object('site_name',x.name,'client_id',x.client_id,'client_name',parent.name,'profile_name',p.name,'profile_defaults',p.defaults,'purchase_price',a.purchase_price::text,
- 'agent_data',CASE WHEN g.id IS NULL THEN NULL ELSE jsonb_build_object('agent_id',g.agent_id,'hostname',g.hostname,'plat',g.plat,'wmi_detail',g.wmi_detail,'operating_system',g.operating_system,'total_ram',g.total_ram,'public_ip',g.public_ip,'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time) END,
+ 'agent_data',CASE WHEN g.id IS NULL THEN NULL ELSE jsonb_build_object('agent_id',g.agent_id,'hostname',g.hostname,'plat',g.plat,'wmi_detail',g.wmi_detail,'operating_system',g.operating_system,'total_ram',g.total_ram,'public_ip',g.public_ip,'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time,'monitoring_type',g.monitoring_type) END,
  'snmp_data',CASE WHEN d.id IS NULL THEN NULL ELSE jsonb_build_object('name',d.name,'model_name',d.model_name,'serial',d.serial,'ip',d.ip,'last_seen',d.last_seen,'offline_minutes',d.offline_minutes,'last_error',d.last_error) END)`).Row()
 	if err := row.Scan(&raw); err != nil {
 		return nil, err

@@ -28,6 +28,7 @@ func (s *Server) registerPortalFloorplans(app *fiber.App, base string, writeRate
 	app.Get(photos, s.portalAuthenticate, portalAdminGuard, s.portalDevicePhotos)
 	app.Post(photos, s.portalAuthenticate, portalAdminGuard, writeRate, s.portalDevicePhotoUpload)
 	app.Get(photos+":attachment<regex(^[0-9]+$)>/", s.portalAuthenticate, portalAdminGuard, s.portalDevicePhotoDownload)
+	app.Post(plan+"devices/:asset<regex(^[0-9]+$)>/power/", s.portalAuthenticate, portalAdminGuard, writeRate, s.portalDevicePowerAction)
 }
 
 // Device sessions share a machine, never a person, so they never get plan access.
@@ -67,6 +68,18 @@ type portalFloorplanDevice struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Category string `json:"category"`
+	// Online and the estimated Watts exist for agent devices only; PoEWatts is the
+	// measured total a switch delivers over PoE (not its own draw).
+	Online    *bool `json:"online,omitempty"`
+	Watts     *int  `json:"watts,omitempty"`
+	Estimated bool  `json:"estimated,omitempty"`
+	PoEWatts  *int  `json:"poe_watts,omitempty"`
+	// Source columns for the power fields; never serialized.
+	MonitoringType *string         `json:"-"`
+	LastSeen       *time.Time      `json:"-"`
+	OfflineTime    int64           `json:"-"`
+	CompSys        json.RawMessage `json:"-"`
+	PoEPower       json.RawMessage `json:"-" gorm:"column:poe_power"`
 }
 
 // portalFloorplanView is the complete customer projection: plan geometry and
@@ -87,6 +100,7 @@ type portalFloorplanView struct {
 	Panels            []floorplanPanel        `json:"panels"`
 	Placements        []floorplanPlacement    `json:"placements"`
 	Devices           []portalFloorplanDevice `json:"devices"`
+	CanPowerDevices   bool                    `json:"can_power_devices"`
 }
 
 func portalFloorplanResponse(db *gorm.DB, contact serviceContact, plan inventoryFloorplan) (portalFloorplanView, error) {
@@ -105,8 +119,13 @@ func portalFloorplanResponse(db *gorm.DB, contact serviceContact, plan inventory
 		return view, err
 	}
 	// Placeable devices: this site's devices not already located on another plan.
-	err := portalFloorplanAssets(db, contact).Where("a.site_id=? AND NOT EXISTS (SELECT 1 FROM go_inventory_placement p WHERE p.asset_id=a.id AND p.plan_id<>?)", plan.Site, plan.ID).
-		Select("a.id, a.name, a.category").Order("a.name, a.id").Limit(5000).Find(&view.Devices).Error
+	err := portalDeviceSources(portalFloorplanAssets(db, contact).Where("a.site_id=? AND NOT EXISTS (SELECT 1 FROM go_inventory_placement p WHERE p.asset_id=a.id AND p.plan_id<>?)", plan.Site, plan.ID)).
+		Order("a.name, a.id").Limit(5000).Find(&view.Devices).Error
+	now := time.Now()
+	for i := range view.Devices {
+		view.Devices[i].fillPower(now)
+	}
+	view.CanPowerDevices = portalDevicePower(contact)
 	return view, err
 }
 

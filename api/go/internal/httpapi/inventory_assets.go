@@ -47,7 +47,7 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
  'agent_data', CASE WHEN g.id IS NULL THEN NULL ELSE jsonb_build_object(
  'agent_id',g.agent_id,'hostname',g.hostname,'plat',g.plat,'wmi_detail',g.wmi_detail,
  'operating_system',g.operating_system,'total_ram',g.total_ram,'public_ip',g.public_ip,
- 'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time) END,
+ 'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time,'monitoring_type',g.monitoring_type) END,
  'snmp_data', CASE WHEN d.id IS NULL THEN NULL ELSE jsonb_build_object(
  'name',d.name,'model_name',d.model_name,'serial',d.serial,'ip',d.ip,
  'last_seen',d.last_seen,'offline_minutes',d.offline_minutes,'last_error',d.last_error) END)`).
@@ -115,6 +115,9 @@ func inventoryAssetResponse(row map[string]any, now time.Time) map[string]any {
 		overdue, _ := pyInt(g["overdue_time"])
 		status := agentStatus(&agentListRow{LastSeen: inventoryTime(g["last_seen"]), OfflineTime: offline, OverdueTime: overdue}, now)
 		detected = map[string]any{"source": "agent", "name": g["hostname"], "model": makeModel(plat, g["wmi_detail"]), "serial": serialNumber(plat, g["wmi_detail"]), "os": g["operating_system"], "ram_gb": g["total_ram"], "public_ip": g["public_ip"], "status": status, "last_seen": g["last_seen"]}
+		wmi, _ := g["wmi_detail"].(map[string]any)
+		monitoring, _ := g["monitoring_type"].(string)
+		detected["watts"], detected["watts_estimated"] = estimateAgentWatts(agentPowerClass(monitoring, wmi["comp_sys"]), status == "online"), true
 	} else if d, ok := row["snmp_data"].(map[string]any); ok {
 		minutes, _ := pyInt(d["offline_minutes"])
 		message, _ := d["last_error"].(string)
