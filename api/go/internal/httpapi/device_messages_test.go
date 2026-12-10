@@ -174,7 +174,7 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 	role := func(name string, send bool, site int) *accounts.Role {
 		// Scripts alone no longer allow sending: only can_send_device_messages does.
 		r := accounts.Role{Name: name, CanListAgents: true, CanRunScripts: !send, CanSendDeviceMessages: send}
-		if err := tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanManageTickets").Create(&r).Error; err != nil {
+		if err := tx.Omit("CanViewMDM", "CanManageMDM", "CanManageUSB", "CanRemoteInput", "CanRemoteClipboard", "CanManageTickets", "CanViewCustomerPrivateNotes").Create(&r).Error; err != nil {
 			t.Fatal(err)
 		}
 		exec("INSERT INTO accounts_role_can_view_sites(role_id,site_id) VALUES(?,?)", r.ID, site)

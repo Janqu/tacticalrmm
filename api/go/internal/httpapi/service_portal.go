@@ -161,6 +161,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	s.registerPortalCSAT(app, base, writeRate)
 	s.registerPortalFloorplans(app, base, writeRate)
 	s.registerPortalDeviceGroups(app, base, writeRate)
+	s.registerPortalNotes(app, base, writeRate)
 	s.registerPortalPrinters(app, base, writeRate)
 	s.registerPortalUsers(app, base, writeRate)
 	s.registerAvatars(app, base, writeRate)

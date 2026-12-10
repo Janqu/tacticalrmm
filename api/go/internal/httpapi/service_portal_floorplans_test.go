@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/fernet/fernet-go"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
@@ -77,7 +78,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql", "122_asset_notes.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -365,6 +366,105 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		t.Fatalf("device session groups: %v %v", res, err)
 	}
 	app = fiber.New(fiber.Config{ErrorHandler: s.handleError}) // fresh write limiter for the rest
+	s.registerServicePortal(app)
+
+	// Notes: customers see shared and their private notes, never internal ones;
+	// staff without the permission see private notes only as existing.
+	staffApp := func(role accounts.Role) func(method, path, body string, want int) []byte {
+		a := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+		a.Use(func(c fiber.Ctx) error {
+			c.Locals("principal", &accounts.Principal{User: accounts.User{Username: "tech"}, Role: &role})
+			return c.Next()
+		})
+		// The routes of registerInventoryNotes without session authentication.
+		base := "/qdt_inventory/assets/:pk<regex(^[0-9]+$)>/notes/"
+		a.Get(base, inventoryReadPermission, s.staffAssetNotes)
+		a.Post(base, inventoryWritePermission, s.staffAssetNotes)
+		a.Add([]string{fiber.MethodPut, fiber.MethodDelete}, base+":note<regex(^[0-9]+$)>/", inventoryWritePermission, s.staffAssetNotes)
+		return func(method, path, body string, want int) []byte {
+			t.Helper()
+			res, err := a.Test(httptest.NewRequest(method, "/qdt_inventory/assets/"+path, strings.NewReader(body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			data, _ := io.ReadAll(res.Body)
+			if res.StatusCode != want {
+				t.Fatalf("staff %s %s: %d want %d: %s", method, path, res.StatusCode, want, data)
+			}
+			return data
+		}
+	}
+	tech := staffApp(accounts.Role{CanListSites: true, CanManageSites: true})
+	lead := staffApp(accounts.Role{CanListSites: true, CanManageSites: true, CanViewCustomerPrivateNotes: true})
+	reader := staffApp(accounts.Role{CanListSites: true})
+	type noteList struct {
+		Results        []assetNote
+		CanViewPrivate bool `json:"can_view_private"`
+	}
+	notesPath := planPath + "devices/1/notes/"
+	var created assetNote
+	json.Unmarshal(call("POST", notesPath, `{"body":"Kundennotiz"}`, admin, 201), &created)
+	if created.Visibility != "shared" || created.CreatedBy != "admin@kunde.test" {
+		t.Fatalf("customer default: %+v", created)
+	}
+	var private, internalNote, staffShared assetNote
+	json.Unmarshal(call("POST", notesPath, `{"body":"Nur für uns","visibility":"customer"}`, admin, 201), &private)
+	call("POST", notesPath, `{"body":"x","visibility":"internal"}`, admin, 400)
+	call("POST", notesPath, `{"body":"  "}`, admin, 400)
+	call("POST", notesPath, `{"body":"`+strings.Repeat("ä", 4001)+`"}`, admin, 400)
+	call("GET", notesPath, "", user, 404)
+	call("GET", notesPath, "", foreign, 404)
+	call("GET", planPath+"devices/3/notes/", "", admin, 404) // other client's device
+	call("GET", planPath+"devices/6/notes/", "", admin, 404) // not placed on the plan
+	json.Unmarshal(tech("POST", "1/notes/", `{"body":"Passwort liegt im Tresor"}`, 201), &internalNote)
+	json.Unmarshal(tech("POST", "1/notes/", `{"body":"Wartung Montag","visibility":"shared"}`, 201), &staffShared)
+	if internalNote.Visibility != "internal" || internalNote.CreatedBy != "tech" {
+		t.Fatalf("staff default: %+v", internalNote)
+	}
+	tech("POST", "1/notes/", `{"body":"x","visibility":"customer"}`, 400)
+	reader("POST", "1/notes/", `{"body":"x"}`, 403)
+	tech("GET", "3/notes/", "", 200) // staff scope is the role's, not the contact's
+	var customerView noteList
+	json.Unmarshal(call("GET", notesPath, "", admin, 200), &customerView)
+	if len(customerView.Results) != 3 || strings.Contains(fmt.Sprint(customerView), "Tresor") {
+		t.Fatalf("customer notes: %+v", customerView)
+	}
+	call("PUT", fmt.Sprintf("%s%d/", notesPath, internalNote.ID), `{"body":"x"}`, admin, 404)
+	call("DELETE", fmt.Sprintf("%s%d/", notesPath, internalNote.ID), "", admin, 404)
+	call("PUT", fmt.Sprintf("%s%d/", notesPath, staffShared.ID), `{"body":"Wartung Dienstag"}`, admin, 200)
+	var staffView noteList
+	json.Unmarshal(reader("GET", "1/notes/", "", 200), &staffView)
+	if len(staffView.Results) != 4 || staffView.CanViewPrivate || strings.Contains(fmt.Sprint(staffView), "Nur für uns") {
+		t.Fatalf("staff notes without permission: %+v", staffView)
+	}
+	for _, n := range staffView.Results {
+		if (n.ID == private.ID) != n.Redacted {
+			t.Fatalf("redaction: %+v", n)
+		}
+	}
+	json.Unmarshal(lead("GET", "1/notes/", "", 200), &staffView)
+	if !staffView.CanViewPrivate || !strings.Contains(fmt.Sprint(staffView), "Nur für uns") {
+		t.Fatalf("staff notes with permission: %+v", staffView)
+	}
+	tech("PUT", fmt.Sprintf("1/notes/%d/", private.ID), `{"body":"x"}`, 403)
+	lead("PUT", fmt.Sprintf("1/notes/%d/", private.ID), `{"body":"x"}`, 403) // the permission reads, never edits
+	tech("DELETE", fmt.Sprintf("1/notes/%d/", private.ID), "", 403)
+	tech("PUT", fmt.Sprintf("1/notes/%d/", created.ID), `{"visibility":"internal"}`, 200) // staff may hide a shared note
+	json.Unmarshal(call("GET", notesPath, "", admin, 200), &customerView)
+	if len(customerView.Results) != 2 {
+		t.Fatalf("hidden note still visible: %+v", customerView)
+	}
+	tech("PUT", fmt.Sprintf("1/notes/%d/", internalNote.ID), `{"body":"y"}`, 200)
+	tech("GET", "1/notes/999999/", "", 405)
+	lead("DELETE", fmt.Sprintf("1/notes/%d/", private.ID), "", 204)
+	call("DELETE", fmt.Sprintf("%s%d/", notesPath, staffShared.ID), "", admin, 204)
+	var noteAudits []struct{ BeforeValue, AfterValue string }
+	tx.Table("logs_auditlog").Select("COALESCE(before_value::text,'') AS before_value, COALESCE(after_value::text,'') AS after_value").Where("message LIKE '%device note%'").Scan(&noteAudits)
+	if len(noteAudits) != 9 || strings.Contains(fmt.Sprint(noteAudits), "Nur für uns") || strings.Contains(fmt.Sprint(noteAudits), "Tresor") || strings.Contains(fmt.Sprint(noteAudits), "Wartung") {
+		t.Fatalf("note audit: %d %v", len(noteAudits), noteAudits)
+	}
+	app = fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	s.registerServicePortal(app)
 
 	// Photos: images of devices placed on the shared plan only.

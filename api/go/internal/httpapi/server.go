@@ -230,6 +230,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.RegisterInventorySourceReads(app)
 	s.registerInventorySourceWrites(app)
 	s.registerInventoryAttachments(app)
+	s.registerInventoryNotes(app)
 	s.registerInventoryFloorplans(app)
 	s.registerBackupRoutes(app)
 	s.registerBackupControl(app)
