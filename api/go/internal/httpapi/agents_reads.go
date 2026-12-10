@@ -223,18 +223,19 @@ func (s *Server) agentList(c fiber.Ctx) error {
 	}
 	if detail != "true" {
 		var rows []struct {
-			ID       int64  `gorm:"column:id"`
-			Hostname string `gorm:"column:hostname"`
-			AgentID  string `gorm:"column:agent_id"`
-			Client   string `gorm:"column:client"`
-			Site     string `gorm:"column:site"`
+			ID       int64           `gorm:"column:id"`
+			Hostname string          `gorm:"column:hostname"`
+			AgentID  string          `gorm:"column:agent_id"`
+			Client   string          `gorm:"column:client"`
+			Site     string          `gorm:"column:site"`
+			Tags     json.RawMessage `gorm:"column:tags"`
 		}
-		if err := query.Select("a.id, a.hostname, a.agent_id, c.name AS client, s.name AS site").Order("a.id").Find(&rows).Error; err != nil {
+		if err := query.Select("a.id, a.hostname, a.agent_id, c.name AS client, s.name AS site, to_jsonb(a.tags) AS tags").Order("a.id").Find(&rows).Error; err != nil {
 			return err
 		}
 		out := make([]fiber.Map, len(rows))
 		for i, r := range rows {
-			out[i] = fiber.Map{"id": r.ID, "hostname": r.Hostname, "agent_id": r.AgentID, "client": r.Client, "site": r.Site}
+			out[i] = fiber.Map{"id": r.ID, "hostname": r.Hostname, "agent_id": r.AgentID, "client": r.Client, "site": r.Site, "tags": r.Tags}
 		}
 		return c.JSON(out)
 	}
