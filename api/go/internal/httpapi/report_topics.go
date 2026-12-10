@@ -125,6 +125,9 @@ func buildReportTopic(db *gorm.DB, clientID int64, agents []healthReportAgent, c
 	if template == "backup" {
 		return buildBackupReportTopic(db, clientID, agents, config, now)
 	}
+	if template == "power" {
+		return buildPowerReportTopic(db, agents, config, now)
+	}
 	switch template {
 	case "software", "low_ram", "low_disk", "reboots", "offline":
 	default:

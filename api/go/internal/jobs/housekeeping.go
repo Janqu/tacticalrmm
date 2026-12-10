@@ -28,6 +28,9 @@ func Housekeeping(ctx context.Context, db *gorm.DB, job string, now time.Time, d
 	cutoff := now
 	switch job {
 	case "unsnooze-alerts":
+	case "prune-presence-events":
+		// Fixed retention: the power report only looks at the current day.
+		table, predicate, cutoff = "qdt_agent_presence_event", "at<?", now.AddDate(0, 0, -90)
 	case "prune-snmp-readings":
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

@@ -39,7 +39,7 @@ func validateReportConfiguration(raw json.RawMessage) (map[string]any, error) {
 	for _, field := range []struct {
 		name    string
 		choices []string
-	}{{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup"}}, {"monitoring_type", []string{"all", "server", "workstation"}}} {
+	}{{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup", "power"}}, {"monitoring_type", []string{"all", "server", "workstation"}}} {
 		value, ok := input[field.name]
 		if !ok {
 			if field.name == "template" {

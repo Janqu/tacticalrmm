@@ -241,3 +241,58 @@ func TestCancellationClosesConnection(t *testing.T) {
 		t.Fatal("connection left open")
 	}
 }
+
+func TestHTMLWithTextAlternative(t *testing.T) {
+	settings := Settings{From: "from@example.com", Recipients: []string{"to@example.com"}}
+	for _, attach := range []bool{false, true} {
+		message := Message{Subject: "Bericht", Body: "<p>Grüße</p>", HTML: true, Text: "Grüße"}
+		if attach {
+			message.Attachment, message.AttachmentName, message.AttachmentType = []byte("<html></html>"), "bericht", "html"
+		}
+		data, _, _, err := encode(settings, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := mail.ReadMessage(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind, params, err := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := multipart.NewReader(parsed.Body, params["boundary"])
+		if attach {
+			if kind != "multipart/mixed" {
+				t.Fatal(kind)
+			}
+			outer, err := reader.NextPart()
+			if err != nil {
+				t.Fatal(err)
+			}
+			kind, params, err = mime.ParseMediaType(outer.Header.Get("Content-Type"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func(outer *multipart.Reader) {
+				if part, err := outer.NextPart(); err != nil || part.FileName() != "bericht.html" {
+					t.Fatal("attachment missing", err)
+				}
+			}(reader)
+			reader = multipart.NewReader(outer, params["boundary"])
+		}
+		if kind != "multipart/alternative" {
+			t.Fatal(kind)
+		}
+		for _, want := range [][2]string{{"text/plain; charset=utf-8", "Grüße\r\n"}, {"text/html; charset=utf-8", "<p>Grüße</p>\r\n"}} {
+			part, err := reader.NextPart()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(part)
+			if part.Header.Get("Content-Type") != want[0] || string(body) != want[1] {
+				t.Fatalf("%q %q", part.Header.Get("Content-Type"), body)
+			}
+		}
+	}
+}

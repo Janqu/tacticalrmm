@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,21 +19,137 @@ type reportDeliveryRow struct {
 	ID, OwnerID                                               int64
 	Name, Frequency, RunTime, Timezone, LastStatus, LastError string
 	Configuration, Recipients, SiteIDs                        json.RawMessage
-	Enabled                                                   bool
-	Weekday, MonthDay                                         int
-	NextRunAt                                                 time.Time
-	LastAttemptAt, LastSentAt                                 *time.Time
+	// RunTimes ("HH:MM", empty = RunTime only) and Weekdays (0 = Monday,
+	// empty = every day) come from migration 125.
+	RunTimes, Weekdays        json.RawMessage
+	Enabled, AttachHTML       bool
+	Weekday, MonthDay         int
+	NextRunAt                 time.Time
+	LastAttemptAt, LastSentAt *time.Time
 }
 
 func (s *Server) registerReportDeliveries(app *fiber.App) {
 	const path = "/qdt_reports/deliveries/"
 	const detail = path + ":pk<regex(^[0-9]+$)>/"
+	app.Post(path+"preview/", s.authenticate, requireReportWrite, s.previewReportDelivery)
+	app.Post(detail+"test/", s.authenticate, requireReportWrite, s.testReportDelivery)
 	for _, route := range []string{path, detail} {
 		app.Add([]string{fiber.MethodGet, fiber.MethodHead}, route, s.authenticate, requireReportRead, s.readReportDeliveries)
 	}
 	app.Post(path, s.authenticate, requireReportWrite, s.saveReportDelivery)
 	app.Add([]string{fiber.MethodPut, fiber.MethodPatch}, detail, s.authenticate, requireReportWrite, s.saveReportDelivery)
 	app.Delete(detail, s.authenticate, requireReportWrite, s.deleteReportDelivery)
+}
+
+// runTimes returns the send times as "HH:MM"; rows from before migration 125
+// only have run_time.
+func (row reportDeliveryRow) runTimes() []string {
+	var times []string
+	if json.Unmarshal(row.RunTimes, &times) == nil && len(times) > 0 {
+		return times
+	}
+	if len(row.RunTime) >= 5 {
+		return []string{row.RunTime[:5]}
+	}
+	return []string{}
+}
+
+func (row reportDeliveryRow) weekdays() []int {
+	days := []int{}
+	if json.Unmarshal(row.Weekdays, &days) != nil || days == nil {
+		return []int{}
+	}
+	return days
+}
+
+func (row reportDeliveryRow) schedule() jobs.ReportSchedule {
+	return jobs.ReportSchedule{Frequency: row.Frequency, RunTime: row.RunTime, Timezone: row.Timezone, Weekday: row.Weekday, MonthDay: row.MonthDay, RunTimes: row.runTimes(), Weekdays: row.weekdays()}
+}
+
+const runTimeFormat = "Time has wrong format. Use one of these formats instead: hh:mm[:ss[.uuuuuu]]."
+
+// parseRunTime accepts hh:mm or hh:mm:00 and returns "HH:MM".
+func parseRunTime(raw json.RawMessage) (string, string) {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", runTimeFormat
+	}
+	clock, err := time.Parse("15:04:05", value)
+	if err != nil {
+		clock, err = time.Parse("15:04", value)
+	}
+	if err != nil {
+		return "", runTimeFormat
+	}
+	if clock.Second() != 0 || clock.Nanosecond() != 0 {
+		return "", "Use hour and minute only."
+	}
+	return clock.Format("15:04"), ""
+}
+
+const weekdaysFormat = "Expected a list of weekdays 0 (Monday) to 6 (Sunday)."
+
+// applyDeliverySchedule reads run_times (or the older single run_time),
+// weekdays and attach_html. run_times wins when both are sent.
+func applyDeliverySchedule(input map[string]json.RawMessage, row *reportDeliveryRow, problems validationError) {
+	var times []string
+	if raw, ok := input["run_times"]; ok {
+		var items []json.RawMessage
+		if jsonType(raw) != "list" || json.Unmarshal(raw, &items) != nil {
+			problems["run_times"] = []string{"Expected a list of items."}
+		} else if len(items) == 0 || len(items) > 6 {
+			problems["run_times"] = []string{"Use 1 to 6 times."}
+		} else {
+			for _, item := range items {
+				value, msg := parseRunTime(item)
+				if msg == "" && slices.Contains(times, value) {
+					msg = "Times must be unique."
+				}
+				if msg != "" {
+					problems["run_times"] = []string{msg}
+					times = nil
+					break
+				}
+				times = append(times, value)
+			}
+			slices.Sort(times)
+		}
+	} else if raw, ok := input["run_time"]; ok {
+		value, msg := parseRunTime(raw)
+		if msg != "" {
+			problems["run_time"] = []string{msg}
+		} else {
+			times = []string{value}
+		}
+	}
+	if len(times) > 0 {
+		row.RunTime = times[0] + ":00"
+		row.RunTimes, _ = json.Marshal(times)
+	}
+	if raw, ok := input["weekdays"]; ok {
+		var days []int
+		unique := []int{}
+		if jsonType(raw) != "list" || json.Unmarshal(raw, &days) != nil {
+			problems["weekdays"] = []string{weekdaysFormat}
+		}
+		for _, day := range days {
+			if day < 0 || day > 6 {
+				problems["weekdays"] = []string{weekdaysFormat}
+			} else if !slices.Contains(unique, day) {
+				unique = append(unique, day)
+			}
+		}
+		slices.Sort(unique)
+		row.Weekdays, _ = json.Marshal(unique)
+	}
+	if raw, ok := input["attach_html"]; ok {
+		value, msgs := booleanField(raw)
+		if len(msgs) > 0 {
+			problems["attach_html"] = msgs
+		} else {
+			row.AttachHTML = value
+		}
+	}
 }
 
 func reportDeliveryResponse(tx *gorm.DB, row reportDeliveryRow) (fiber.Map, error) {
@@ -45,7 +162,7 @@ func reportDeliveryResponse(tx *gorm.DB, row reportDeliveryRow) (fiber.Map, erro
 		return nil, err
 	}
 	return fiber.Map{"id": row.ID, "name": row.Name, "configuration": configuration, "recipients": row.Recipients, "matrix_channels": channels,
-		"enabled": row.Enabled, "frequency": row.Frequency, "run_time": row.RunTime, "timezone": row.Timezone, "weekday": row.Weekday, "month_day": row.MonthDay,
+		"enabled": row.Enabled, "frequency": row.Frequency, "run_time": row.RunTime, "run_times": row.runTimes(), "weekdays": row.weekdays(), "attach_html": row.AttachHTML, "timezone": row.Timezone, "weekday": row.Weekday, "month_day": row.MonthDay,
 		"next_run_at": datetime(&row.NextRunAt), "last_attempt_at": datetime(row.LastAttemptAt), "last_sent_at": datetime(row.LastSentAt), "last_status": row.LastStatus, "last_error": row.LastError}, nil
 }
 
@@ -105,10 +222,10 @@ func (s *Server) saveReportDelivery(c fiber.Ctx) error {
 			}
 		}
 		if create || c.Method() == fiber.MethodPut {
-			row.Weekday, row.MonthDay = 0, 1
+			row.Weekday, row.MonthDay, row.Weekdays, row.AttachHTML = 0, 1, json.RawMessage("[]"), false
 			missing := validationError{}
 			for _, field := range []string{"name", "configuration", "recipients", "frequency", "run_time"} {
-				if _, ok := input[field]; !ok {
+				if _, ok := input[field]; !ok && (field != "run_time" || input["run_times"] == nil) {
 					missing[field] = []string{"This field is required."}
 				}
 			}
@@ -175,24 +292,7 @@ func (s *Server) saveReportDelivery(c fiber.Ctx) error {
 				}
 			}
 		}
-		if raw, ok := input["run_time"]; ok {
-			var value string
-			if json.Unmarshal(raw, &value) != nil {
-				problems["run_time"] = []string{"Time has wrong format. Use one of these formats instead: hh:mm[:ss[.uuuuuu]]."}
-			} else {
-				clock, err := time.Parse("15:04:05", value)
-				if err != nil {
-					clock, err = time.Parse("15:04", value)
-				}
-				if err != nil {
-					problems["run_time"] = []string{"Time has wrong format. Use one of these formats instead: hh:mm[:ss[.uuuuuu]]."}
-				} else if clock.Second() != 0 || clock.Nanosecond() != 0 {
-					problems["run_time"] = []string{"Use hour and minute only."}
-				} else {
-					row.RunTime = clock.Format("15:04:05")
-				}
-			}
-		}
+		applyDeliverySchedule(input, &row, problems)
 		if len(problems) > 0 {
 			return problems
 		}
@@ -248,7 +348,7 @@ func (s *Server) saveReportDelivery(c fiber.Ctx) error {
 		for _, site := range sites {
 			siteIDs = append(siteIDs, site.ID)
 		}
-		row.NextRunAt, err = jobs.NextReportOccurrence(jobs.ReportSchedule{Frequency: row.Frequency, RunTime: row.RunTime, Timezone: row.Timezone, Weekday: row.Weekday, MonthDay: row.MonthDay}, time.Now().UTC())
+		row.NextRunAt, err = jobs.NextReportOccurrence(row.schedule(), time.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -261,7 +361,8 @@ func (s *Server) saveReportDelivery(c fiber.Ctx) error {
 			return err
 		}
 		values := map[string]any{"name": row.Name, "configuration": gorm.Expr("?::jsonb", string(row.Configuration)), "recipients": gorm.Expr("?::jsonb", string(row.Recipients)), "site_ids": gorm.Expr("?::jsonb", string(scope)),
-			"enabled": row.Enabled, "frequency": row.Frequency, "run_time": row.RunTime, "timezone": row.Timezone, "weekday": row.Weekday, "month_day": row.MonthDay, "next_run_at": row.NextRunAt}
+			"enabled": row.Enabled, "frequency": row.Frequency, "run_time": row.RunTime, "timezone": row.Timezone, "weekday": row.Weekday, "month_day": row.MonthDay, "next_run_at": row.NextRunAt,
+			"run_times": gorm.Expr("?::jsonb", deliveryJSON(row.runTimes())), "weekdays": gorm.Expr("?::jsonb", deliveryJSON(row.weekdays())), "attach_html": row.AttachHTML}
 		if create {
 			values["owner_id"], values["last_status"], values["last_error"] = row.OwnerID, "", ""
 			if err := tx.Table(reportDeliveryTable).Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(values).Error; err != nil {
@@ -312,4 +413,9 @@ func (s *Server) deleteReportDelivery(c fiber.Ctx) error {
 		return err
 	}
 	return c.SendStatus(204)
+}
+
+func deliveryJSON(value any) string {
+	out, _ := json.Marshal(value)
+	return string(out)
 }

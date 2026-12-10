@@ -67,7 +67,7 @@ func (s *Server) sendDueReports(ctx context.Context, now time.Time, dryRun bool,
 			if err != nil {
 				return err
 			}
-			next, err := jobs.NextReportOccurrence(jobs.ReportSchedule{Frequency: row.Frequency, RunTime: row.RunTime, Timezone: row.Timezone, Weekday: row.Weekday, MonthDay: row.MonthDay}, now)
+			next, err := jobs.NextReportOccurrence(row.schedule(), now)
 			if err != nil {
 				return err
 			}
@@ -157,30 +157,12 @@ func (s *Server) sendReport(ctx context.Context, row reportDeliveryRow, now time
 		if !ok {
 			return errForbidden()
 		}
+		config["timezone"] = row.Timezone
 		report, err := buildHealthSnapshotForPrincipal(tx, p, clientID, fiber.Map(config), now)
 		if err != nil {
 			return err
 		}
-		// Python's live renderer receives datetime objects here, whose str()
-		// spelling differs from the ISO strings used by archived JSON snapshots.
-		for _, alert := range report["alerts"].([]fiber.Map) {
-			if raw, ok := alert["alert_time"].(*string); ok && raw != nil {
-				stamp, err := time.Parse(time.RFC3339Nano, *raw)
-				if err != nil {
-					return err
-				}
-				alert["alert_time"] = strings.Replace(reportISO(stamp), "T", " ", 1)
-			}
-		}
-		raw, err := json.Marshal(report)
-		if err != nil {
-			return err
-		}
-		var renderConfig jobs.ReportRenderConfig
-		if err := json.Unmarshal(row.Configuration, &renderConfig); err != nil {
-			return err
-		}
-		html, err := jobs.RenderReport(row.Name, renderConfig, raw)
+		mail, html, err := renderReportDelivery(row.Name, row.Timezone, row.Configuration, report)
 		if err != nil {
 			return err
 		}
@@ -189,7 +171,10 @@ func (s *Server) sendReport(ctx context.Context, row reportDeliveryRow, now time
 			return err
 		}
 		settings = coreMailSettings(core)
-		message = mailer.Message{Subject: "QDT Reports: " + row.Name, Body: "Der aktuelle Bericht ist als HTML-Datei beigefügt.", Attachment: []byte(html + "\n"), AttachmentName: fmt.Sprintf("qdt-report-%d", row.ID), AttachmentType: "html"}
+		message = mailer.Message{Subject: mail.Subject, Body: mail.HTML, HTML: true, Text: mail.Text}
+		if row.AttachHTML {
+			message.Attachment, message.AttachmentName, message.AttachmentType = []byte(html+"\n"), fmt.Sprintf("qdt-report-%d", row.ID), "html"
+		}
 		return json.Unmarshal(row.Recipients, &message.Recipients)
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -204,6 +189,127 @@ func (s *Server) sendReport(ctx context.Context, row reportDeliveryRow, now time
 		return "failed", "SMTP-Versand fehlgeschlagen. Serverprotokoll prüfen."
 	}
 	return "sent", ""
+}
+
+// renderReportDelivery renders the mail (inline HTML body, text part, subject)
+// and the standalone HTML report used as optional attachment.
+func renderReportDelivery(name, timezone string, configuration json.RawMessage, report fiber.Map) (jobs.ReportMail, string, error) {
+	// Python's live renderer receives datetime objects here, whose str()
+	// spelling differs from the ISO strings used by archived JSON snapshots.
+	if alerts, ok := report["alerts"].([]fiber.Map); ok {
+		for _, alert := range alerts {
+			if raw, ok := alert["alert_time"].(*string); ok && raw != nil {
+				stamp, err := time.Parse(time.RFC3339Nano, *raw)
+				if err != nil {
+					return jobs.ReportMail{}, "", err
+				}
+				alert["alert_time"] = strings.Replace(reportISO(stamp), "T", " ", 1)
+			}
+		}
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return jobs.ReportMail{}, "", err
+	}
+	var renderConfig jobs.ReportRenderConfig
+	if err := json.Unmarshal(configuration, &renderConfig); err != nil {
+		return jobs.ReportMail{}, "", err
+	}
+	html, err := jobs.RenderReport(name, renderConfig, raw)
+	if err != nil {
+		return jobs.ReportMail{}, "", err
+	}
+	zone, err := time.LoadLocation(timezone)
+	if timezone == "" || timezone == "Local" || err != nil {
+		zone, _ = time.LoadLocation("Europe/Berlin")
+	}
+	mail, err := jobs.RenderReportMail(name, renderConfig, raw, zone)
+	return mail, html, err
+}
+
+// previewReportDelivery renders {name, configuration[, timezone]} now without
+// sending, under the same permission and scope checks as saving.
+func (s *Server) previewReportDelivery(c fiber.Ctx) error {
+	input, err := jsonObject(c)
+	if err != nil {
+		return err
+	}
+	name, timezone := "Bericht", "Europe/Berlin"
+	problems := validationError{}
+	for _, field := range []struct {
+		name   string
+		target *string
+		max    int
+	}{{"name", &name, 120}, {"timezone", &timezone, 64}} {
+		if raw, ok := input[field.name]; ok {
+			value, msgs := charField(raw, field.max, false, false)
+			if len(msgs) > 0 {
+				problems[field.name] = msgs
+			} else {
+				*field.target = *value
+			}
+		}
+	}
+	if strings.ContainsAny(name, "\r\n") {
+		problems["name"] = []string{"Name must be a single line."}
+	}
+	if _, err := time.LoadLocation(timezone); err != nil || timezone == "Local" {
+		problems["timezone"] = []string{"Unknown IANA timezone."}
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+	var mail jobs.ReportMail
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		config, err := validateReportConfiguration(input["configuration"])
+		if err != nil {
+			return err
+		}
+		clientID, ok := config["client_id"].(int64)
+		if !ok {
+			return validationError{"configuration": {"A client is required."}}
+		}
+		encoded, err := json.Marshal(config)
+		if err != nil {
+			return err
+		}
+		config["timezone"] = timezone
+		report, err := buildHealthSnapshot(tx, c, clientID, fiber.Map(config))
+		if err != nil {
+			return err
+		}
+		mail, _, err = renderReportDelivery(name, timezone, encoded, report)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return coreError(c, err)
+	}
+	return c.JSON(fiber.Map{"subject": mail.Subject, "html": mail.HTML})
+}
+
+// testReportDelivery sends a saved delivery now to its recipients. The
+// schedule (next_run_at) and the last_* status fields stay unchanged.
+func (s *Server) testReportDelivery(c fiber.Ctx) error {
+	id, err := identifier(c)
+	if err != nil {
+		return err
+	}
+	var row reportDeliveryRow
+	if err := s.DB.WithContext(c.Context()).Table(reportDeliveryTable).Where("id=? AND owner_id=?", id, principal(c).User.ID).Take(&row).Error; err != nil {
+		return lookupError(err, "ReportDelivery")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
+	defer cancel()
+	status, problem := s.sendReport(ctx, row, time.Now().UTC().Truncate(time.Microsecond), mailer.Send)
+	switch status {
+	case "sent":
+		return c.JSON(fiber.Map{"status": status})
+	case "blocked":
+		c.Status(403)
+	default:
+		c.Status(502)
+	}
+	return c.JSON(fiber.Map{"status": status, "detail": problem})
 }
 
 func reportMatrixNotice(row reportDeliveryRow, status, problem string) string {

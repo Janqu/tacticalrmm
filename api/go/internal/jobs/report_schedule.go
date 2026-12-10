@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"errors"
+	"slices"
 	"time"
 	_ "time/tzdata"
 )
@@ -9,11 +10,41 @@ import (
 type ReportSchedule struct {
 	Frequency, RunTime, Timezone string
 	Weekday, MonthDay            int
+	// RunTimes, when set, replaces RunTime. Weekdays (0 = Monday) limits daily
+	// schedules; empty means every day.
+	RunTimes []string
+	Weekdays []int
 }
 
 // NextReportOccurrence matches qdt_reports.delivery.next_occurrence: skip
 // nonexistent local times and use only the first occurrence of an autumn fold.
+// With several run times the earliest next occurrence wins.
 func NextReportOccurrence(schedule ReportSchedule, after time.Time) (time.Time, error) {
+	times := schedule.RunTimes
+	if len(times) == 0 {
+		times = []string{schedule.RunTime}
+	}
+	for _, day := range schedule.Weekdays {
+		if day < 0 || day > 6 {
+			return time.Time{}, errors.New("invalid report calendar day")
+		}
+	}
+	var next time.Time
+	for _, runTime := range times {
+		single := schedule
+		single.RunTime = runTime
+		candidate, err := nextReportOccurrence(single, after)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if next.IsZero() || candidate.Before(next) {
+			next = candidate
+		}
+	}
+	return next, nil
+}
+
+func nextReportOccurrence(schedule ReportSchedule, after time.Time) (time.Time, error) {
 	if schedule.Timezone == "" || schedule.Timezone == "Local" {
 		return time.Time{}, errors.New("Unknown IANA timezone.")
 	}
@@ -42,6 +73,9 @@ func NextReportOccurrence(schedule ReportSchedule, after time.Time) (time.Time, 
 			continue
 		}
 		if schedule.Frequency == "monthly" && wall.Day() != schedule.MonthDay {
+			continue
+		}
+		if schedule.Frequency == "daily" && len(schedule.Weekdays) > 0 && !slices.Contains(schedule.Weekdays, (int(wall.Weekday())+6)%7) {
 			continue
 		}
 		var first time.Time

@@ -41,8 +41,8 @@ type reportDocument struct {
 	Topic           *struct {
 		Notes   []string
 		Metrics []struct {
-			Label string
-			Value any
+			Key, Label string
+			Value      any
 		}
 		Actions      []struct{ Title, Text string }
 		TableTitle   string `json:"table_title"`
@@ -191,29 +191,7 @@ func RenderReport(name string, config ReportRenderConfig, snapshot json.RawMessa
 				write("<p>", reportText(topic.EmptyMessage), "</p>")
 			}
 		} else {
-			headers := []string{"Gerät", "Standort", "Status"}
-			if config.Template == "inventory" {
-				headers = append(headers, "Betriebssystem", "Gerätetyp")
-			} else {
-				headers = append(headers, "Patches offen", "Weitere fehlend", "Installiert", "Checks fehlgeschlagen", "Alarme", "Neustart")
-			}
-			rows := [][]any{}
-			for _, agent := range report.Agents {
-				if config.Template == "issues" && agent.Status != "offline" && agent.Status != "overdue" && agent.Checks.Failing == 0 && agent.OpenAlerts == 0 {
-					continue
-				}
-				row := []any{agent.Hostname, agent.Site, agent.Status}
-				if config.Template == "inventory" {
-					row = append(row, agent.OperatingSystem, agent.MonitoringType)
-				} else {
-					reboot := "Nein"
-					if agent.NeedsReboot {
-						reboot = "Ja"
-					}
-					row = append(row, agent.Patches.Pending, agent.Patches.Missing, agent.Patches.InstalledRecently, agent.Checks.Failing, agent.OpenAlerts, reboot)
-				}
-				rows = append(rows, row)
-			}
+			headers, rows := reportAgentTable(config, report)
 			write("<h2>Geräte</h2>")
 			table(headers, rows)
 		}
@@ -231,4 +209,32 @@ func RenderReport(name string, config ReportRenderConfig, snapshot json.RawMessa
 	}
 	write("</body></html>")
 	return out.String(), nil
+}
+
+// reportAgentTable is the device table of reports without topic data.
+func reportAgentTable(config ReportRenderConfig, report reportDocument) ([]string, [][]any) {
+	headers := []string{"Gerät", "Standort", "Status"}
+	if config.Template == "inventory" {
+		headers = append(headers, "Betriebssystem", "Gerätetyp")
+	} else {
+		headers = append(headers, "Patches offen", "Weitere fehlend", "Installiert", "Checks fehlgeschlagen", "Alarme", "Neustart")
+	}
+	rows := [][]any{}
+	for _, agent := range report.Agents {
+		if config.Template == "issues" && agent.Status != "offline" && agent.Status != "overdue" && agent.Checks.Failing == 0 && agent.OpenAlerts == 0 {
+			continue
+		}
+		row := []any{agent.Hostname, agent.Site, agent.Status}
+		if config.Template == "inventory" {
+			row = append(row, agent.OperatingSystem, agent.MonitoringType)
+		} else {
+			reboot := "Nein"
+			if agent.NeedsReboot {
+				reboot = "Ja"
+			}
+			row = append(row, agent.Patches.Pending, agent.Patches.Missing, agent.Patches.InstalledRecently, agent.Checks.Failing, agent.OpenAlerts, reboot)
+		}
+		rows = append(rows, row)
+	}
+	return headers, rows
 }

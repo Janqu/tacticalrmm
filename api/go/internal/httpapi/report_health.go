@@ -21,7 +21,7 @@ func healthReportFilters(c fiber.Ctx) (fiber.Map, error) {
 		name    string
 		choices []string
 	}{
-		{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup"}},
+		{"template", []string{"health", "inventory", "patches", "issues", "software", "low_ram", "low_disk", "reboots", "offline", "printers", "backup", "power"}},
 		{"monitoring_type", []string{"all", "server", "workstation"}},
 	} {
 		if value, present := lastQuery(c, field.name); present && value != "" {
@@ -88,6 +88,7 @@ type healthReportAgent struct {
 	Disks                                   json.RawMessage
 	OperatingSystem                         *string
 	LastSeen                                *time.Time
+	BootTime                                *float64
 	NeedsReboot                             bool
 	OfflineTime, OverdueTime                int64
 }
@@ -162,7 +163,7 @@ func buildHealthSnapshotForPrincipal(tx *gorm.DB, p *accounts.Principal, id int6
 		query = query.Where("a.monitoring_type = ?", filters["monitoring_type"])
 	}
 	agents := []healthReportAgent{}
-	if err := query.Select("a.id,a.agent_id,a.hostname,a.site_id,s.name AS site,a.monitoring_type,a.operating_system,a.last_seen,a.total_ram,a.disks,a.needs_reboot,a.offline_time,a.overdue_time").
+	if err := query.Select("a.id,a.agent_id,a.hostname,a.site_id,s.name AS site,a.monitoring_type,a.operating_system,a.last_seen,a.boot_time,a.total_ram,a.disks,a.needs_reboot,a.offline_time,a.overdue_time").
 		Order("a.hostname,a.id").Find(&agents).Error; err != nil {
 		return nil, err
 	}

@@ -36,6 +36,8 @@ func (s Settings) Configured() bool {
 type Message struct {
 	Subject, Body string
 	HTML          bool
+	// Text is the plain-text alternative of an HTML body (multipart/alternative).
+	Text string
 	// Overrides follow CoreSettings.send_mail: explicit recipients beat template
 	// recipients, then global recipients. The caller resolves the template first.
 	From string
@@ -223,9 +225,9 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	if len(cc) > 0 {
 		fmt.Fprintf(&out, "Cc: %s\r\n", strings.Join(cc, ", "))
 	}
-	writeText := func(w io.Writer) error {
+	writeQP := func(w io.Writer, text string) error {
 		qp := quotedprintable.NewWriter(w)
-		body := strings.ReplaceAll(strings.ReplaceAll(message.Body, "\r\n", "\n"), "\r", "\n")
+		body := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 		if !strings.HasSuffix(body, "\n") {
 			body += "\n"
 		}
@@ -233,6 +235,29 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 			return err
 		}
 		return qp.Close()
+	}
+	bodyType := "text/plain; charset=utf-8"
+	if message.HTML {
+		bodyType = "text/html; charset=utf-8"
+	}
+	// writeBody emits the body headers (without the blank line) and content.
+	writeBody := func(header func(string), w io.Writer) error {
+		if !message.HTML || message.Text == "" {
+			header("Content-Type: " + bodyType + "\r\nContent-Transfer-Encoding: quoted-printable")
+			return writeQP(w, message.Body)
+		}
+		alt := multipart.NewWriter(w)
+		header(fmt.Sprintf("Content-Type: multipart/alternative; boundary=%q", alt.Boundary()))
+		for _, p := range [][2]string{{"text/plain; charset=utf-8", message.Text}, {bodyType, message.Body}} {
+			part, err := alt.CreatePart(textproto.MIMEHeader{"Content-Type": {p[0]}, "Content-Transfer-Encoding": {"quoted-printable"}})
+			if err != nil {
+				return err
+			}
+			if err := writeQP(part, p[1]); err != nil {
+				return err
+			}
+		}
+		return alt.Close()
 	}
 	kind, extension := "", ""
 	switch message.AttachmentType {
@@ -246,23 +271,29 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 			extension = "txt"
 		}
 	}
-	bodyType := "text/plain; charset=utf-8"
-	if message.HTML {
-		bodyType = "text/html; charset=utf-8"
-	}
 	if len(message.Attachment) == 0 || kind == "" {
-		out.WriteString("Content-Type: " + bodyType + "\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-		if err := writeText(&out); err != nil {
+		if err := writeBody(func(h string) { out.WriteString(h + "\r\n\r\n") }, &out); err != nil {
 			return nil, "", nil, err
 		}
 	} else {
 		multi := multipart.NewWriter(&out)
 		fmt.Fprintf(&out, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", multi.Boundary())
-		part, err := multi.CreatePart(textproto.MIMEHeader{"Content-Type": {bodyType}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		// The body part's headers are only known once writeBody picks a layout.
+		var body bytes.Buffer
+		header := textproto.MIMEHeader{}
+		if err := writeBody(func(h string) {
+			for _, line := range strings.Split(h, "\r\n") {
+				key, value, _ := strings.Cut(line, ": ")
+				header.Set(key, value)
+			}
+		}, &body); err != nil {
+			return nil, "", nil, err
+		}
+		part, err := multi.CreatePart(header)
 		if err != nil {
 			return nil, "", nil, err
 		}
-		if err := writeText(part); err != nil {
+		if _, err := part.Write(body.Bytes()); err != nil {
 			return nil, "", nil, err
 		}
 		name := message.AttachmentName
