@@ -93,6 +93,19 @@ const portalPowerLockedSQL = `COALESCE(g.portal_power_locked OR g.monitoring_typ
 
 const portalPowerLockedMessage = "Dieses Gerät ist für Schaltaktionen aus dem Portal gesperrt."
 
+// portalWOLMessage replaces nativeWOL's staff failure codes with customer text.
+func portalWOLMessage(code string) string {
+	switch code {
+	case "wol_target_inventory_missing":
+		return "Für dieses Gerät ist keine Netzwerkadresse bekannt. Bitte wenden Sie sich an QDT."
+	case "wol_no_eligible_relay":
+		return "Im Netzwerk ist gerade kein anderes Gerät online, das das Startsignal senden kann."
+	case "wol_target_network_stale":
+		return "Das Netzwerk des Geräts ist nicht bekannt. Bitte wenden Sie sich an QDT."
+	}
+	return "Das Startsignal konnte nicht bestätigt werden. Bitte später erneut versuchen."
+}
+
 var portalPowerCommands = map[string]struct{ command, label string }{
 	"reboot":   {"rebootnow", "Neustart"},
 	"shutdown": {"shutdown", "Herunterfahren"},
@@ -151,8 +164,15 @@ func (s *Server) portalDevicePowerAction(c fiber.Ctx) error {
 		return err
 	}
 	if input.Action == "wake" {
-		if err := s.dispatchNativeWOL(c, contact.Email, agent.AgentID, agent.wolAgent); err != nil || c.Response().StatusCode() != 200 {
+		if s.NATS == nil {
+			return fiber.NewError(503, "Gerätesteuerung ist derzeit nicht verfügbar.")
+		}
+		result, err := s.nativeWOL(c.Context(), c.IP(), contact.Email, agent.AgentID, agent.wolAgent)
+		if err != nil {
 			return err
+		}
+		if result.status != 200 {
+			return fiber.NewError(result.status, portalWOLMessage(result.code))
 		}
 		// The staff answer names the hostname; the portal shows only its own text.
 		return c.JSON(fiber.Map{"detail": "Startsignal wurde gesendet. Das Gerät braucht einige Minuten, bis es online ist."})

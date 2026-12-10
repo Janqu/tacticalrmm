@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -53,5 +54,17 @@ func TestPortalDevicePowerPermission(t *testing.T) {
 		if got := portalDevicePower(tc.contact); got != tc.want {
 			t.Fatalf("%+v: %v", tc.contact, got)
 		}
+	}
+}
+
+func TestPortalWOLMessage(t *testing.T) {
+	fallback := portalWOLMessage("")
+	for _, code := range []string{"wol_target_inventory_missing", "wol_no_eligible_relay", "wol_target_network_stale"} {
+		if got := portalWOLMessage(code); got == fallback || strings.Contains(got, "Wake-on-LAN") {
+			t.Fatalf("%s: %q", code, got)
+		}
+	}
+	if got := portalWOLMessage("wol_unconfirmed"); got != fallback || !strings.Contains(got, "Startsignal") {
+		t.Fatalf("fallback: %q", got)
 	}
 }

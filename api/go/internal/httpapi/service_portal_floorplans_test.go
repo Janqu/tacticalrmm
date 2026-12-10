@@ -282,7 +282,10 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	power(1, "explode", admin, 400)
 	power(1, "wake", admin, 409)                                                                          // already online
 	power(1, "reboot", admin, 501)                                                                        // scoped and permitted; no agent messaging in tests
-	call("POST", fmt.Sprintf("floorplans/%d/devices/3/power/", other), `{"action":"wake"}`, foreign, 503) // the WOL path answers 503 without messaging
+	// The WOL path answers 503 without messaging, in German.
+	if got := call("POST", fmt.Sprintf("floorplans/%d/devices/3/power/", other), `{"action":"wake"}`, foreign, 503); !strings.Contains(string(got), "nicht verfügbar") {
+		t.Fatalf("portal wake without messaging: %s", got)
+	}
 	tx.Table("logs_auditlog").Where("username=? AND action='agent_power' AND agent_id='agent-own'", "admin@kunde.test").Count(&count)
 	if count != 1 {
 		t.Fatalf("power audit entries: %d", count)
