@@ -1355,6 +1355,12 @@ only counts due plans. API startup does not start this worker. Replace the Pytho
 `qdt_reports.tasks.send_due_reports` scheduler entry when handing scheduling over
 to this command; no production scheduler has been changed.
 
+The same job (not on `--dry-run`) also sends the weekly toner report: portal customer
+admins with `go_service_contact.toner_report` receive a PDF of their client's printers
+from Monday 07:00 Europe/Berlin on. A conditional update of `toner_report_sent_at`
+claims each contact once per week before SMTP, so reruns and parallel workers send
+nothing twice; a failed send is not repeated that week. Output: `toner_reports`.
+
 Each due plan is claimed with `FOR UPDATE SKIP LOCKED`. Its next occurrence and
 `sending` status commit before SMTP; old missed occurrences are not replayed.
 Current active-owner/manage-report permissions and the entire original site scope

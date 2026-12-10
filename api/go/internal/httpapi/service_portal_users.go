@@ -47,6 +47,7 @@ type portalUserRow struct {
 	Enabled       bool       `json:"enabled"`
 	CustomerAdmin bool       `json:"customer_admin"`
 	DevicePower   bool       `json:"device_power"`
+	TonerReport   bool       `json:"toner_report"`
 	Origin        *string    `json:"origin"`
 	CreatedAt     *time.Time `json:"created_at"`
 	LastLoginAt   *time.Time `json:"last_login_at"`
@@ -155,7 +156,7 @@ func staffAudit(c fiber.Ctx, message string, before, after map[string]any) audit
 }
 
 func contactAuditValue(p serviceContact) map[string]any {
-	return map[string]any{"contact_id": p.ID, "email": p.Email, "name": p.Name, "site_id": p.SiteID, "enabled": p.Enabled, "customer_admin": p.CustomerAdmin, "device_power": p.DevicePower}
+	return map[string]any{"contact_id": p.ID, "email": p.Email, "name": p.Name, "site_id": p.SiteID, "enabled": p.Enabled, "customer_admin": p.CustomerAdmin, "device_power": p.DevicePower, "toner_report": p.TonerReport}
 }
 
 func validPortalUserName(name string) bool {
@@ -175,6 +176,7 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		Enabled       bool   `json:"enabled"`
 		// nil keeps the flag: the contact list PUTs rows without it.
 		DevicePower *bool `json:"device_power"`
+		TonerReport *bool `json:"toner_report"`
 	}
 	// 8 KiB like serviceContactSave: the contact list PUTs whole rows incl. phone and note.
 	if len(c.Body()) > 8192 || json.Unmarshal(c.Body(), &input) != nil {
@@ -219,6 +221,9 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 		if input.DevicePower != nil {
 			saved.DevicePower = *input.DevicePower
 		}
+		if input.TonerReport != nil {
+			saved.TonerReport = *input.TonerReport
+		}
 		// A new lock is QDT's; an existing lock keeps its origin, unlocking clears it.
 		lockedBy := old.LockedBy
 		if saved.Enabled {
@@ -227,7 +232,7 @@ func (s *Server) portalUserSave(c fiber.Ctx) error {
 			lockedBy = &lockStaff
 		}
 		saved.LockedBy = lockedBy
-		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "device_power": saved.DevicePower, "enabled": saved.Enabled, "locked_by": lockedBy}).Error; err != nil {
+		if err := tx.Table("go_service_contact").Where("id=?", id).Updates(map[string]any{"email": saved.Email, "name": saved.Name, "site_id": saved.SiteID, "customer_admin": saved.CustomerAdmin, "device_power": saved.DevicePower, "toner_report": saved.TonerReport, "enabled": saved.Enabled, "locked_by": lockedBy}).Error; err != nil {
 			return err
 		}
 		// A Microsoft link was proved for the old address; the new one must be proved again.

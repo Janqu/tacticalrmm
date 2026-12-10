@@ -50,13 +50,14 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
  'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time,'monitoring_type',g.monitoring_type) END,
  'snmp_data', CASE WHEN d.id IS NULL THEN NULL ELSE jsonb_build_object(
  'name',d.name,'model_name',d.model_name,'serial',d.serial,'ip',d.ip,
- 'last_seen',d.last_seen,'offline_minutes',d.offline_minutes,'last_error',d.last_error) END)`).
+ 'last_seen',d.last_seen,'offline_minutes',d.offline_minutes,'last_error',d.last_error,'printer',d.device_type='printer') END)`).
 		Order("a.inventory_number,a.id").Limit(50).Offset(int((page - 1) * 50)).Rows()
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	results := []map[string]any{}
+	printers := map[int64]map[string]any{}
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
@@ -66,10 +67,26 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		results = append(results, inventoryAssetResponse(row, time.Now()))
+		result := inventoryAssetResponse(row, time.Now())
+		if d, _ := row["snmp_data"].(map[string]any); d != nil && d["printer"] == true {
+			id, _ := pyInt(row["snmp_device_id"])
+			printers[id] = result["detected"].(map[string]any)
+		}
+		results = append(results, result)
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	ids := make([]int64, 0, len(printers))
+	for id := range printers {
+		ids = append(ids, id)
+	}
+	supplies, err := latestPrinterSupplies(db, ids)
+	if err != nil {
+		return err
+	}
+	for id, detected := range printers {
+		detected["supplies"] = supplies[id]
 	}
 	var next, previous any
 	if page < pages {

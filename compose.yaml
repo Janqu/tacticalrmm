@@ -132,6 +132,7 @@ services:
       - ./api/go/migrations/117_floorplan_panels.sql:/docker-entrypoint-initdb.d/117_floorplan_panels.sql:ro
       - ./api/go/migrations/118_agent_tags.sql:/docker-entrypoint-initdb.d/118_agent_tags.sql:ro
       - ./api/go/migrations/119_portal_device_power.sql:/docker-entrypoint-initdb.d/119_portal_device_power.sql:ro
+      - ./api/go/migrations/120_toner_report.sql:/docker-entrypoint-initdb.d/120_toner_report.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

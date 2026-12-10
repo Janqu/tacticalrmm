@@ -26,12 +26,20 @@ type ReportDeliveryStats struct {
 	Failed  int `json:"failed"`
 	Blocked int `json:"blocked"`
 	Skipped int `json:"skipped"`
+	// TonerReports is omitted on dry runs; the weekly toner mails ride on this job.
+	TonerReports *TonerReportStats `json:"toner_reports,omitempty"`
 }
 
 // SendDueReports is explicitly invoked by the scheduled-jobs command. API
 // startup never adopts existing Python delivery schedules automatically.
 func (s *Server) SendDueReports(ctx context.Context, now time.Time, dryRun bool) (ReportDeliveryStats, error) {
-	return s.sendDueReports(ctx, now, dryRun, mailer.Send, s.notifyReportChannels)
+	stats, err := s.sendDueReports(ctx, now, dryRun, mailer.Send, s.notifyReportChannels)
+	if err != nil || dryRun {
+		return stats, err
+	}
+	toner, err := s.sendTonerReports(ctx, now, mailer.Send)
+	stats.TonerReports = &toner
+	return stats, err
 }
 
 func (s *Server) sendDueReports(ctx context.Context, now time.Time, dryRun bool, send func(context.Context, mailer.Settings, mailer.Message) error, notify func(context.Context, reportDeliveryRow, string, string)) (ReportDeliveryStats, error) {

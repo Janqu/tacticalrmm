@@ -99,6 +99,8 @@ type serviceContact struct {
 	// DevicePower lets an enabled customer admin reboot, shut down or wake
 	// agent devices placed on a shared floor plan. Only QDT staff grant it.
 	DevicePower bool `json:"device_power"`
+	// TonerReport subscribes the contact to the weekly toner PDF (customer admins only).
+	TonerReport bool `json:"toner_report"`
 	// Origin is staff, registration, microsoft or invited; nil means unknown.
 	Origin      *string    `json:"origin" gorm:"default:null"`
 	CreatedAt   *time.Time `json:"created_at" gorm:"->"`
@@ -158,6 +160,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	app.Post(base+"/tickets/:pk<regex(^[0-9]+$)>/comments/", s.portalAuthenticate, writeRate, s.portalComment)
 	s.registerPortalCSAT(app, base, writeRate)
 	s.registerPortalFloorplans(app, base, writeRate)
+	s.registerPortalPrinters(app, base, writeRate)
 	s.registerPortalUsers(app, base, writeRate)
 	s.registerAvatars(app, base, writeRate)
 	passwordPath := base + "/tickets/:pk<regex(^[0-9]+$)>/password-exchange/"
@@ -382,7 +385,7 @@ func (s *Server) portalMe(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles, "can_floorplans": portalCustomerAdmin(contact), "can_manage_users": portalCustomerAdmin(contact), "can_power_devices": portalDevicePower(contact)})
+	return c.JSON(fiber.Map{"mode": mode, "email": contact.Email, "name": contact.Name, "company": company.Name, "articles": articles, "can_floorplans": portalCustomerAdmin(contact), "can_manage_users": portalCustomerAdmin(contact), "can_power_devices": portalDevicePower(contact), "can_printers": portalCustomerAdmin(contact)})
 }
 func (s *Server) portalList(c fiber.Ctx) error {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)

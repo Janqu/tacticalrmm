@@ -68,7 +68,7 @@ func poeTotalWatts(raw json.RawMessage) *int {
 // portalDeviceSourceColumns feeds portalFloorplanDevice's internal fields; the
 // joins are LEFT so devices without a source keep appearing.
 const portalDeviceSourceColumns = `a.id, a.name, a.category, g.monitoring_type, g.last_seen, g.offline_time, g.wmi_detail->'comp_sys' AS comp_sys,
- CASE WHEN d.device_type='switch' THEN d.switch_snapshot->'poe_power' END AS poe_power`
+ CASE WHEN d.device_type='switch' THEN d.switch_snapshot->'poe_power' END AS poe_power, CASE WHEN d.device_type='printer' THEN d.id END AS printer_id`
 
 func portalDeviceSources(q *gorm.DB) *gorm.DB {
 	return q.Joins("LEFT JOIN agents_agent g ON g.id=a.agent_id LEFT JOIN qdt_snmp_snmpdevice d ON d.id=a.snmp_device_id").Select(portalDeviceSourceColumns)

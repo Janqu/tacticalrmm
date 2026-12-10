@@ -87,7 +87,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	exec(string(portalMigration))
 	exec(string(portalMigration))
 	// Portal contacts carry the customer-admin flag, which sits beside the plan share flag.
-	for _, file := range []string{"042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "119_portal_device_power.sql"} {
+	for _, file := range []string{"042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "119_portal_device_power.sql", "120_toner_report.sql"} {
 		sql, e := os.ReadFile("../../migrations/" + file)
 		if e != nil {
 			t.Fatal(e)

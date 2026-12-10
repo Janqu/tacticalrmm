@@ -118,6 +118,7 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 	}
 	latest := map[int64]map[string]printerReading{}
 	series := map[int64]map[string]*printerSeries{}
+	usage := map[int64]*printerUsage{}
 	if len(ids) > 0 {
 		var readings []printerReading
 		if err := db.Table("qdt_snmp_snmpreading").Where("device_id IN ? AND timestamp<=?", ids, now).
@@ -150,6 +151,10 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 				series[reading.DeviceID][reading.Metric] = state
 			}
 			state.add(reading, strings.HasPrefix(reading.Metric, "supply."))
+			if usage[reading.DeviceID] == nil {
+				usage[reading.DeviceID] = &printerUsage{}
+			}
+			usage[reading.DeviceID].add(reading)
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -258,6 +263,10 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 					add("Füllstandsverlauf", metric+": Nettoänderung (Prozentpunkte)", *state.Last.Value-*state.First.Value, nil)
 					add("Füllstandsverlauf", metric+": beobachtete Anstiege", strconv.Itoa(state.Rises), nil)
 				}
+				if consumed := usage[device.ID].Supplies[metric]; consumed != nil && len(consumed.Daily) > 0 && state.Count >= 2 {
+					add("Füllstandsverlauf", metric+": Verbrauch (Prozentpunkte)", math.Round(consumed.Consumption*10)/10, nil)
+					add("Füllstandsverlauf", metric+fmt.Sprintf(": Wechsel/Nachfüllungen (Anstieg ab %d Punkten)", tonerRiseThreshold), strconv.Itoa(consumed.Changes), nil)
+				}
 			}
 			if value != nil {
 				if severity := printerSeverity(device.Thresholds, metric, *value); severity != "" {
@@ -341,7 +350,7 @@ func buildPrinterReport(db *gorm.DB, client reportSiteOption, sites []reportSite
 		"Druckvolumen ist die Differenz zwischen erstem und letztem Zählerstand im angezeigten Messintervall innerhalb des Zeitraums. Nicht abgedeckte Randzeiten werden nicht hochgerechnet. Rücksetzungen oder ungültige Werte verhindern die Berechnung.",
 		"Gesamtdruckvolumen summiert ausschließlich berechenbare pages.total-Zähler; Detailzähler werden nicht zusätzlich addiert. Fehlende Werte sind kein Nullverbrauch. Zählereinheiten hängen von der SNMP-Konfiguration des Druckers ab.",
 		"Füllstände und Verschleiß sind zuletzt gemeldete SNMP-Werte mit Messzeitpunkt, kein Live-Scan. Trommel, Fixierer, Transferband und Wartungskit erscheinen, soweit als Metrik erfasst. Prozentwerte sind gemeldete Pegel; Restlebensdauer oder Behälterfüllung hängt vom Bauteil ab.",
-		"Toner-/Tintenverbrauch und Restreichweite werden aus Füllständen nicht geschätzt: Materialwechsel und Nachfüllungen lassen sich daraus nicht zuverlässig bestimmen. Grenzwerte entsprechen der Gerätekonfiguration.",
+		fmt.Sprintf("Toner-/Tintenverbrauch ist die Summe aller Rückgänge zwischen aufeinanderfolgenden gültigen Füllständen in Prozentpunkten; kleine Anstiege gelten als Messschwankung und werden verrechnet, Anstiege ab %d Punkten zählen als Wechsel oder Nachfüllung. Eine Restreichweite wird nicht geschätzt. Grenzwerte entsprechen der Gerätekonfiguration.", tonerRiseThreshold),
 		"Füllstandsverläufe zeigen Minimum, Maximum, Nettoänderung und Anstiege zwischen aufeinanderfolgenden gültigen Messwerten. Anstiege können Wechsel, Nachfüllung oder Messschwankung bedeuten. Ungültige Messungen werden gezählt und unterbrechen die Anstiegserkennung. Druckleistung je Tag bezieht sich ausschließlich auf das tatsächliche Messintervall, nicht auf eine Prognose.",
 	}, "empty_message": "Keine SNMP-Drucker im ausgewählten Kunden/Standort vorhanden."}}, nil
 }

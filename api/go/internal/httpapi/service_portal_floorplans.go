@@ -74,12 +74,15 @@ type portalFloorplanDevice struct {
 	Watts     *int  `json:"watts,omitempty"`
 	Estimated bool  `json:"estimated,omitempty"`
 	PoEWatts  *int  `json:"poe_watts,omitempty"`
+	// Supplies are the latest toner/ink levels of an SNMP printer.
+	Supplies []printerSupply `json:"supplies,omitempty" gorm:"-"`
 	// Source columns for the power fields; never serialized.
 	MonitoringType *string         `json:"-"`
 	LastSeen       *time.Time      `json:"-"`
 	OfflineTime    int64           `json:"-"`
 	CompSys        json.RawMessage `json:"-"`
 	PoEPower       json.RawMessage `json:"-" gorm:"column:poe_power"`
+	PrinterID      *int64          `json:"-"`
 }
 
 // portalFloorplanView is the complete customer projection: plan geometry and
@@ -121,9 +124,22 @@ func portalFloorplanResponse(db *gorm.DB, contact serviceContact, plan inventory
 	// Placeable devices: this site's devices not already located on another plan.
 	err := portalDeviceSources(portalFloorplanAssets(db, contact).Where("a.site_id=? AND NOT EXISTS (SELECT 1 FROM go_inventory_placement p WHERE p.asset_id=a.id AND p.plan_id<>?)", plan.Site, plan.ID)).
 		Order("a.name, a.id").Limit(5000).Find(&view.Devices).Error
+	if err != nil {
+		return view, err
+	}
 	now := time.Now()
+	printers := []int64{}
 	for i := range view.Devices {
 		view.Devices[i].fillPower(now)
+		if view.Devices[i].PrinterID != nil {
+			printers = append(printers, *view.Devices[i].PrinterID)
+		}
+	}
+	supplies, err := latestPrinterSupplies(db, printers)
+	for i, d := range view.Devices {
+		if d.PrinterID != nil {
+			view.Devices[i].Supplies = supplies[*d.PrinterID]
+		}
 	}
 	view.CanPowerDevices = portalDevicePower(contact)
 	return view, err
