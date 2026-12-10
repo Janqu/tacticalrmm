@@ -47,6 +47,14 @@ type Message struct {
 	Cc                                                  []string
 	Attachment                                          []byte
 	AttachmentName, AttachmentType, AttachmentExtension string
+	// Inline images of an HTML body, referenced as src="cid:<ContentID>"
+	// (multipart/related around the HTML part).
+	Inline []InlineImage
+}
+
+type InlineImage struct {
+	ContentID, Type, Name string
+	Data                  []byte
 }
 
 // ErrUnconfirmed: the server received the whole message and did not answer.
@@ -240,22 +248,75 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	if message.HTML {
 		bodyType = "text/html; charset=utf-8"
 	}
-	// writeBody emits the body headers (without the blank line) and content.
-	writeBody := func(header func(string), w io.Writer) error {
-		if !message.HTML || message.Text == "" {
+	writeBase64 := func(w io.Writer, data []byte) error {
+		encoded := base64.StdEncoding.EncodeToString(data)
+		for len(encoded) > 0 {
+			n := min(76, len(encoded))
+			if _, err := io.WriteString(w, encoded[:n]+"\r\n"); err != nil {
+				return err
+			}
+			encoded = encoded[n:]
+		}
+		return nil
+	}
+	// writeMain emits the main body part: the text, or for HTML with inline
+	// images a multipart/related of the HTML and the images.
+	writeMain := func(header func(string), w io.Writer) error {
+		if !message.HTML || len(message.Inline) == 0 {
 			header("Content-Type: " + bodyType + "\r\nContent-Transfer-Encoding: quoted-printable")
 			return writeQP(w, message.Body)
 		}
-		alt := multipart.NewWriter(w)
-		header(fmt.Sprintf("Content-Type: multipart/alternative; boundary=%q", alt.Boundary()))
-		for _, p := range [][2]string{{"text/plain; charset=utf-8", message.Text}, {bodyType, message.Body}} {
-			part, err := alt.CreatePart(textproto.MIMEHeader{"Content-Type": {p[0]}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		related := multipart.NewWriter(w)
+		header(fmt.Sprintf("Content-Type: multipart/related; type=\"text/html\"; boundary=%q", related.Boundary()))
+		part, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {bodyType}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		if err != nil {
+			return err
+		}
+		if err := writeQP(part, message.Body); err != nil {
+			return err
+		}
+		for _, image := range message.Inline {
+			part, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {image.Type}, "Content-Transfer-Encoding": {"base64"}, "Content-ID": {"<" + image.ContentID + ">"},
+				"Content-Disposition": {mime.FormatMediaType("inline", map[string]string{"filename": image.Name})}})
 			if err != nil {
 				return err
 			}
-			if err := writeQP(part, p[1]); err != nil {
+			if err := writeBase64(part, image.Data); err != nil {
 				return err
 			}
+		}
+		return related.Close()
+	}
+	// writeBody emits the body headers (without the blank line) and content.
+	writeBody := func(header func(string), w io.Writer) error {
+		if !message.HTML || message.Text == "" {
+			return writeMain(header, w)
+		}
+		alt := multipart.NewWriter(w)
+		header(fmt.Sprintf("Content-Type: multipart/alternative; boundary=%q", alt.Boundary()))
+		part, err := alt.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		if err != nil {
+			return err
+		}
+		if err := writeQP(part, message.Text); err != nil {
+			return err
+		}
+		// The HTML part's headers are only known once writeMain picks a layout.
+		var main bytes.Buffer
+		mainHeader := textproto.MIMEHeader{}
+		if err := writeMain(func(h string) {
+			for _, line := range strings.Split(h, "\r\n") {
+				key, value, _ := strings.Cut(line, ": ")
+				mainHeader.Set(key, value)
+			}
+		}, &main); err != nil {
+			return err
+		}
+		if part, err = alt.CreatePart(mainHeader); err != nil {
+			return err
+		}
+		if _, err := part.Write(main.Bytes()); err != nil {
+			return err
 		}
 		return alt.Close()
 	}
@@ -304,13 +365,8 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 		if err != nil {
 			return nil, "", nil, err
 		}
-		encoded := base64.StdEncoding.EncodeToString(message.Attachment)
-		for len(encoded) > 0 {
-			n := min(76, len(encoded))
-			if _, err := io.WriteString(part, encoded[:n]+"\r\n"); err != nil {
-				return nil, "", nil, err
-			}
-			encoded = encoded[n:]
+		if err := writeBase64(part, message.Attachment); err != nil {
+			return nil, "", nil, err
 		}
 		if err := multi.Close(); err != nil {
 			return nil, "", nil, err

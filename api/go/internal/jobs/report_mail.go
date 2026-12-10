@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"bytes"
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -14,6 +16,19 @@ import (
 // plain-text alternative and a subject carrying the headline.
 type ReportMail struct {
 	Subject, HTML, Text string
+}
+
+// ReportLogoPNG is the QDT logo, sent as an inline (cid:) part because mail
+// clients block remote images and most ignore SVG and data: URIs.
+//
+//go:embed assets/qdt-logo.png
+var ReportLogoPNG []byte
+
+const ReportLogoCID = "qdt-logo@qdt-rmm"
+
+// PreviewHTML swaps the cid: logo for a data: URI so a browser can show it.
+func (m ReportMail) PreviewHTML() string {
+	return strings.ReplaceAll(m.HTML, "cid:"+ReportLogoCID, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(ReportLogoPNG))
 }
 
 type mailMetric struct {
@@ -134,7 +149,7 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f5f8;"><tr><td align="center" style="padding:24px 12px;">`,
 		`<!--[if mso]><table role="presentation" width="680" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->`,
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:680px;background:#ffffff;border:1px solid `, mailLine, `;`, mailFont, `color:#18212b;">`,
-		`<tr><td style="background:#0f2a44;padding:14px 24px;font-size:15px;font-weight:bold;letter-spacing:1px;color:#ffffff;">QDT <span style="font-weight:normal;color:#9fb6cc;">RMM</span></td></tr>`,
+		`<tr><td style="background:#ffffff;padding:18px 24px 14px;border-bottom:3px solid #94153e;"><img src="cid:`+ReportLogoCID+`" width="144" height="40" alt="QDT" style="display:block;border:0;outline:none;text-decoration:none;height:40px;width:144px;"></td></tr>`,
 		`<tr><td style="padding:24px 24px 4px;"><h1 style="margin:0;font-size:22px;line-height:28px;color:#18212b;">`, reportText(name), `</h1>`,
 		`<p style="margin:6px 0 0;font-size:13px;line-height:18px;color:`, mailMuted, `;">`, reportText(scope), ` · Stand: `, reportText(generated), `</p></td></tr>`)
 

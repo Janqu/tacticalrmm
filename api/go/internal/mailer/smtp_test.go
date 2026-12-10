@@ -296,3 +296,54 @@ func TestHTMLWithTextAlternative(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLWithInlineImage(t *testing.T) {
+	settings := Settings{From: "from@example.com", Recipients: []string{"to@example.com"}}
+	logo := []byte("\x89PNG fake")
+	message := Message{Subject: "Bericht", Body: `<img src="cid:logo@x">`, HTML: true, Text: "Bericht",
+		Inline: []InlineImage{{ContentID: "logo@x", Type: "image/png", Name: "logo.png", Data: logo}}}
+	data, _, _, err := encode(settings, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := mail.ReadMessage(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func(r *multipart.Reader, want string) (*multipart.Part, map[string]string) {
+		part, err := r.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if kind != want {
+			t.Fatalf("got %q, want %q", kind, want)
+		}
+		return part, params
+	}
+	kind, params, _ := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if kind != "multipart/alternative" {
+		t.Fatal(kind)
+	}
+	alt := multipart.NewReader(parsed.Body, params["boundary"])
+	next(alt, "text/plain")
+	related, params := next(alt, "multipart/related")
+	inner := multipart.NewReader(related, params["boundary"])
+	html, _ := next(inner, "text/html")
+	if body, _ := io.ReadAll(html); string(body) != "<img src=\"cid:logo@x\">\r\n" {
+		t.Fatalf("%q", body)
+	}
+	image, _ := next(inner, "image/png")
+	if image.Header.Get("Content-Id") != "<logo@x>" || image.Header.Get("Content-Transfer-Encoding") != "base64" {
+		t.Fatal(image.Header)
+	}
+	raw, _ := io.ReadAll(image)
+	if decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(raw), "\r\n", "")); err != nil || !bytes.Equal(decoded, logo) {
+		t.Fatal("image data", err)
+	}
+	// Without a text part the related body stands alone.
+	message.Text = ""
+	if data, _, _, err = encode(settings, message); err != nil || !strings.Contains(string(data), "Content-Type: multipart/related") {
+		t.Fatal("related missing", err)
+	}
+}

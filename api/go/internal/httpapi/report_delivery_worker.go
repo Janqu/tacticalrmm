@@ -171,7 +171,8 @@ func (s *Server) sendReport(ctx context.Context, row reportDeliveryRow, now time
 			return err
 		}
 		settings = coreMailSettings(core)
-		message = mailer.Message{Subject: mail.Subject, Body: mail.HTML, HTML: true, Text: mail.Text}
+		message = mailer.Message{Subject: mail.Subject, Body: mail.HTML, HTML: true, Text: mail.Text,
+			Inline: []mailer.InlineImage{{ContentID: jobs.ReportLogoCID, Type: "image/png", Name: "qdt-logo.png", Data: jobs.ReportLogoPNG}}}
 		if row.AttachHTML {
 			message.Attachment, message.AttachmentName, message.AttachmentType = []byte(html+"\n"), fmt.Sprintf("qdt-report-%d", row.ID), "html"
 		}
@@ -284,7 +285,7 @@ func (s *Server) previewReportDelivery(c fiber.Ctx) error {
 	if err != nil {
 		return coreError(c, err)
 	}
-	return c.JSON(fiber.Map{"subject": mail.Subject, "html": mail.HTML})
+	return c.JSON(fiber.Map{"subject": mail.Subject, "html": mail.PreviewHTML()})
 }
 
 // testReportDelivery sends a saved delivery now to its recipients. The

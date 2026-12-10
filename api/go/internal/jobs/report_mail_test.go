@@ -126,3 +126,16 @@ func TestPrinterLabel(t *testing.T) {
 		t.Errorf("printerActionTitle = %q", got)
 	}
 }
+
+func TestReportMailLogo(t *testing.T) {
+	mail, err := RenderReportMail("B", ReportRenderConfig{Template: "health", Sections: []string{"summary"}}, json.RawMessage(`{"client":{"name":"C"},"generated_at":"2026-12-10T05:50:00Z","summary":{}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mail.HTML, `src="cid:`+ReportLogoCID+`"`) || len(ReportLogoPNG) < 100 {
+		t.Fatal("logo reference missing")
+	}
+	if preview := mail.PreviewHTML(); strings.Contains(preview, "cid:") || !strings.Contains(preview, "data:image/png;base64,iVBOR") {
+		t.Fatal("preview keeps cid")
+	}
+}
