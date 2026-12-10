@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"sort"
 	"strconv"
@@ -197,6 +198,12 @@ func (s *Server) dispatchGroupPower(actor, ip, action string, targets []portalGr
 	var wg sync.WaitGroup
 	for _, agent := range targets {
 		wg.Go(func() {
+			// A panic here would take down the whole API: log it and let the other devices run.
+			defer func() {
+				if r := recover(); r != nil && s.Logger != nil {
+					s.Logger.Error("portal group power action panicked", "agent_id", agent.AgentID, "action", action, "panic", fmt.Sprint(r))
+				}
+			}()
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			var err error
