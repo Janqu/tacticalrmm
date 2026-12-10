@@ -67,7 +67,7 @@ func poeTotalWatts(raw json.RawMessage) *int {
 
 // portalDeviceSourceColumns feeds portalFloorplanDevice's internal fields; the
 // joins are LEFT so devices without a source keep appearing.
-const portalDeviceSourceColumns = `a.id, a.name, a.category, g.monitoring_type, g.last_seen, g.offline_time, g.wmi_detail->'comp_sys' AS comp_sys, COALESCE(` + portalPowerLockedSQL + `, false) AS power_locked,
+const portalDeviceSourceColumns = `a.id, a.name, a.category, g.monitoring_type, g.last_seen, g.offline_time, g.wmi_detail->'comp_sys' AS comp_sys, ` + portalPowerLockedSQL + ` AS power_locked,
  CASE WHEN d.device_type='switch' THEN d.switch_snapshot->'poe_power' END AS poe_power, CASE WHEN d.device_type='printer' THEN d.id END AS printer_id`
 
 func portalDeviceSources(q *gorm.DB) *gorm.DB {
@@ -85,8 +85,11 @@ func (d *portalFloorplanDevice) fillPower(now time.Time) {
 	d.PoEWatts = poeTotalWatts(d.PoEPower)
 }
 
-// portalPowerLockedSQL: staff may lock any agent; servers are always locked.
-const portalPowerLockedSQL = "(g.portal_power_locked OR g.monitoring_type='server')"
+// portalPowerLockedSQL: staff may lock any agent; servers are always locked. A server
+// is what agentPowerClass calls one (PCSystemType 4, 5, 7 or monitoring type server)
+// or any agent whose operating system name contains "server".
+const portalPowerLockedSQL = `COALESCE(g.portal_power_locked OR g.monitoring_type='server' OR g.operating_system ILIKE '%server%'
+ OR EXISTS (SELECT 1 FROM jsonb_path_query(g.wmi_detail, '$.comp_sys.**.PCSystemType') t WHERE t #>> '{}' IN ('4','5','7')), false)`
 
 const portalPowerLockedMessage = "Dieses Gerät ist für Schaltaktionen aus dem Portal gesperrt."
 

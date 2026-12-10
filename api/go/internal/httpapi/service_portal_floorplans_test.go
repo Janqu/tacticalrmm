@@ -298,23 +298,28 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec("UPDATE go_service_contact SET device_power=false WHERE id IN (?,?)", contacts[1].ID, contacts[2].ID)
 
-	// Lock: a staff flag or the server type blocks portal power on the single device.
-	for _, lock := range []string{"portal_power_locked=true", "monitoring_type='server'"} {
+	// Lock: a staff flag or a server (monitoring type, PCSystemType 4/5/7, OS name)
+	// blocks portal power on the single device.
+	for _, lock := range []string{"portal_power_locked=true", "monitoring_type='server'", `wmi_detail='{"comp_sys":[[{"PCSystemType":4}]]}'`,
+		`wmi_detail='{"comp_sys":[{"PCSystemType":"7"}]}'`, "operating_system='Microsoft Windows Server 2022 Standard'"} {
 		exec("UPDATE agents_agent SET " + lock + " WHERE id=11")
 		power(1, "reboot", admin, 403)
 		if plan := call("GET", planPath, "", admin, 200); !strings.Contains(string(plan), `"power_locked":true`) {
-			t.Fatalf("locked device not marked: %s", plan)
+			t.Fatalf("locked device not marked (%s): %s", lock, plan)
 		}
-		exec("UPDATE agents_agent SET portal_power_locked=false, monitoring_type='workstation' WHERE id=11")
+		exec(`UPDATE agents_agent SET portal_power_locked=false, monitoring_type='workstation', operating_system='Windows 11 Pro', wmi_detail='{"comp_sys":[[{"PCSystemType":2}]]}' WHERE id=11`)
+	}
+	if plan := call("GET", planPath, "", admin, 200); strings.Contains(string(plan), `"power_locked":true`) {
+		t.Fatalf("unlocked device marked: %s", plan)
 	}
 
-	// Device groups by tag: 11 online, 13 offline, 14 online server, 15 online but
+	// Device groups by tag: 11 online, 13 offline, 14 online server (by OS name), 15 online but
 	// locked, 16 untagged, 12 the other client's device with the same tag.
-	exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,version,plat,monitoring_type,overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,last_seen,wmi_detail,tags,portal_power_locked)
-		VALUES(13,'agent-off','pc-aus',2,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now() - interval '1 day','{}','{buero}',false),
-		(14,'agent-srv','srv',1,'2.0','windows','server',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{BUERO}',false),
-		(15,'agent-lock','pc-lock',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{Buero}',true),
-		(16,'agent-none','pc-none',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{}',false)`)
+	exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,version,plat,monitoring_type,overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,last_seen,wmi_detail,tags,portal_power_locked,operating_system)
+		VALUES(13,'agent-off','pc-aus',2,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now() - interval '1 day','{}','{buero}',false,NULL),
+		(14,'agent-srv','srv',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{BUERO}',false,'Windows Server 2019 Datacenter'),
+		(15,'agent-lock','pc-lock',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{Buero}',true,NULL),
+		(16,'agent-none','pc-none',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{}',false,NULL)`)
 	exec(`UPDATE agents_agent SET tags='{Buero,Empfang}' WHERE id=11`)
 	exec(`UPDATE agents_agent SET tags='{Buero}' WHERE id=12`)
 	var groups struct{ Results []portalDeviceGroup }
