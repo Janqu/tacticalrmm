@@ -186,6 +186,12 @@ func TestFloorplansPostgres(t *testing.T) {
 	exec(`CREATE TABLE go_service_contact(id bigserial PRIMARY KEY)`)
 	exec(string(portalPlans))
 	exec(string(portalPlans))
+	panels, err := os.ReadFile("../../migrations/117_floorplan_panels.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(panels))
+	exec(string(panels))
 	exec(`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Test',false,'{}')`)
 	exec(`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Visible',1,false,'{}'),(2,'Hidden',1,false,'{}')`)
 	exec(`INSERT INTO accounts_user(id,password,is_superuser,username,first_name,last_name,email,is_staff,date_joined,is_active,block_dashboard_login,dark_mode,show_community_scripts,agent_dblclick_action,default_agent_tbl_tab,agents_per_page,client_tree_sort,client_tree_splitter,loading_bar_color,dash_info_color,dash_positive_color,dash_negative_color,dash_warning_color,clear_search_when_switching,is_installer_user)

@@ -76,7 +76,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -115,9 +115,9 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	admin, user, foreign := sessions[0], sessions[1], sessions[2]
 	room := floorplanRoom{ID: "r1", Name: "Empfang", Number: "001", X: 0, Y: 0, Width: 400, Height: 400}
 	plans := []inventoryFloorplan{
-		{Site: 1, Name: "EG", Width: 1000, Height: 800, Rooms: []floorplanRoom{room}, Racks: []floorplanRack{{ID: "k1", Name: "Rack", Units: 42, RoomID: "r1", X: 300, Y: 300}}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
-		{Site: 1, Name: "Intern", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Version: 1, BackgroundOpacity: 1},
-		{Site: 3, Name: "Fremd", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
+		{Site: 1, Name: "EG", Width: 1000, Height: 800, Rooms: []floorplanRoom{room}, Racks: []floorplanRack{{ID: "k1", Name: "Rack", Units: 42, RoomID: "r1", X: 300, Y: 300}}, Panels: []floorplanPanel{}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
+		{Site: 1, Name: "Intern", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Panels: []floorplanPanel{}, Version: 1, BackgroundOpacity: 1},
+		{Site: 3, Name: "Fremd", Width: 1000, Height: 800, Rooms: []floorplanRoom{}, Racks: []floorplanRack{}, Panels: []floorplanPanel{}, Version: 1, BackgroundOpacity: 1, CustomerShared: true},
 	}
 	for i := range plans {
 		plans[i].UpdatedAt = time.Now().UTC()

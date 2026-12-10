@@ -142,3 +142,57 @@ func TestFloorplanRectangleOpeningsAndWinding(t *testing.T) {
 		t.Fatalf("clockwise polygon: %v", err)
 	}
 }
+
+func TestFloorplanSocketPanels(t *testing.T) {
+	valid := func() inventoryFloorplan {
+		p := polygonFloorplan()
+		p.Panels = []floorplanPanel{{ID: "pp1", Name: " PP-01 ", Kind: "patch", Ports: 24}, {ID: "uv1", Name: "UV EG", Kind: "power", Ports: 12}}
+		p.Rooms[0].Fixtures = []floorplanFixture{
+			{ID: "network1", Kind: "network_socket", X: 10, Y: 50, PanelID: "pp1", Port: 1},
+			{ID: "network2", Kind: "network_socket", X: 20, Y: 50, PanelID: "pp1", Port: 24},
+			{ID: "network3", Kind: "network_socket", X: 30, Y: 50, PanelID: "pp1"},
+			{ID: "power1", Kind: "power_socket", X: 50, Y: 50, PanelID: "uv1", Port: 3},
+			{ID: "power2", Kind: "power_socket", X: 60, Y: 50},
+		}
+		return p
+	}
+	p := valid()
+	if err := validateFloorplan(&p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Panels[0].Name != "PP-01" {
+		t.Fatalf("panel name not trimmed: %q", p.Panels[0].Name)
+	}
+	cases := []struct {
+		name   string
+		change func(*inventoryFloorplan)
+	}{
+		{"port taken twice", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[1].Port = 1 }},
+		{"port beyond panel", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[1].Port = 25 }},
+		{"negative port", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[1].Port = -1 }},
+		{"unknown panel", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[0].PanelID = "missing" }},
+		{"network on power board", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[0].PanelID = "uv1" }},
+		{"power on patch panel", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[3].PanelID = "pp1" }},
+		{"port without panel", func(p *inventoryFloorplan) { p.Rooms[0].Fixtures[4].Port = 2 }},
+		{"duplicate panel", func(p *inventoryFloorplan) { p.Panels[1].ID = "pp1" }},
+		{"empty panel name", func(p *inventoryFloorplan) { p.Panels[0].Name = " " }},
+		{"unknown panel kind", func(p *inventoryFloorplan) { p.Panels[0].Kind = "fiber" }},
+		{"too many ports", func(p *inventoryFloorplan) { p.Panels[0].Ports = 97 }},
+		{"no ports", func(p *inventoryFloorplan) { p.Panels[0].Ports = 0 }},
+		{"unknown rack", func(p *inventoryFloorplan) { p.Panels[0].RackID = "rack9" }},
+	}
+	for _, tc := range cases {
+		p := valid()
+		tc.change(&p)
+		if err := validateFloorplan(&p); err == nil {
+			t.Errorf("%s: expected rejection", tc.name)
+		}
+	}
+	// Same port number on two different panels is fine.
+	p = valid()
+	p.Panels = append(p.Panels, floorplanPanel{ID: "pp2", Name: "PP-02", Kind: "patch", Ports: 24})
+	p.Rooms[0].Fixtures[2].PanelID, p.Rooms[0].Fixtures[2].Port = "pp2", 1
+	if err := validateFloorplan(&p); err != nil {
+		t.Fatal(err)
+	}
+}

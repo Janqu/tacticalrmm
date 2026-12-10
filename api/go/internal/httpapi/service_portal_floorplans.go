@@ -84,18 +84,22 @@ type portalFloorplanView struct {
 	BackgroundOpacity float64                 `json:"background_opacity"`
 	Rooms             []floorplanRoom         `json:"rooms"`
 	Racks             []floorplanRack         `json:"racks"`
+	Panels            []floorplanPanel        `json:"panels"`
 	Placements        []floorplanPlacement    `json:"placements"`
 	Devices           []portalFloorplanDevice `json:"devices"`
 }
 
 func portalFloorplanResponse(db *gorm.DB, contact serviceContact, plan inventoryFloorplan) (portalFloorplanView, error) {
 	view := portalFloorplanView{ID: plan.ID, Name: plan.Name, Building: plan.Building, Width: plan.Width, Height: plan.Height, Version: plan.Version, UpdatedAt: plan.UpdatedAt,
-		HasBackground: plan.BackgroundID != nil, BackgroundOpacity: plan.BackgroundOpacity, Rooms: plan.Rooms, Racks: plan.Racks, Placements: plan.Placements, Devices: []portalFloorplanDevice{}}
+		HasBackground: plan.BackgroundID != nil, BackgroundOpacity: plan.BackgroundOpacity, Rooms: plan.Rooms, Racks: plan.Racks, Panels: plan.Panels, Placements: plan.Placements, Devices: []portalFloorplanDevice{}}
 	if view.Rooms == nil {
 		view.Rooms = []floorplanRoom{}
 	}
 	if view.Racks == nil {
 		view.Racks = []floorplanRack{}
+	}
+	if view.Panels == nil {
+		view.Panels = []floorplanPanel{}
 	}
 	if err := db.Table("clients_site").Where("id=?", plan.Site).Select("name").Scan(&view.SiteName).Error; err != nil {
 		return view, err
@@ -141,7 +145,7 @@ func (s *Server) portalFloorplanDetail(c fiber.Ctx) error {
 }
 
 // portalFloorplanSave lets customer admins change rooms and free-standing device
-// placements. Plan properties, background, sharing and racks stay staff-only;
+// placements. Plan properties, background, sharing, racks and panels stay staff-only;
 // rack populations are carried over unchanged.
 func (s *Server) portalFloorplanSave(c fiber.Ctx) error {
 	var input struct {

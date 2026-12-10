@@ -62,5 +62,70 @@ func validateFloorplanRacks(p *inventoryFloorplan, rooms map[string]floorplanRoo
 	if p.Racks == nil {
 		p.Racks = []floorplanRack{}
 	}
+	return validateFloorplanPanels(p, racks)
+}
+
+// panelKinds maps a panel kind to the socket kind it serves.
+var panelKinds = map[string]string{"patch": "network_socket", "power": "power_socket"}
+
+// validateFloorplanPanels checks panels and that every socket names an existing
+// panel of its kind and a port no other socket uses.
+func validateFloorplanPanels(p *inventoryFloorplan, racks map[string]floorplanRack) error {
+	bad := func(message string) error { return fiber.NewError(400, message) }
+	if len(p.Panels) > 200 {
+		return bad("A plan supports at most 200 panels.")
+	}
+	panels := map[string]floorplanPanel{}
+	for i := range p.Panels {
+		panel := &p.Panels[i]
+		panel.Name = strings.TrimSpace(panel.Name)
+		if !floorplanRoomID.MatchString(panel.ID) || panel.Name == "" || utf8.RuneCountInString(panel.Name) > 120 || strings.ContainsRune(panel.Name, 0) {
+			return bad("Each panel requires a valid ID and name.")
+		}
+		if _, exists := panels[panel.ID]; exists {
+			return bad("Duplicate panel ID.")
+		}
+		if panelKinds[panel.Kind] == "" {
+			return bad("Unsupported panel kind.")
+		}
+		if panel.Ports < 1 || panel.Ports > 96 {
+			return bad("A panel has between 1 and 96 ports.")
+		}
+		if _, ok := racks[panel.RackID]; panel.RackID != "" && !ok {
+			return bad("Panel rack does not exist.")
+		}
+		panels[panel.ID] = *panel
+	}
+	used := map[string]map[int]bool{}
+	for _, room := range p.Rooms {
+		for _, f := range room.Fixtures {
+			if f.PanelID == "" {
+				if f.Port != 0 {
+					return bad("A socket port requires a panel.")
+				}
+				continue
+			}
+			panel, ok := panels[f.PanelID]
+			if !ok || panelKinds[panel.Kind] != f.Kind {
+				return bad("Socket panel must exist and match the socket kind.")
+			}
+			if f.Port == 0 {
+				continue
+			}
+			if f.Port < 1 || f.Port > panel.Ports {
+				return bad("Socket port exceeds the panel.")
+			}
+			if used[panel.ID] == nil {
+				used[panel.ID] = map[int]bool{}
+			}
+			if used[panel.ID][f.Port] {
+				return bad("Each panel port may serve only one socket.")
+			}
+			used[panel.ID][f.Port] = true
+		}
+	}
+	if p.Panels == nil {
+		p.Panels = []floorplanPanel{}
+	}
 	return nil
 }

@@ -31,11 +31,13 @@ type floorplanRoom struct {
 	Fixtures []floorplanFixture `json:"fixtures,omitempty"`
 }
 type floorplanFixture struct {
-	ID    string  `json:"id"`
-	Kind  string  `json:"kind"`
-	Label string  `json:"label"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
+	ID      string  `json:"id"`
+	Kind    string  `json:"kind"`
+	Label   string  `json:"label"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	PanelID string  `json:"panel_id,omitempty"`
+	Port    int     `json:"port,omitempty"`
 }
 type floorplanPoint struct {
 	X float64 `json:"x"`
@@ -59,6 +61,16 @@ type floorplanPlacement struct {
 	X       float64 `json:"x"`
 	Y       float64 `json:"y"`
 }
+
+// floorplanPanel is a patch panel (network sockets) or a distribution board (power
+// sockets); sockets name it with panel_id and the port or circuit number.
+type floorplanPanel struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Ports  int    `json:"ports"`
+	RackID string `json:"rack_id"`
+}
 type floorplanRack struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
@@ -76,6 +88,7 @@ type inventoryFloorplan struct {
 	Height            float64              `json:"height"`
 	Rooms             []floorplanRoom      `json:"rooms" gorm:"serializer:json;type:jsonb"`
 	Racks             []floorplanRack      `json:"racks" gorm:"serializer:json;type:jsonb"`
+	Panels            []floorplanPanel     `json:"panels" gorm:"serializer:json;type:jsonb"`
 	Placements        []floorplanPlacement `json:"placements" gorm:"-"`
 	Version           int64                `json:"version"`
 	UpdatedAt         time.Time            `json:"updated_at"`
@@ -262,6 +275,9 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 			if len(old.Racks) > 0 && (len(fields["racks"]) == 0 || string(fields["racks"]) == "null") {
 				return fiber.NewError(409, "Der Plan enthält Racks. Bitte die aktuelle Editor-Version laden, bevor Sie speichern.")
 			}
+			if len(old.Panels) > 0 && (len(fields["panels"]) == 0 || string(fields["panels"]) == "null") {
+				return fiber.NewError(409, "Der Plan enthält Patchpanels. Bitte die aktuelle Editor-Version laden, bevor Sie speichern.")
+			}
 			// Editors predating customer sharing must not silently revoke it.
 			if len(fields["customer_shared"]) == 0 {
 				input.CustomerShared = old.CustomerShared
@@ -366,7 +382,11 @@ func storeFloorplan(tx *gorm.DB, p *inventoryFloorplan) error {
 	if err != nil {
 		return err
 	}
-	if err := tx.Table("go_inventory_floorplan").Where("id=?", p.ID).Updates(map[string]any{"name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": string(rooms), "racks": string(racks), "version": p.Version, "updated_at": p.UpdatedAt, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}).Error; err != nil {
+	panels, err := json.Marshal(p.Panels)
+	if err != nil {
+		return err
+	}
+	if err := tx.Table("go_inventory_floorplan").Where("id=?", p.ID).Updates(map[string]any{"name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": string(rooms), "racks": string(racks), "panels": string(panels), "version": p.Version, "updated_at": p.UpdatedAt, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}).Error; err != nil {
 		return err
 	}
 	return replaceFloorplanPlacements(tx, p)
@@ -386,7 +406,7 @@ func replaceFloorplanPlacements(tx *gorm.DB, p *inventoryFloorplan) error {
 }
 
 func floorplanAuditValue(p inventoryFloorplan) map[string]any {
-	return map[string]any{"id": p.ID, "name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": p.Rooms, "racks": p.Racks, "placements": p.Placements, "version": p.Version, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}
+	return map[string]any{"id": p.ID, "name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": p.Rooms, "racks": p.Racks, "panels": p.Panels, "placements": p.Placements, "version": p.Version, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}
 }
 
 func floorplanSaveError(err error) error {

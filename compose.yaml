@@ -129,6 +129,7 @@ services:
       - ./api/go/migrations/114_portal_users.sql:/docker-entrypoint-initdb.d/114_portal_users.sql:ro
       - ./api/go/migrations/115_avatars.sql:/docker-entrypoint-initdb.d/115_avatars.sql:ro
       - ./api/go/migrations/116_portal_photo_source.sql:/docker-entrypoint-initdb.d/116_portal_photo_source.sql:ro
+      - ./api/go/migrations/117_floorplan_panels.sql:/docker-entrypoint-initdb.d/117_floorplan_panels.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
