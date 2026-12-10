@@ -9,3 +9,12 @@ CREATE TABLE IF NOT EXISTS go_avatar (
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK((user_id IS NULL) <> (contact_id IS NULL))
 );
+
+-- Production: the table belongs to postgres, the API runs as cetvwjar (see 107).
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cetvwjar') THEN
+  GRANT SELECT, INSERT, UPDATE, DELETE ON go_avatar TO cetvwjar;
+  GRANT USAGE, SELECT ON SEQUENCE go_avatar_id_seq TO cetvwjar;
+ END IF;
+END $$;

@@ -22,10 +22,12 @@ CREATE TABLE IF NOT EXISTS go_inventory_asset_credential (
 CREATE INDEX IF NOT EXISTS go_inventory_asset_credential_asset ON go_inventory_asset_credential(asset_id, id);
 
 ALTER TABLE accounts_role ADD COLUMN IF NOT EXISTS can_view_device_credentials boolean NOT NULL DEFAULT false;
--- Production: accounts_role belongs to postgres, the API runs as cetvwjar (see 109).
+-- Production: the new table and accounts_role belong to postgres, the API runs as cetvwjar (see 107, 109).
 DO $$
 BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cetvwjar') THEN
+  GRANT SELECT, INSERT, UPDATE, DELETE ON go_inventory_asset_credential TO cetvwjar;
+  GRANT USAGE, SELECT ON SEQUENCE go_inventory_asset_credential_id_seq TO cetvwjar;
   GRANT SELECT (can_view_device_credentials), INSERT (can_view_device_credentials), UPDATE (can_view_device_credentials) ON accounts_role TO cetvwjar;
  END IF;
 END $$;

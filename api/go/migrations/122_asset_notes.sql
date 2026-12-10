@@ -16,10 +16,12 @@ CREATE TABLE IF NOT EXISTS go_inventory_asset_note (
 CREATE INDEX IF NOT EXISTS go_inventory_asset_note_asset ON go_inventory_asset_note(asset_id, id);
 
 ALTER TABLE accounts_role ADD COLUMN IF NOT EXISTS can_view_customer_private_notes boolean NOT NULL DEFAULT false;
--- Production: accounts_role belongs to postgres, the API runs as cetvwjar (see 109).
+-- Production: the new table and accounts_role belong to postgres, the API runs as cetvwjar (see 107, 109).
 DO $$
 BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cetvwjar') THEN
+  GRANT SELECT, INSERT, UPDATE, DELETE ON go_inventory_asset_note TO cetvwjar;
+  GRANT USAGE, SELECT ON SEQUENCE go_inventory_asset_note_id_seq TO cetvwjar;
   GRANT SELECT (can_view_customer_private_notes), INSERT (can_view_customer_private_notes), UPDATE (can_view_customer_private_notes) ON accounts_role TO cetvwjar;
  END IF;
 END $$;
