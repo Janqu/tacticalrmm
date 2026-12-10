@@ -177,7 +177,7 @@ func Svc(logger *logrus.Logger, cfg string) {
 						return
 					}
 					logger.Debugln("WMI", r)
-					b, err := json.Marshal(r.WMI)
+					b, err := json.Marshal(cleanMsgpack(r.WMI))
 					if err != nil {
 						logger.Errorln(err)
 						return
