@@ -160,6 +160,7 @@ func (s *Server) registerServicePortal(app *fiber.App) {
 	app.Post(base+"/tickets/:pk<regex(^[0-9]+$)>/comments/", s.portalAuthenticate, writeRate, s.portalComment)
 	s.registerPortalCSAT(app, base, writeRate)
 	s.registerPortalFloorplans(app, base, writeRate)
+	s.registerPortalDeviceGroups(app, base, writeRate)
 	s.registerPortalPrinters(app, base, writeRate)
 	s.registerPortalUsers(app, base, writeRate)
 	s.registerAvatars(app, base, writeRate)

@@ -50,7 +50,7 @@ func TestPortalPrintersAndTonerReportPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"041_snmp_retention.sql", "051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "119_portal_device_power.sql", "120_toner_report.sql"} {
+	for _, file := range []string{"041_snmp_retention.sql", "051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

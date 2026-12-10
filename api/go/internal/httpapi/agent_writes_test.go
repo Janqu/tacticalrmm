@@ -102,7 +102,7 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range append(migrations[1:], "../../migrations/118_agent_tags.sql") {
+	for _, file := range append(migrations[1:], "../../migrations/118_agent_tags.sql", "../../migrations/121_portal_power_lock.sql") {
 		sql, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -334,6 +334,11 @@ func TestAgentEditPostgres(t *testing.T) {
 	f.call("PUT", path, "scoped-key", `{"tags":[]}`, 200)
 	if f.count("agents_agent", "id=21 AND tags='{}'") != 1 {
 		t.Fatal("tags not cleared")
+	}
+	f.call("PUT", path, "scoped-key", `{"portal_power_locked":"maybe"}`, 400)
+	f.call("PUT", path, "scoped-key", `{"portal_power_locked":true}`, 200)
+	if f.count("agents_agent", "id=21 AND portal_power_locked") != 1 {
+		t.Fatal("portal power lock not stored")
 	}
 }
 

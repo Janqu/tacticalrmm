@@ -48,34 +48,59 @@ func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 // dispatchNativeWOL is shared by staff and the customer portal; actor names the
 // requester in the audit log. Callers check permission and scope first.
 func (s *Server) dispatchNativeWOL(c fiber.Ctx, actor, targetID string, target wolAgent) error {
+	r, err := s.nativeWOL(c.Context(), c.IP(), actor, targetID, target)
+	if err != nil {
+		return err
+	}
+	if r.status != 200 {
+		return wolFailure(c, r.status, r.code, r.detail)
+	}
+	if c.Query("observe") == "1" {
+		return c.JSON(fiber.Map{"message": r.message, "sent_after": r.sentAfter})
+	}
+	return c.JSON(r.message)
+}
+
+// wolResult is a Wake-on-LAN outcome: status 200 with message, or a failure code.
+type wolResult struct {
+	status                int
+	code, detail, message string
+	sentAfter             time.Time
+}
+
+// nativeWOL needs no request context, so portal group actions can wake devices in the background.
+func (s *Server) nativeWOL(ctx context.Context, ip, actor, targetID string, target wolAgent) (wolResult, error) {
 	if s.NATS == nil {
-		return fiber.NewError(503, "Agent messaging is not configured.")
+		return wolResult{}, fiber.NewError(503, "Agent messaging is not configured.")
+	}
+	auditWOL := func(debug map[string]any) error {
+		return s.auditNativeWOL(ctx, ip, actor, targetID, target.Hostname, debug)
 	}
 	targets := wolTargets(target.WMIDetail)
 	if len(targets) == 0 {
-		if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{"outcome": "target_inventory_missing"}); err != nil {
-			return err
+		if err := auditWOL(map[string]any{"outcome": "target_inventory_missing"}); err != nil {
+			return wolResult{}, err
 		}
-		return wolFailure(c, 400, "wol_target_inventory_missing", "Wake-on-LAN requires a current MAC address in agent inventory.")
+		return wolResult{status: 400, code: "wol_target_inventory_missing", detail: "Wake-on-LAN requires a current MAC address in agent inventory."}, nil
 	}
 	hasNetworkHints := false
 	for _, target := range targets {
 		hasNetworkHints = hasNetworkHints || len(target.Broadcasts) > 0
 	}
 	var relays []wolRelay
-	if err := s.DB.WithContext(c.Context()).Table("agents_agent").
+	if err := s.DB.WithContext(ctx).Table("agents_agent").
 		Select("agent_id,COALESCE(public_ip,'') AS public_ip,wmi_detail,remote_control,last_seen").
 		Where("site_id=? AND agent_id<>? AND last_seen IS NOT NULL AND last_seen >= CAST(? AS timestamptz) - (offline_time * interval '1 minute')", target.SiteID, targetID, time.Now().UTC()).
 		Order("last_seen DESC, agent_id").Find(&relays).Error; err != nil {
-		return err
+		return wolResult{}, err
 	}
 	discovered := len(relays)
 	relays = prioritizeWOLRelays(relays, target.PublicIP, target.WMIDetail)
 	if len(relays) == 0 {
-		if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{"outcome": "no_eligible_relay", "relays_discovered": discovered}); err != nil {
-			return err
+		if err := auditWOL(map[string]any{"outcome": "no_eligible_relay", "relays_discovered": discovered}); err != nil {
+			return wolResult{}, err
 		}
-		return wolFailure(c, 400, "wol_no_eligible_relay", "Wake-on-LAN requires an eligible online relay agent in the same site.")
+		return wolResult{status: 400, code: "wol_no_eligible_relay", detail: "Wake-on-LAN requires an eligible online relay agent in the same site."}, nil
 	}
 	advertised := 0
 	for _, relay := range relays {
@@ -83,30 +108,26 @@ func (s *Server) dispatchNativeWOL(c fiber.Ctx, actor, targetID string, target w
 			advertised++
 		}
 	}
-	if err := s.auditNativeWOL(c, actor, targetID, target.Hostname, map[string]any{
+	if err := auditWOL(map[string]any{
 		"outcome": "dispatching", "relay_candidates": len(relays), "advertised_wol_relays": advertised, "target_network_hints": hasNetworkHints,
 	}); err != nil {
-		return err
+		return wolResult{}, err
 	}
 	dispatchedAfter := time.Now().UTC()
-	confirmed, missingLocalNetworks := dispatchWOLRequests(c.Context(), relays, targets, s.NATS.Request)
+	confirmed, missingLocalNetworks := dispatchWOLRequests(ctx, relays, targets, s.NATS.Request)
 	if confirmed > 0 {
-		message := "Wake-on-LAN sent to " + target.Hostname
-		if c.Query("observe") == "1" {
-			return c.JSON(fiber.Map{"message": message, "sent_after": dispatchedAfter})
-		}
-		return c.JSON(message)
+		return wolResult{status: 200, message: "Wake-on-LAN sent to " + target.Hostname, sentAfter: dispatchedAfter}, nil
 	}
 	if s.Logger != nil {
 		s.Logger.Warn("Wake-on-LAN was not confirmed", "agent_id", targetID, "relays_contacted", len(relays), "target_network_hints", hasNetworkHints)
 	}
 	if !hasNetworkHints {
 		if missingLocalNetworks == len(relays)*len(targets) {
-			return wolFailure(c, 400, "wol_target_network_stale", "Neither target inventory nor eligible relays provide a usable IPv4 broadcast network.")
+			return wolResult{status: 400, code: "wol_target_network_stale", detail: "Neither target inventory nor eligible relays provide a usable IPv4 broadcast network."}, nil
 		}
-		return wolFailure(c, 502, "wol_target_network_stale", "Wake-on-LAN relays could not confirm delivery and the target network inventory is stale or missing.")
+		return wolResult{status: 502, code: "wol_target_network_stale", detail: "Wake-on-LAN relays could not confirm delivery and the target network inventory is stale or missing."}, nil
 	}
-	return wolFailure(c, 502, "wol_unconfirmed", "Wake-on-LAN was sent to eligible relays but none confirmed delivery.")
+	return wolResult{status: 502, code: "wol_unconfirmed", detail: "Wake-on-LAN was sent to eligible relays but none confirmed delivery."}, nil
 }
 
 // A successful UDP write confirms sending only, so every selected relay is tried.
@@ -205,9 +226,9 @@ func wolRelayCapability(raw json.RawMessage) int {
 	return 0
 }
 
-func (s *Server) auditNativeWOL(c fiber.Ctx, actor, agentID, hostname string, debug map[string]any) error {
-	debug["ip"] = c.IP()
-	return audit.Write(s.DB.WithContext(c.Context()), audit.Entry{
+func (s *Server) auditNativeWOL(ctx context.Context, ip, actor, agentID, hostname string, debug map[string]any) error {
+	debug["ip"] = ip
+	return audit.Write(s.DB.WithContext(ctx), audit.Entry{
 		Username: actor, Agent: &hostname, AgentID: &agentID, ObjectType: "agent", Action: "wake_on_lan",
 		Message: actor + " requested Wake-on-LAN for " + hostname + ".", DebugInfo: debug,
 	})

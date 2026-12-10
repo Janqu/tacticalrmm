@@ -124,7 +124,7 @@ func validateAgentEdit(tx *gorm.DB, input map[string]json.RawMessage, current ma
 		"default_shell":        choiceSpec("use_global", "cmd", "powershell", "bash", "custom"),
 		"default_shell_custom": charSpec(512, false, true),
 	}
-	for _, field := range []string{"maintenance_mode", "block_policy_inheritance", "overdue_email_alert", "overdue_text_alert", "overdue_dashboard_alert"} {
+	for _, field := range []string{"maintenance_mode", "block_policy_inheritance", "overdue_email_alert", "overdue_text_alert", "overdue_dashboard_alert", "portal_power_locked"} {
 		parsers[field] = boolSpec
 	}
 	values, err := parseFields(input, parsers)

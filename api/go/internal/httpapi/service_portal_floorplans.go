@@ -74,6 +74,8 @@ type portalFloorplanDevice struct {
 	Watts     *int  `json:"watts,omitempty"`
 	Estimated bool  `json:"estimated,omitempty"`
 	PoEWatts  *int  `json:"poe_watts,omitempty"`
+	// PowerLocked hides the power buttons: staff locked the agent or it is a server.
+	PowerLocked bool `json:"power_locked,omitempty"`
 	// Supplies are the latest toner/ink levels of an SNMP printer.
 	Supplies []printerSupply `json:"supplies,omitempty" gorm:"-"`
 	// Source columns for the power fields; never serialized.

@@ -77,7 +77,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "119_portal_device_power.sql", "120_toner_report.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -296,6 +296,76 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		t.Fatalf("device session power: %v %v", res, err)
 	}
 	exec("UPDATE go_service_contact SET device_power=false WHERE id IN (?,?)", contacts[1].ID, contacts[2].ID)
+
+	// Lock: a staff flag or the server type blocks portal power on the single device.
+	for _, lock := range []string{"portal_power_locked=true", "monitoring_type='server'"} {
+		exec("UPDATE agents_agent SET " + lock + " WHERE id=11")
+		power(1, "reboot", admin, 403)
+		if plan := call("GET", planPath, "", admin, 200); !strings.Contains(string(plan), `"power_locked":true`) {
+			t.Fatalf("locked device not marked: %s", plan)
+		}
+		exec("UPDATE agents_agent SET portal_power_locked=false, monitoring_type='workstation' WHERE id=11")
+	}
+
+	// Device groups by tag: 11 online, 13 offline, 14 online server, 15 online but
+	// locked, 16 untagged, 12 the other client's device with the same tag.
+	exec(`INSERT INTO agents_agent(id,agent_id,hostname,site_id,version,plat,monitoring_type,overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,last_seen,wmi_detail,tags,portal_power_locked)
+		VALUES(13,'agent-off','pc-aus',2,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now() - interval '1 day','{}','{buero}',false),
+		(14,'agent-srv','srv',1,'2.0','windows','server',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{BUERO}',false),
+		(15,'agent-lock','pc-lock',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{Buero}',true),
+		(16,'agent-none','pc-none',1,'2.0','windows','workstation',false,false,false,4,30,120,false,false,false,false,'powershell','',now(),'{}','{}',false)`)
+	exec(`UPDATE agents_agent SET tags='{Buero,Empfang}' WHERE id=11`)
+	exec(`UPDATE agents_agent SET tags='{Buero}' WHERE id=12`)
+	var groups struct{ Results []portalDeviceGroup }
+	if err := json.Unmarshal(call("GET", "device-groups/", "", admin, 200), &groups); err != nil || len(groups.Results) != 2 ||
+		groups.Results[0] != (portalDeviceGroup{Tag: "Buero", Total: 4, Online: 3, Locked: 2}) || groups.Results[1] != (portalDeviceGroup{Tag: "Empfang", Total: 1, Online: 1}) {
+		t.Fatalf("device groups: %+v %v", groups, err)
+	}
+	call("GET", "device-groups/", "", user, 404)
+	call("GET", "device-groups/", "", foreign, 403) // admin without the flag
+	groupPower := func(body, session string, want int) map[string]any {
+		t.Helper()
+		var out map[string]any
+		_ = json.Unmarshal(call("POST", "device-groups/power/", body, session, want), &out)
+		return out
+	}
+	preview := groupPower(`{"tag":"buero","action":"reboot","preview":true}`, admin, 200)
+	if fmt.Sprint(preview) != "map[affected:1 devices:[PC Empfang] skipped_locked:2 skipped_state:1]" {
+		t.Fatalf("reboot preview: %v", preview)
+	}
+	preview = groupPower(`{"tag":"Buero","action":"wake","preview":true}`, admin, 200)
+	if fmt.Sprint(preview) != "map[affected:1 devices:[Gerät ohne Inventareintrag] skipped_locked:2 skipped_state:1]" {
+		t.Fatalf("wake preview: %v", preview)
+	}
+	groupPower(`{"tag":"Unbekannt","action":"reboot","preview":true}`, admin, 404)
+	groupPower(`{"tag":"Buero","action":"explode"}`, admin, 400)
+	groupPower(`{"tag":" ","action":"reboot"}`, admin, 400)
+	groupPower(`{"tag":"Buero","action":"reboot","preview":true}`, user, 404)
+	groupPower(`{"tag":"Buero","action":"reboot","preview":true}`, foreign, 403)
+	var before int64
+	tx.Table("logs_auditlog").Where("username=?", "admin@kunde.test").Count(&before)
+	groupPower(`{"tag":"Buero","action":"reboot"}`, admin, 503) // no agent messaging in tests: nothing is audited or sent
+	tx.Table("logs_auditlog").Where("username=?", "admin@kunde.test").Count(&count)
+	if count != before {
+		t.Fatal("previews or unsent group actions were audited")
+	}
+	eligible, _, _, _, err := portalGroupTargets(tx, contacts[0], "BUERO", "reboot")
+	if err != nil || len(eligible) != 1 || eligible[0].AgentID != "agent-own" {
+		t.Fatalf("eligible: %+v %v", eligible, err)
+	}
+	if err := auditGroupPower(tx, contacts[0], map[string]any{"ip": "test"}, "Buero", "reboot", eligible, 2, 1); err != nil {
+		t.Fatal(err)
+	}
+	tx.Table("logs_auditlog").Where("username=? AND ((action='agent_power' AND agent_id='agent-own') OR action='bulk_action')", "admin@kunde.test").Count(&count)
+	if count != 3 { // single-device entry from above, the group entry, the summary
+		t.Fatalf("group audit entries: %d", count)
+	}
+	deviceSession.Get("/g/", portalAdminGuard, s.portalDeviceGroups)
+	if res, err = deviceSession.Test(httptest.NewRequest("GET", "/g/", nil)); err != nil || res.StatusCode != 404 {
+		t.Fatalf("device session groups: %v %v", res, err)
+	}
+	app = fiber.New(fiber.Config{ErrorHandler: s.handleError}) // fresh write limiter for the rest
+	s.registerServicePortal(app)
 
 	// Photos: images of devices placed on the shared plan only.
 	var pngData bytes.Buffer

@@ -67,7 +67,7 @@ func poeTotalWatts(raw json.RawMessage) *int {
 
 // portalDeviceSourceColumns feeds portalFloorplanDevice's internal fields; the
 // joins are LEFT so devices without a source keep appearing.
-const portalDeviceSourceColumns = `a.id, a.name, a.category, g.monitoring_type, g.last_seen, g.offline_time, g.wmi_detail->'comp_sys' AS comp_sys,
+const portalDeviceSourceColumns = `a.id, a.name, a.category, g.monitoring_type, g.last_seen, g.offline_time, g.wmi_detail->'comp_sys' AS comp_sys, COALESCE(` + portalPowerLockedSQL + `, false) AS power_locked,
  CASE WHEN d.device_type='switch' THEN d.switch_snapshot->'poe_power' END AS poe_power, CASE WHEN d.device_type='printer' THEN d.id END AS printer_id`
 
 func portalDeviceSources(q *gorm.DB) *gorm.DB {
@@ -84,6 +84,11 @@ func (d *portalFloorplanDevice) fillPower(now time.Time) {
 	}
 	d.PoEWatts = poeTotalWatts(d.PoEPower)
 }
+
+// portalPowerLockedSQL: staff may lock any agent; servers are always locked.
+const portalPowerLockedSQL = "(g.portal_power_locked OR g.monitoring_type='server')"
+
+const portalPowerLockedMessage = "Dieses Gerät ist für Schaltaktionen aus dem Portal gesperrt."
 
 var portalPowerCommands = map[string]struct{ command, label string }{
 	"reboot":   {"rebootnow", "Neustart"},
@@ -115,14 +120,18 @@ func (s *Server) portalDevicePowerAction(c fiber.Ctx) error {
 		AgentID     string
 		LastSeen    *time.Time
 		OfflineTime int64
+		Locked      bool
 	}
 	err = portalFloorplanAssets(db, contact).Joins("JOIN agents_agent g ON g.id=a.agent_id").Where("a.id=?", asset).
-		Select("g.agent_id, g.last_seen, g.offline_time, g.hostname, COALESCE(g.public_ip,'') AS public_ip, g.site_id, g.wmi_detail").Take(&agent).Error
+		Select("g.agent_id, g.last_seen, g.offline_time, g.hostname, COALESCE(g.public_ip,'') AS public_ip, g.site_id, g.wmi_detail, " + portalPowerLockedSQL + " AS locked").Take(&agent).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fiber.NewError(404, "Dieses Gerät kann nicht ferngesteuert werden.")
 	}
 	if err != nil {
 		return err
+	}
+	if agent.Locked {
+		return fiber.NewError(403, portalPowerLockedMessage)
 	}
 	online := agentStatus(&agentListRow{LastSeen: agent.LastSeen, OfflineTime: agent.OfflineTime}, time.Now()) == "online"
 	if input.Action == "wake" && online {
