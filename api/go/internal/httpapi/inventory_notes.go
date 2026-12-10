@@ -130,6 +130,9 @@ func (s *Server) assetNotes(c fiber.Ctx, asset int64, actor noteActor) error {
 		if len(c.Body()) > 32*1024 || json.Unmarshal(c.Body(), &input) != nil {
 			return fiber.NewError(400, "Ungültige Notiz.")
 		}
+		if input.Body != nil && strings.ContainsRune(*input.Body, 0) {
+			return fiber.NewError(400, "Die Notiz enthält unzulässige Zeichen.")
+		}
 		if input.Body != nil && (strings.TrimSpace(*input.Body) == "" || utf8.RuneCountInString(*input.Body) > 4000) {
 			return fiber.NewError(400, "Die Notiz muss 1 bis 4000 Zeichen lang sein.")
 		}

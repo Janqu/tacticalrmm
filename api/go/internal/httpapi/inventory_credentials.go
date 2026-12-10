@@ -184,6 +184,9 @@ func (s *Server) assetCredentials(c fiber.Ctx, asset int64, actor noteActor) err
 			{input.Password, 0, 1000, "Das Passwort darf höchstens 1000 Zeichen lang sein."},
 			{input.Note, 0, 4000, "Die Notiz darf höchstens 4000 Zeichen lang sein."},
 		} {
+			if f.value != nil && strings.ContainsRune(*f.value, 0) {
+				return fiber.NewError(400, "Die Zugangsdaten enthalten unzulässige Zeichen.")
+			}
 			if f.value != nil && (utf8.RuneCountInString(strings.TrimSpace(*f.value)) < f.min || utf8.RuneCountInString(*f.value) > f.max) {
 				return fiber.NewError(400, f.message)
 			}

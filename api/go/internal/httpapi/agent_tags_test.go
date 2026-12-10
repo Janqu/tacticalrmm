@@ -16,7 +16,7 @@ func TestAgentTags(t *testing.T) {
 	if got, err := agentTags(json.RawMessage(`null`)); err != nil || len(got) != 0 {
 		t.Fatalf("null: %q, %v", got, err)
 	}
-	for _, bad := range []string{`"x"`, `[1]`, `["` + strings.Repeat("a", 41) + `"]`} {
+	for _, bad := range []string{`"x"`, `[1]`, `["` + strings.Repeat("a", 41) + `"]`, `["a\u0000b"]`} {
 		if _, err := agentTags(json.RawMessage(bad)); err == nil {
 			t.Fatalf("%s accepted", bad)
 		}

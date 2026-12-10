@@ -209,6 +209,9 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 		if tag = strings.TrimSpace(tag); tag == "" {
 			return validationError{"tag": {"This field may not be blank."}}
 		}
+		if strings.ContainsRune(tag, 0) {
+			return validationError{"tag": {"A tag may not contain NUL characters."}}
+		}
 		// Tags are matched like they are deduplicated: case-insensitively.
 		q = q.Where("EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE lower(t) = lower(?))", tag)
 		auditTarget = "on all agents with tag: " + tag

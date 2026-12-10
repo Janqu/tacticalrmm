@@ -230,6 +230,9 @@ func agentTags(raw json.RawMessage) ([]string, error) {
 		if tag == "" || seen[strings.ToLower(tag)] {
 			continue
 		}
+		if strings.ContainsRune(tag, 0) {
+			return nil, errors.New("A tag may not contain NUL characters.")
+		}
 		if utf8.RuneCountInString(tag) > 40 {
 			return nil, errors.New("A tag may have at most 40 characters.")
 		}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -346,6 +347,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	groupPower(`{"tag":"Unbekannt","action":"reboot","preview":true}`, admin, 404)
 	groupPower(`{"tag":"Buero","action":"explode"}`, admin, 400)
 	groupPower(`{"tag":" ","action":"reboot"}`, admin, 400)
+	groupPower(`{"tag":"Buero\u0000","action":"reboot","preview":true}`, admin, 400)
 	groupPower(`{"tag":"Buero","action":"reboot","preview":true}`, user, 404)
 	groupPower(`{"tag":"Buero","action":"reboot","preview":true}`, foreign, 403)
 	var before int64
@@ -433,6 +435,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 		t.Fatalf("staff default: %+v", internalNote)
 	}
 	tech("POST", "1/notes/", `{"body":"x","visibility":"customer"}`, 400)
+	tech("POST", "1/notes/", `{"body":"a\u0000b"}`, 400)
 	reader("POST", "1/notes/", `{"body":"x"}`, 403)
 	tech("GET", "3/notes/", "", 200) // staff scope is the role's, not the contact's
 	var customerView noteList
@@ -490,6 +493,9 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	call("POST", credPath, `{"label":"x","visibility":"internal"}`, admin, 400)
 	call("POST", credPath, `{"label":" "}`, admin, 400)
+	for _, field := range []string{"label", "username", "url", "password", "note"} {
+		call("POST", credPath, `{"label":"Router",`+strconv.Quote(field)+`:"a\u0000b"}`, admin, 400)
+	}
 	call("GET", credPath, "", user, 404)
 	call("GET", credPath, "", foreign, 404)
 	call("GET", planPath+"devices/3/credentials/", "", admin, 404)

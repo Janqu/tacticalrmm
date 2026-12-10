@@ -129,7 +129,7 @@ func (s *Server) portalDeviceGroupPower(c fiber.Ctx) error {
 		Action  string `json:"action"`
 		Preview bool   `json:"preview"`
 	}
-	if len(c.Body()) > 1024 || json.Unmarshal(c.Body(), &input) != nil || portalPowerCommands[input.Action].label == "" || strings.TrimSpace(input.Tag) == "" {
+	if len(c.Body()) > 1024 || json.Unmarshal(c.Body(), &input) != nil || portalPowerCommands[input.Action].label == "" || strings.TrimSpace(input.Tag) == "" || strings.ContainsRune(input.Tag, 0) {
 		return fiber.NewError(400, "Ungültige Aktion.")
 	}
 	input.Tag = strings.TrimSpace(input.Tag)
