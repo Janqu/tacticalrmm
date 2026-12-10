@@ -165,7 +165,7 @@ func RenderReportMail(name string, config ReportRenderConfig, snapshot json.RawM
 			heading("Handlungsbedarf")
 			rows := [][]any{}
 			for _, action := range topic.Actions {
-				rows = append(rows, []any{action.Title, action.Text})
+				rows = append(rows, []any{printerActionTitle(action.Title), action.Text})
 			}
 			table([]string{"Maßnahme", "Details"}, rows, "")
 		}
@@ -466,8 +466,49 @@ func colorantColor(name string) string {
 	return "#8a94a3"
 }
 
+// printerLabel turns metric names like "supply.magenta_toner" or "tray_2"
+// into German labels; unknown names keep their words.
 func printerLabel(name string) string {
-	return strings.ReplaceAll(name, "_", " ")
+	key := strings.ToLower(name)
+	for _, prefix := range []string{"supply.", "tray."} {
+		key = strings.TrimPrefix(key, prefix)
+	}
+	words := strings.FieldsFunc(key, func(r rune) bool { return r == '_' || r == ' ' || r == '.' || r == '-' })
+	colour := map[string]string{"black": "Schwarz", "schwarz": "Schwarz", "cyan": "Cyan", "magenta": "Magenta", "yellow": "Gelb", "gelb": "Gelb"}
+	kind := map[string]string{"toner": "Toner", "drum": "Trommel", "waste": "Resttonerbehälter", "fuser": "Fixiereinheit", "bypass": "Mehrzweckeinzug", "manual": "Mehrzweckeinzug"}
+	var c, k, number string
+	for _, word := range words {
+		if v, ok := colour[word]; ok {
+			c = v
+		} else if v, ok := kind[word]; ok {
+			k = v
+		} else if word == "tray" || word == "kassette" || word == "cassette" || word == "fach" {
+			k = "Fach"
+		} else if _, err := strconv.Atoi(word); err == nil {
+			number = word
+		} else {
+			return strings.Join(strings.Fields(strings.NewReplacer("_", " ", ".", " ").Replace(name)), " ")
+		}
+	}
+	label := strings.TrimSpace(strings.Join([]string{k, c, number}, " "))
+	if k == "Toner" && c != "" {
+		label = c
+		if number != "" {
+			label += " " + number
+		}
+	}
+	if label == "" {
+		return name
+	}
+	return strings.Join(strings.Fields(label), " ")
+}
+
+// printerActionTitle replaces the raw metric after "Name: " with its label.
+func printerActionTitle(title string) string {
+	if i := strings.LastIndex(title, ": "); i >= 0 {
+		return title[:i+2] + printerLabel(title[i+2:])
+	}
+	return title
 }
 
 // levelBar is a table-based bar; Outlook ignores div widths.
@@ -541,7 +582,7 @@ func printerCard(p mailPrinter, zone *time.Location) string {
 				color = "#f79009"
 			}
 			write(`<tr><td width="38%" style="`, cell, `padding-right:10px;">`, reportText(printerLabel(supply.Name)), `</td><td style="`, cell, `">`, levelBar(supply.Level, color), `</td>`,
-				`<td width="80" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;">`, reportText(formatLevel(supply.Level)), `</td></tr>`)
+				`<td width="100" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;">`, reportText(formatLevel(supply.Level)), `</td></tr>`)
 		}
 	}
 	if len(p.Trays) > 0 {
@@ -554,10 +595,10 @@ func printerCard(p mailPrinter, zone *time.Location) string {
 			case "low":
 				state, color = "niedrig", "#f79009"
 			case "unknown":
-				state, color = "Füllstand nicht gemeldet", "#8a94a3"
+				state, color = "nicht gemeldet", "#8a94a3"
 			}
 			write(`<tr><td width="38%" style="`, cell, `padding-right:10px;">`, reportText(printerLabel(tray.Name)), `</td><td style="`, cell, `">`, levelBar(tray.Level, color), `</td>`,
-				`<td width="80" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;color:`, color, `;">`, reportText(state), `</td></tr>`)
+				`<td width="100" align="right" style="`, cell, `padding-left:10px;white-space:nowrap;color:`, color, `;">`, reportText(state), `</td></tr>`)
 		}
 	}
 	if len(p.Supplies) == 0 && len(p.Trays) == 0 {

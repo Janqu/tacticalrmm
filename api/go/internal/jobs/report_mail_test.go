@@ -91,7 +91,7 @@ func TestReportMailPrinters(t *testing.T) {
 		`width="80%" style="background:#1f2328`, // black bar at 80 %
 		`width="55%" style="background:#0093d0`, // cyan colorant
 		`width="8%" style="background:#d92d20`,  // magenta below threshold: red
-		">unbekannt<", ">leer<", "Füllstand nicht gemeldet", "(veraltet)", "keine Messwerte", "Seitenzähler: 12345",
+		">unbekannt<", ">leer<", "nicht gemeldet", "(veraltet)", "keine Messwerte", "Seitenzähler: 12345",
 		">Kritisch<", ">nicht erreichbar<", ">Warnung<", ">OK<", "10.12.2026, 06:40 Uhr",
 	} {
 		if !strings.Contains(html, want) {
@@ -109,5 +109,20 @@ func TestReportMailPrinters(t *testing.T) {
 	old := `{"generated_at":"2026-12-10T05:50:00Z","summary":{},"devices":[{"device_id":1,"name":"A","site_id":1}],"topic":{"headers":["Drucker"],"rows":[["A"]],"metrics":[],"actions":[]}}`
 	if mail, err := RenderReportMail("D", ReportRenderConfig{Template: "printers", Sections: []string{"agents"}}, json.RawMessage(old), nil); err != nil || mail.Subject != "D" || !strings.Contains(mail.HTML, ">A<") {
 		t.Fatal(mail.Subject, err)
+	}
+}
+
+func TestPrinterLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"supply.magenta_toner": "Magenta", "black_toner": "Schwarz", "cyan toner": "Cyan", "waste": "Resttonerbehälter",
+		"drum_yellow": "Trommel Gelb", "tray_2": "Fach 2", "kassette_2": "Fach 2", "bypass": "Mehrzweckeinzug",
+		"Fach 3 A4": "Fach 3 A4", "custom.metric": "custom metric",
+	} {
+		if got := printerLabel(in); got != want {
+			t.Errorf("printerLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := printerActionTitle("Farbe: supply.magenta_toner"); got != "Farbe: Magenta" {
+		t.Errorf("printerActionTitle = %q", got)
 	}
 }
