@@ -45,7 +45,7 @@ func TestRoleWritesWithAllPermissionColumnsPostgres(t *testing.T) {
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
 	for _, file := range []string{"001_mesh_sync", "023_mdm", "030_usb_control", "045_mcp_permissions", "048_remote_permissions", "077_ticket_manager_role", "109_device_message_permission",
-		"051_service_desk", "055_service_desk_portal", "122_asset_notes", "123_asset_credentials"} {
+		"051_service_desk", "055_service_desk_portal", "122_asset_notes", "123_asset_credentials", "124_portal_tags"} {
 		sql, err := os.ReadFile("../../migrations/" + file + ".sql")
 		if err != nil {
 			t.Fatal(err)

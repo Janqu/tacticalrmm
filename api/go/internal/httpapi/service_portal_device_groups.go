@@ -17,7 +17,8 @@ import (
 )
 
 // Device groups: customer admins with the device_power flag switch every agent of
-// their client that carries a tag. Locked agents and servers are never switched.
+// their client that carries a portal-visible tag (see agent_portal_tags.go).
+// Locked agents and servers are never switched.
 
 const portalGroupPowerMax = 200
 
@@ -53,8 +54,9 @@ func (s *Server) portalDeviceGroups(c fiber.Ctx) error {
 		OfflineTime int64
 		Locked      bool
 	}
-	err := portalClientAgents(s.DB.WithContext(c.Context()), contact).Where("cardinality(g.tags) > 0").
-		Select("to_jsonb(g.tags) AS tags, g.last_seen, g.offline_time, " + portalPowerLockedSQL + " AS locked").Order("g.id").Find(&rows).Error
+	// Only tags staff marked as visible become groups (go_portal_tag); the rest stay internal.
+	err := portalClientAgents(s.DB.WithContext(c.Context()), contact).Where("EXISTS (SELECT 1 FROM unnest(g.tags) t WHERE " + portalTagVisibleSQL + ")").
+		Select("to_jsonb(ARRAY(SELECT t FROM unnest(g.tags) t WHERE " + portalTagVisibleSQL + ")) AS tags, g.last_seen, g.offline_time, " + portalPowerLockedSQL + " AS locked").Order("g.id").Find(&rows).Error
 	if err != nil {
 		return err
 	}
@@ -101,7 +103,7 @@ type portalGroupAgent struct {
 func portalGroupTargets(db *gorm.DB, contact serviceContact, tag, action string) (eligible []portalGroupAgent, total, locked, state int, err error) {
 	var agents []portalGroupAgent
 	// The portal never shows hostnames: devices are named after their inventory asset.
-	err = portalClientAgents(db, contact).Where("EXISTS (SELECT 1 FROM unnest(g.tags) t WHERE lower(t) = lower(?))", tag).
+	err = portalClientAgents(db, contact).Where("EXISTS (SELECT 1 FROM unnest(g.tags) t WHERE lower(t) = lower(?) AND "+portalTagVisibleSQL+")", tag).
 		Select("g.agent_id, g.hostname, COALESCE(g.public_ip,'') AS public_ip, g.site_id, g.wmi_detail, g.last_seen, g.offline_time, " + portalPowerLockedSQL + ` AS locked,
 		COALESCE((SELECT a.name FROM qdt_inventory_asset a WHERE a.agent_id=g.id AND a.site_id=g.site_id ORDER BY a.id LIMIT 1), '') AS name`).
 		Order("g.id").Find(&agents).Error

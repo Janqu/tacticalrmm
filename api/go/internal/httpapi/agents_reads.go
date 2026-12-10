@@ -29,6 +29,7 @@ func (s *Server) registerAgentReads(app *fiber.App) {
 	read := []string{fiber.MethodGet, fiber.MethodHead}
 	pk := ":pk<regex(^[0-9]+$)>"
 	app.Add(read, "/agents/", s.authenticate, s.agentList)
+	s.registerAgentTags(app)
 	app.Add(read, "/agents/v2/history/", s.authenticate, s.agentHistory(true))
 	app.Add(read, "/agents/v2/:agent_id/history/", s.authenticate, s.agentHistory(true))
 	app.Add(read, "/agents/history/", s.authenticate, s.agentHistory(false))

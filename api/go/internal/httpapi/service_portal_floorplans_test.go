@@ -79,7 +79,7 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql", "122_asset_notes.sql", "123_asset_credentials.sql"} {
+	for _, file := range []string{"051_service_desk.sql", "055_service_desk_portal.sql", "042_inventory_floorplans.sql", "043_inventory_placement_icon.sql", "044_inventory_racks.sql", "061_floorplan_backgrounds.sql", "101_documentation_audience.sql", "113_portal_floorplans.sql", "117_floorplan_panels.sql", "069_service_portal_registration.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "118_agent_tags.sql", "119_portal_device_power.sql", "120_toner_report.sql", "121_portal_power_lock.sql", "122_asset_notes.sql", "123_asset_credentials.sql", "124_portal_tags.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -327,6 +327,23 @@ func TestPortalFloorplansPostgres(t *testing.T) {
 	exec(`UPDATE agents_agent SET tags='{Buero,Empfang}' WHERE id=11`)
 	exec(`UPDATE agents_agent SET tags='{Buero}' WHERE id=12`)
 	var groups struct{ Results []portalDeviceGroup }
+	// Tags stay staff-internal until marked visible: nothing listed, nothing switchable.
+	if err := json.Unmarshal(call("GET", "device-groups/", "", admin, 200), &groups); err != nil || len(groups.Results) != 0 {
+		t.Fatalf("device groups without visible tags: %+v %v", groups, err)
+	}
+	// Hidden tags have no targets, which the power handler answers with 404 (direct call: the write limiter is tight).
+	if _, total, _, _, err := portalGroupTargets(tx, contacts[0], "Buero", "reboot"); err != nil || total != 0 {
+		t.Fatalf("hidden tag targets: %d %v", total, err)
+	}
+	exec(`INSERT INTO go_portal_tag(tag, visible) VALUES('buero', true), ('empfang', false)`)
+	if err := json.Unmarshal(call("GET", "device-groups/", "", admin, 200), &groups); err != nil || len(groups.Results) != 1 ||
+		groups.Results[0] != (portalDeviceGroup{Tag: "Buero", Total: 4, Online: 3, Locked: 2}) {
+		t.Fatalf("device groups with one visible tag: %+v %v", groups, err)
+	}
+	if _, total, _, _, err := portalGroupTargets(tx, contacts[0], "Empfang", "reboot"); err != nil || total != 0 {
+		t.Fatalf("hidden tag targets: %d %v", total, err)
+	}
+	exec(`UPDATE go_portal_tag SET visible=true WHERE tag='empfang'`)
 	if err := json.Unmarshal(call("GET", "device-groups/", "", admin, 200), &groups); err != nil || len(groups.Results) != 2 ||
 		groups.Results[0] != (portalDeviceGroup{Tag: "Buero", Total: 4, Online: 3, Locked: 2}) || groups.Results[1] != (portalDeviceGroup{Tag: "Empfang", Total: 1, Online: 1}) {
 		t.Fatalf("device groups: %+v %v", groups, err)

@@ -102,7 +102,7 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range append(migrations[1:], "../../migrations/118_agent_tags.sql", "../../migrations/121_portal_power_lock.sql") {
+	for _, file := range append(migrations[1:], "../../migrations/118_agent_tags.sql", "../../migrations/121_portal_power_lock.sql", "../../migrations/124_portal_tags.sql") {
 		sql, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
