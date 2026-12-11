@@ -318,6 +318,19 @@ func TestFloorplansPostgres(t *testing.T) {
 	call("GET", "/assets/?room=r1", "", "limited", 400)
 	call("PUT", path, body(p), "limited", 409)
 	p.ExpectedVersion = p.Version
+	// An access point may only link an asset of the plan's site.
+	var foreign struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(call("POST", "/assets/", `{"site":2,"name":"AP","inventory_number":"AP1"}`, "root", 201), &foreign); err != nil {
+		t.Fatal(err)
+	}
+	var linked inventoryFloorplan
+	if err := json.Unmarshal([]byte(body(p)), &linked); err != nil {
+		t.Fatal(err)
+	}
+	linked.Rooms[0].Fixtures = append(linked.Rooms[0].Fixtures, floorplanFixture{ID: "ap1", Kind: "access_point", X: 30, Y: 50, AssetID: foreign.ID, Radius: 150})
+	call("PUT", path, body(linked), "root", 400)
 	p.Name = "Edited"
 	// A pre-rack editor must not silently dismantle an occupied cabinet.
 	var legacy map[string]any
@@ -497,6 +510,43 @@ func TestFloorplanMetersPerUnit(t *testing.T) {
 		p := inventoryFloorplan{Site: 1, Name: "EG", Width: 1200, Height: 800, BackgroundOpacity: 1, SymbolScale: 1, MetersPerUnit: c.value}
 		if err := validateFloorplan(&p); (err == nil) != c.ok {
 			t.Fatalf("meters_per_unit %v: err=%v", c.value, err)
+		}
+	}
+}
+
+func TestFloorplanDoorsAndMarkers(t *testing.T) {
+	room := func(openings []floorplanOpening, fixtures ...floorplanFixture) inventoryFloorplan {
+		return inventoryFloorplan{Site: 1, Name: "EG", Width: 1200, Height: 800, BackgroundOpacity: 1, SymbolScale: 1,
+			Rooms: []floorplanRoom{{ID: "r1", Name: "Büro", X: 0, Y: 0, Width: 300, Height: 200, Openings: openings, Fixtures: fixtures}}}
+	}
+	p := room([]floorplanOpening{{ID: "d1", Kind: "door", WallIndex: 0, Offset: 0.1, Width: 80, Hinge: "end", Swing: "out"}, {ID: "d2", Kind: "door", WallIndex: 1, Offset: 0.1, Width: 80, Hinge: "left", Swing: "sideways"}, {ID: "w1", Kind: "window", WallIndex: 2, Offset: 0.1, Width: 80, Hinge: "end", Swing: "out"}})
+	if err := validateFloorplan(&p); err != nil {
+		t.Fatal(err)
+	}
+	if o := p.Rooms[0].Openings; o[0].Hinge != "end" || o[0].Swing != "out" || o[1].Hinge != "" || o[1].Swing != "" || o[2].Hinge != "" || o[2].Swing != "" {
+		t.Fatalf("door direction not normalized: %+v", o)
+	}
+	for name, c := range map[string]struct {
+		fixture floorplanFixture
+		ok      bool
+	}{
+		"smoke detector":     {floorplanFixture{ID: "f1", Kind: "smoke_detector", X: 50, Y: 50}, true},
+		"camera":             {floorplanFixture{ID: "f1", Kind: "camera", X: 50, Y: 50}, true},
+		"unknown kind":       {floorplanFixture{ID: "f1", Kind: "sprinkler", X: 50, Y: 50}, false},
+		"other needs label":  {floorplanFixture{ID: "f1", Kind: "other", Label: " ", X: 50, Y: 50}, false},
+		"other with label":   {floorplanFixture{ID: "f1", Kind: "other", Label: "Wasserhahn", X: 50, Y: 50}, true},
+		"access point":       {floorplanFixture{ID: "f1", Kind: "access_point", X: 50, Y: 50, AssetID: 7, Radius: 150, SSID: "Büro"}, true},
+		"radius too large":   {floorplanFixture{ID: "f1", Kind: "access_point", X: 50, Y: 50, Radius: 10001}, false},
+		"radius negative":    {floorplanFixture{ID: "f1", Kind: "access_point", X: 50, Y: 50, Radius: -1}, false},
+		"radius NaN":         {floorplanFixture{ID: "f1", Kind: "access_point", X: 50, Y: 50, Radius: math.NaN()}, false},
+		"asset on a socket":  {floorplanFixture{ID: "f1", Kind: "network_socket", X: 50, Y: 50, AssetID: 7}, false},
+		"radius on a marker": {floorplanFixture{ID: "f1", Kind: "smoke_detector", X: 50, Y: 50, Radius: 10}, false},
+		"marker with panel":  {floorplanFixture{ID: "f1", Kind: "fire_alarm", X: 50, Y: 50, PanelID: "pp"}, false},
+	} {
+		p := room(nil, c.fixture)
+		p.Panels = []floorplanPanel{{ID: "pp", Name: "PP-01", Kind: "patch", Ports: 24}}
+		if err := validateFloorplan(&p); (err == nil) != c.ok {
+			t.Fatalf("%s: err=%v", name, err)
 		}
 	}
 }

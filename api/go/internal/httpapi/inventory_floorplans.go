@@ -38,6 +38,10 @@ type floorplanFixture struct {
 	Y       float64 `json:"y"`
 	PanelID string  `json:"panel_id,omitempty"`
 	Port    int     `json:"port,omitempty"`
+	// Access points only: linked inventory asset, coverage radius in plan units, SSID.
+	AssetID int64   `json:"asset_id,omitempty"`
+	Radius  float64 `json:"radius,omitempty"`
+	SSID    string  `json:"ssid,omitempty"`
 }
 type floorplanPoint struct {
 	X float64 `json:"x"`
@@ -49,6 +53,9 @@ type floorplanOpening struct {
 	WallIndex int     `json:"wall_index"`
 	Offset    float64 `json:"offset"`
 	Width     float64 `json:"width"`
+	// Doors only: hinge "start"/"end" of the opening, swing "in"/"out" of the room.
+	Hinge string `json:"hinge,omitempty"`
+	Swing string `json:"swing,omitempty"`
 }
 type floorplanPlacement struct {
 	AssetID int64   `json:"asset_id" gorm:"primaryKey"`
@@ -373,8 +380,17 @@ func checkFloorplanEdit(tx *gorm.DB, old inventoryFloorplan, expected int64) err
 // race ownership validation; every asset must be in assets and on the plan's site.
 func lockFloorplanAssets(assets *gorm.DB, p inventoryFloorplan) error {
 	ids := make([]int64, 0, len(p.Placements))
+	seen := map[int64]bool{}
 	for _, placement := range p.Placements {
-		ids = append(ids, placement.AssetID)
+		ids, seen[placement.AssetID] = append(ids, placement.AssetID), true
+	}
+	// Access points may link an asset that is also placed; each ID is checked once.
+	for _, room := range p.Rooms {
+		for _, f := range room.Fixtures {
+			if f.AssetID != 0 && !seen[f.AssetID] {
+				ids, seen[f.AssetID] = append(ids, f.AssetID), true
+			}
+		}
 	}
 	if len(ids) == 0 {
 		return nil
