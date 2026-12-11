@@ -185,6 +185,15 @@ func (l *remoteLive) leave(viewer *remoteViewer) {
 	delete(l.viewers, viewer)
 }
 
+// capability reports a stream_caps flag of the agent's last ready message.
+func (l *remoteLive) capability(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	caps, _ := l.ready["stream_caps"].(fiber.Map)
+	flag, _ := caps[key].(bool)
+	return flag
+}
+
 func (l *remoteLive) controlState() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -194,7 +203,7 @@ func (l *remoteLive) controlState() string {
 // observe remembers ready for late viewers and fans pictures out to joined viewers.
 func (l *remoteLive) observe(frame fiber.Map) {
 	switch frame["action"] {
-	case "clipboard", "input_ack", "ui_tree", "ui_result":
+	case "clipboard", "input_ack", "ui_tree", "ui_result", "display_modes":
 		return // answers belong to whoever asked
 	}
 	l.mu.Lock()

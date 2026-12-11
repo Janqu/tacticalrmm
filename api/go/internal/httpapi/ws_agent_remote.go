@@ -669,6 +669,44 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			// only switches monitors); nothing is sent, so nothing is audited.
 			w.send(fiber.Map{"action": "error", "code": "resolution_unsupported", "message": "Der Agent kann die Bildschirmauflösung noch nicht ändern; bitte den Agent aktualisieren."})
 			continue
+		case "display_modes", "display_mode":
+			// Only the controlling browser of its own session; viewers who joined never change the device.
+			if !started || joined != nil {
+				continue
+			}
+			if !live.capability("display_modes") {
+				w.send(fiber.Map{"action": "error", "code": "resolution_unsupported", "message": "Der Agent kann die Bildschirmauflösung noch nicht ändern; bitte den Agent aktualisieren."})
+				continue
+			}
+			payload["op"] = "list"
+			if action == "display_mode" {
+				details := map[string]any{"op": "restore"}
+				if string(content["restore"]) == "true" {
+					payload["op"] = "restore"
+				} else {
+					width, wok := remoteInteger(content["width"], 640, 7680)
+					height, hok := remoteInteger(content["height"], 480, 4320)
+					if !wok || !hok {
+						w.send(fiber.Map{"action": "error", "code": "invalid_resolution", "message": "Ungültige Auflösung."})
+						continue
+					}
+					payload["op"], payload["width"], payload["height"] = "set", strconv.FormatInt(width, 10), strconv.FormatInt(height, 10)
+					details = map[string]any{"op": "set", "width": width, "height": height}
+				}
+				switch live.controlState() {
+				case remoteControlHuman:
+				case remoteControlAI:
+					w.send(remoteControlError(errRemoteControlAI))
+					continue
+				default:
+					w.send(remoteControlError(errRemoteControlPaused))
+					continue
+				}
+				if !s.recordRemoteAction(ctx, session, "display_mode", details) {
+					return
+				}
+			}
+			fn = "remote_session_display_mode"
 		case "ack":
 			if !started || !ackNegotiated || joined != nil {
 				continue
@@ -797,7 +835,7 @@ func (s *Server) recordRemoteStart(ctx context.Context, session remoteSession) b
 
 func remoteActionPermission(action string) string {
 	switch action {
-	case "input", "shortcut", "resolution":
+	case "input", "shortcut", "resolution", "display_modes", "display_mode":
 		return "can_remote_input"
 	case "clipboard":
 		return "can_remote_clipboard"

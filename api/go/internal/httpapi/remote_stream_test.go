@@ -21,6 +21,10 @@ func TestValidRemoteStreamFrames(t *testing.T) {
 	for i := range manyTiles {
 		manyTiles[i] = tile(0, 0, 1, 1, "YQ==")
 	}
+	manyModes := make([]any, remoteMaxDisplayModes+1)
+	for i := range manyModes {
+		manyModes[i] = map[string]any{"w": int64(640 + i), "h": int64(480)}
+	}
 	cases := []struct {
 		name  string
 		frame map[string]any
@@ -51,6 +55,17 @@ func TestValidRemoteStreamFrames(t *testing.T) {
 		{"ui tree", map[string]any{"action": "ui_tree", "id": "u1", "nodes": []any{node}}, true},
 		{"ui tree control char", map[string]any{"action": "ui_tree", "id": "u1", "nodes": []any{map[string]any{"eid": "e1", "role": "button", "name": "O\x07K", "rect": node["rect"], "enabled": true, "focused": false, "children": []any{}}}}, false},
 		{"ui tree long name", map[string]any{"action": "ui_tree", "id": "u1", "nodes": []any{map[string]any{"eid": "e1", "role": "button", "name": strings.Repeat("x", remoteMaxUIText+1), "rect": node["rect"], "enabled": true, "focused": false, "children": []any{}}}}, false},
+		{"ready caps display modes", map[string]any{"action": "ready", "stream_caps": map[string]any{"display_modes": true}}, true},
+		{"display modes", map[string]any{"action": "display_modes", "op": "set", "ok": true, "monitor_id": int64(0), "modes": []any{map[string]any{"w": int64(1920), "h": int64(1080)}}, "current": map[string]any{"w": int64(1920), "h": int64(1080)}, "restorable": true}, true},
+		{"display modes error", map[string]any{"action": "display_modes", "op": "list", "ok": false, "error": "monitor_required", "monitor_id": int64(-1), "modes": []any{}}, true},
+		{"display modes no current", map[string]any{"action": "display_modes", "op": "list", "ok": true, "monitor_id": int64(0), "modes": []any{}}, false},
+		{"display modes tiny", map[string]any{"action": "display_modes", "op": "list", "ok": true, "monitor_id": int64(0), "modes": []any{map[string]any{"w": int64(320), "h": int64(200)}}, "current": map[string]any{"w": int64(1920), "h": int64(1080)}}, false},
+		{"display modes duplicate", map[string]any{"action": "display_modes", "op": "list", "ok": true, "monitor_id": int64(0), "modes": []any{map[string]any{"w": int64(1920), "h": int64(1080)}, map[string]any{"w": int64(1920), "h": int64(1080)}}, "current": map[string]any{"w": int64(1920), "h": int64(1080)}}, false},
+		{"display modes too many", map[string]any{"action": "display_modes", "op": "list", "ok": true, "monitor_id": int64(0), "modes": manyModes, "current": map[string]any{"w": int64(1920), "h": int64(1080)}}, false},
+		{"display modes op", map[string]any{"action": "display_modes", "op": "apply", "ok": true, "monitor_id": int64(0), "modes": []any{}, "current": map[string]any{"w": int64(1920), "h": int64(1080)}}, false},
+		{"display modes error text", map[string]any{"action": "display_modes", "op": "set", "ok": false, "error": "Bad <b>", "monitor_id": int64(0), "modes": []any{}}, false},
+		{"display modes silent failure", map[string]any{"action": "display_modes", "op": "set", "ok": false, "monitor_id": int64(0), "modes": []any{}}, false},
+		{"display modes ok with error", map[string]any{"action": "display_modes", "op": "set", "ok": true, "error": "change_failed", "monitor_id": int64(0), "modes": []any{}, "current": map[string]any{"w": int64(1920), "h": int64(1080)}}, false},
 		{"ui result windows", map[string]any{"action": "ui_result", "id": "u2", "op": "windows", "windows": []any{window}}, true},
 		{"ui result act", map[string]any{"action": "ui_result", "id": "u3", "op": "act", "ok": false, "error": "not found"}, true},
 		{"ui result op", map[string]any{"action": "ui_result", "id": "u3", "op": "shell"}, false},

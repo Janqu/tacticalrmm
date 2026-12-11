@@ -14,19 +14,32 @@ import (
 // UI-Automation. Alles ist optional; ältere Agents senden weiter nur "frame".
 
 const (
-	remoteMaxImageEdge   = 16384
-	remoteMaxTiles       = 64
-	remoteMaxCursorShape = 128 << 10
-	remoteMaxUINodes     = 500
-	remoteMaxUIWindows   = 256
-	remoteMaxUIText      = 512
+	remoteMaxImageEdge    = 16384
+	remoteMaxTiles        = 64
+	remoteMaxCursorShape  = 128 << 10
+	remoteMaxUINodes      = 500
+	remoteMaxUIWindows    = 256
+	remoteMaxUIText       = 512
+	remoteMaxDisplayModes = 64
 )
 
 var (
 	remoteVideoCodec = regexp.MustCompile(`^avc1\.[0-9A-Fa-f]{6}$`)
 	remoteTokenID    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	remoteElementID  = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+	remoteErrorCode  = regexp.MustCompile(`^[a-z_]{1,64}$`)
 )
+
+// remoteDisplayMode prüft eine Geräteauflösung {w, h}: 640..7680 × 480..4320.
+func remoteDisplayMode(value any) (fiber.Map, bool) {
+	mode, ok := value.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	w, wok := remoteNumber(mode["w"], 640, 7680)
+	h, hok := remoteNumber(mode["h"], 480, 4320)
+	return fiber.Map{"w": w, "h": h}, wok && hok
+}
 
 func remoteSeq(value any) (uint64, bool) {
 	switch v := value.(type) {
@@ -87,7 +100,7 @@ func remoteStreamCaps(value any) (fiber.Map, bool) {
 		return nil, false
 	}
 	out := fiber.Map{}
-	for _, key := range []string{"ack", "tiles", "h264", "cursor", "input_ack", "ui_tree"} {
+	for _, key := range []string{"ack", "tiles", "h264", "cursor", "input_ack", "ui_tree", "display_modes"} {
 		if raw, exists := input[key]; exists {
 			flag, ok := raw.(bool)
 			if !ok {
@@ -189,6 +202,51 @@ func validRemoteStreamFrame(action string, input map[string]any, out fiber.Map) 
 			return false
 		}
 		out["id"], out["ok"] = id, ok
+	case "display_modes":
+		op, _ := input["op"].(string)
+		ok, okok := input["ok"].(bool)
+		monitor, mok := remoteNumber(input["monitor_id"], -1, 15)
+		items, iok := input["modes"].([]any)
+		if (op != "list" && op != "set" && op != "restore") || !okok || !mok || !iok || len(items) > remoteMaxDisplayModes {
+			return false
+		}
+		modes, seen := make([]fiber.Map, 0, len(items)), map[[2]int64]bool{}
+		for _, item := range items {
+			mode, valid := remoteDisplayMode(item)
+			if !valid {
+				return false
+			}
+			key := [2]int64{mode["w"].(int64), mode["h"].(int64)}
+			if seen[key] {
+				return false
+			}
+			seen[key] = true
+			modes = append(modes, mode)
+		}
+		out["op"], out["ok"], out["monitor_id"], out["modes"], out["restorable"] = op, ok, monitor, modes, false
+		if raw, exists := input["restorable"]; exists {
+			restorable, valid := raw.(bool)
+			if !valid {
+				return false
+			}
+			out["restorable"] = restorable
+		}
+		if raw, exists := input["current"]; exists {
+			current, valid := remoteDisplayMode(raw)
+			if !valid {
+				return false
+			}
+			out["current"] = current
+		} else if ok {
+			return false
+		}
+		code, hasCode := input["error"].(string)
+		if _, exists := input["error"]; exists && (!hasCode || ok || !remoteErrorCode.MatchString(code)) || !ok && !hasCode {
+			return false
+		}
+		if hasCode {
+			out["error"] = code
+		}
 	case "ui_tree":
 		id, iok := input["id"].(string)
 		items, nok := input["nodes"].([]any)
