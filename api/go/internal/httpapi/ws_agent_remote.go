@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -151,7 +152,7 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 		username := p.User.Username
 		canInput, canClipboard := p.Can("can_remote_input"), p.Can("can_remote_clipboard")
 		s.remoteSession(w, remoteSession{
-			agentID: id, sessionID: ticket.ID, requester: username,
+			agentID: id, sessionID: ticket.ID, requester: username, userID: p.User.ID,
 			consent: func(ctx context.Context) (remoteConsent, error) { return s.remoteConsentFor(ctx, id) },
 			authorize: func(permission string) bool {
 				return permission == "can_remote_input" && canInput || permission == "can_remote_clipboard" && canClipboard
@@ -249,6 +250,7 @@ type remoteSession struct {
 	authorize          func(string) bool
 	consent            func(context.Context) (remoteConsent, error)
 	requester          string
+	userID             int64
 	revalidateEvery    time.Duration
 }
 
@@ -308,8 +310,17 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	}
 	defer stream.Close()
 
+	live := newRemoteLive(session.agentID, session.sessionID, session.userID, false, func(fn string, payload map[string]string) error {
+		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
+		defer pcancel()
+		return stream.Publish(pctx, session.agentID, map[string]any{"func": fn, "payload": payload})
+	})
+	var joined *remoteLive // set when this browser watches another session
 	var stopOnce sync.Once
 	stop := func() {
+		if joined != nil {
+			return // a viewer leaving must not end the shared session
+		}
 		stopOnce.Do(func() {
 			pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer pcancel()
@@ -322,7 +333,8 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	// Vor bestätigter Einwilligung verlässt nichts vom Agent den Server.
 	released := make(chan struct{})
 	release := sync.OnceFunc(func() { close(released) })
-	var clipboardPull atomic.Bool
+	var clipboardPull, binaryMode atomic.Bool
+	var lastPicture atomic.Uint64
 	err = stream.Subscribe(session.agentID+".remote."+session.sessionID, func(value any) {
 		frame, ok := validRemoteAgentFrame(value)
 		if !ok {
@@ -342,9 +354,15 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		if frame["code"] == "consent_session_changed" {
 			endReason.Store("consent_session_changed")
 		}
-		if w.send(frame) != nil || frame["action"] == "end" {
+		switch frame["action"] {
+		case "frame", "tiles", "video":
+			seq, _ := remoteSeq(frame["seq"])
+			lastPicture.Store(seq)
+		}
+		if w.sendRemote(frame, binaryMode.Load()) != nil || frame["action"] == "end" {
 			w.ws.Close()
 		}
+		live.observe(frame)
 	})
 	if err != nil {
 		w.send(fiber.Map{"action": "error", "code": "transport_unavailable", "message": "Remote control transport is unavailable."})
@@ -354,6 +372,14 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	policy := remoteConsent{Mode: "off"}
 	var pingPending atomic.Bool
 	selectableSessions := map[int64]bool{}
+	ackNegotiated, lastAck, lastAckAt := false, uint64(0), time.Time{}
+	defer func() {
+		if joined != nil {
+			return
+		}
+		_ = live.releaseHeld()
+		s.unregisterRemoteLive(live)
+	}()
 	for {
 		content, ok, err := w.receive()
 		if err != nil || !ok {
@@ -423,6 +449,32 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			if started {
 				continue
 			}
+			v2, valid := remoteStartOptions(content)
+			if !valid {
+				w.send(fiber.Map{"action": "error", "code": "invalid_stream", "message": "Invalid remote stream options."})
+				continue
+			}
+			binaryMode.Store(v2.binary)
+			if raw, exists := content["join_session_id"]; exists {
+				target := s.remoteLiveSession(jsonString(raw))
+				if target == nil || target.agentID != session.agentID || target.sessionID == session.sessionID || !target.joinAllowed(session.userID) {
+					w.send(fiber.Map{"action": "error", "code": "join_unavailable", "message": "The remote session cannot be joined."})
+					continue
+				}
+				if !s.recordRemoteAction(ctx, session, "session_joined", map[string]any{"joined_session_id": target.sessionID}) {
+					return
+				}
+				viewer := &remoteViewer{w: w, binary: v2.binary, userID: session.userID, username: session.requester}
+				ready, state := target.join(viewer)
+				defer target.leave(viewer)
+				joined, started = target, true
+				if ready != nil {
+					w.send(ready)
+				}
+				w.send(fiber.Map{"action": "control_state", "state": state, "actor": remoteControlActor(target), "by": ""})
+				target.keyframe(time.Now())
+				continue
+			}
 			if raw, exists := content["desktop_mode"]; exists {
 				mode := jsonString(raw)
 				if !validRemoteDesktopMode(mode) {
@@ -468,7 +520,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				payload["windows_session_id"] = strconv.FormatInt(selected, 10)
 			}
 			var permitted bool
-			if policy, permitted = s.checkRemoteConsent(ctx, w, session); !permitted {
+			if policy, permitted = s.checkRemoteConsent(ctx, w.send, session); !permitted {
 				return
 			}
 			if policy.Mode == "off" {
@@ -485,6 +537,17 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			payload["height"] = strconv.FormatInt(height, 10)
 			payload["dpr"] = strconv.FormatFloat(dpr, 'f', -1, 64)
 			payload["displays"] = strconv.FormatInt(displays, 10)
+			if v2.stream != "" {
+				payload["stream"] = v2.stream
+			}
+			if v2.ackSet {
+				payload["ack"] = "0"
+				if v2.ack {
+					payload["ack"] = "1"
+				}
+			}
+			ackNegotiated = v2.ack
+			live.consent = policy.Mode
 		case "input":
 			if !started || len(content["event"]) == 0 || len(content["event"]) > remoteMaxInputBytes || jsonType(content["event"]) != "dict" {
 				continue
@@ -493,13 +556,28 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			if json.Unmarshal(content["event"], &event) != nil || len(event) == 0 {
 				continue
 			}
+			if raw, exists := event["id"]; exists {
+				if id, ok := raw.(string); !ok || !remoteTokenID.MatchString(id) {
+					continue
+				}
+			}
+			if joined != nil {
+				if err := joined.input(remoteControlHuman, event); err != nil {
+					w.send(remoteControlError(err))
+				}
+				continue
+			}
+			if err := live.admit(remoteControlHuman, event); err != nil {
+				w.send(remoteControlError(err))
+				continue
+			}
 			encoded, err := json.Marshal(event)
 			if err != nil {
 				continue
 			}
 			fn, payload["event"] = "remote_session_input", string(encoded)
 		case "resize", "quality":
-			if !started {
+			if !started || joined != nil {
 				continue
 			}
 			width, height, dpr, valid := remoteDisplay(content)
@@ -518,7 +596,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			payload["height"] = strconv.FormatInt(height, 10)
 			payload["dpr"] = strconv.FormatFloat(dpr, 'f', -1, 64)
 		case "display":
-			if !started {
+			if !started || joined != nil {
 				continue
 			}
 			monitorID, valid := remoteInteger(content["monitor_id"], -1, 15)
@@ -528,7 +606,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			fn = "remote_session_display"
 			payload["monitor_id"] = strconv.FormatInt(monitorID, 10)
 		case "shortcut":
-			if !started {
+			if !started || joined != nil {
 				continue
 			}
 			name := jsonString(content["name"])
@@ -548,7 +626,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			fn = "remote_session_shortcut"
 			payload["name"] = name
 		case "clipboard":
-			if !started {
+			if !started || joined != nil {
 				continue
 			}
 			operation := jsonString(content["operation"])
@@ -577,8 +655,55 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			default:
 				continue
 			}
+		case "ack":
+			if !started || !ackNegotiated || joined != nil {
+				continue
+			}
+			seq, valid := remoteInteger(content["seq"], 0, 1<<53)
+			now := time.Now()
+			// Acks must move forward, name a picture already sent, and stay under 100/s.
+			if !valid || uint64(seq) <= lastAck || uint64(seq) > lastPicture.Load() || now.Sub(lastAckAt) < 10*time.Millisecond {
+				continue
+			}
+			lastAck, lastAckAt = uint64(seq), now
+			fn, payload["seq"] = "remote_session_ack", strconv.FormatInt(seq, 10)
+		case "keyframe":
+			if !started {
+				continue
+			}
+			target := live
+			if joined != nil {
+				target = joined
+			}
+			target.keyframe(time.Now())
+			continue
+		case "control":
+			if !started {
+				continue
+			}
+			target := live
+			if joined != nil {
+				target = joined
+			}
+			state := jsonString(content["state"])
+			if state != "pause" && state != "resume" && state != "takeover" && state != "return" {
+				continue
+			}
+			// Pausing is a safety stop for every viewer; handing control on needs input rights.
+			if state != "pause" && session.authorize != nil && !session.authorize("can_remote_input") {
+				w.send(fiber.Map{"action": "error", "code": "permission_denied", "message": "Your role does not allow this remote action."})
+				continue
+			}
+			if !s.recordRemoteAction(ctx, session, "control_"+state, map[string]any{"session_id": target.sessionID}) {
+				return
+			}
+			target.control(state, "user", session.requester)
+			continue
 		case "stop":
 			endReason.Store("user_stopped")
+			if joined == nil {
+				_ = live.releaseHeld()
+			}
 			stop()
 			return
 		default:
@@ -628,6 +753,8 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				continue
 			}
 			started = true
+			live.join(&remoteViewer{w: w, binary: binaryMode.Load(), owner: true, userID: session.userID, username: session.requester})
+			s.registerRemoteLive(live)
 			continue
 		}
 		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
@@ -787,6 +914,13 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 		if exists {
 			out["monitors"], out["selected_monitor"] = monitors, selected
 		}
+		if raw, exists := input["stream_caps"]; exists {
+			caps, valid := remoteStreamCaps(raw)
+			if !valid {
+				return nil, false
+			}
+			out["stream_caps"] = caps
+		}
 		return out, true
 	case "frame":
 		mime, mok := input["mime"].(string)
@@ -807,6 +941,15 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 			out["seq"] = uint64(seq)
 		} else {
 			return nil, false
+		}
+		for _, key := range []string{"w", "h"} {
+			if raw, exists := input[key]; exists {
+				size, valid := remoteNumber(raw, 1, remoteMaxImageEdge)
+				if !valid {
+					return nil, false
+				}
+				out[key] = size
+			}
 		}
 	case "status":
 		state, ok := boundedRemoteText(input["state"])
@@ -843,7 +986,9 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 			out["reason"] = text
 		}
 	default:
-		return nil, false
+		if !validRemoteStreamFrame(action, input, out) {
+			return nil, false
+		}
 	}
 	return out, true
 }
@@ -971,4 +1116,45 @@ func remoteStartFailure(reply any, sessionID string) fiber.Map {
 		}
 	}
 	return fiber.Map{"action": "error", "code": code, "message": message}
+}
+
+type remoteStartV2 struct {
+	stream      string
+	ack, ackSet bool
+	binary      bool
+}
+
+// remoteStartOptions reads the optional stream v2 fields of a start request.
+func remoteStartOptions(content map[string]json.RawMessage) (remoteStartV2, bool) {
+	var out remoteStartV2
+	if raw, exists := content["stream"]; exists {
+		out.stream = jsonString(raw)
+		if out.stream != "jpeg" && out.stream != "tiles" && out.stream != "h264" {
+			return out, false
+		}
+	}
+	if raw, exists := content["ack"]; exists {
+		if json.Unmarshal(raw, &out.ack) != nil {
+			return out, false
+		}
+		out.ackSet = true
+	}
+	if raw, exists := content["binary"]; exists && json.Unmarshal(raw, &out.binary) != nil {
+		return out, false
+	}
+	return out, true
+}
+
+func remoteControlActor(live *remoteLive) string {
+	if live.ai {
+		return "mcp"
+	}
+	return "user"
+}
+
+func remoteControlError(err error) fiber.Map {
+	if errors.Is(err, errRemoteControlAI) {
+		return fiber.Map{"action": "error", "code": "control_ai_active", "message": "Der QDT-Assistent steuert gerade; zuerst übernehmen."}
+	}
+	return fiber.Map{"action": "error", "code": "control_paused", "message": "Die Steuerung ist pausiert."}
 }

@@ -199,7 +199,7 @@ func remoteConsentGranted(result string) string {
 }
 
 // checkRemoteConsent liest die Einstellung für diesen Start und verweigert Agents ohne Abfrage (fail-closed).
-func (s *Server) checkRemoteConsent(ctx context.Context, w *wsConn, session remoteSession) (remoteConsent, bool) {
+func (s *Server) checkRemoteConsent(ctx context.Context, send func(any) error, session remoteSession) (remoteConsent, bool) {
 	off := remoteConsent{Mode: "off"}
 	if session.consent == nil {
 		return off, true
@@ -207,7 +207,7 @@ func (s *Server) checkRemoteConsent(ctx context.Context, w *wsConn, session remo
 	policy, err := session.consent(ctx)
 	if err != nil {
 		s.Logger.Error("remote consent lookup failed", "error_type", fmt.Sprintf("%T", err))
-		w.send(fiber.Map{"action": "error", "code": "consent_unavailable", "message": "Die Einwilligungseinstellung konnte nicht gelesen werden; die Fernwartung wird nicht gestartet."})
+		send(fiber.Map{"action": "error", "code": "consent_unavailable", "message": "Die Einwilligungseinstellung konnte nicht gelesen werden; die Fernwartung wird nicht gestartet."})
 		return off, false
 	}
 	if policy.Mode == "off" {
@@ -218,12 +218,12 @@ func (s *Server) checkRemoteConsent(ctx context.Context, w *wsConn, session remo
 	// "health" kennt auch der älteste Agent; ein unbekannter RPC bliebe dort ohne Antwort.
 	health, err := s.NATS.Request(check, session.agentID, map[string]any{"func": "health"}, 5*time.Second)
 	if err != nil {
-		w.send(fiber.Map{"action": "error", "code": "start_unavailable", "message": "Der Agent antwortet nicht; ohne Einwilligungsabfrage wird die Fernwartung nicht gestartet."})
+		send(fiber.Map{"action": "error", "code": "start_unavailable", "message": "Der Agent antwortet nicht; ohne Einwilligungsabfrage wird die Fernwartung nicht gestartet."})
 		return policy, false
 	}
 	if !remoteConsentSupported(health) {
 		s.recordRemoteAction(ctx, session, "consent_unsupported", nil)
-		w.send(remoteConsentFailure("unsupported"))
+		send(remoteConsentFailure("unsupported"))
 		return policy, false
 	}
 	return policy, true
