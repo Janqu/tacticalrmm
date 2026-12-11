@@ -39,6 +39,8 @@ type remoteViewer struct {
 type remoteLive struct {
 	agentID, sessionID string
 	ownerID            int64
+	ownerName          string
+	started            time.Time
 	ai                 bool
 	consent            string
 	// send publishes a NATS func to the agent over the owner's stream.
@@ -57,7 +59,7 @@ func newRemoteLive(agentID, sessionID string, ownerID int64, ai bool, send func(
 	if ai {
 		state = remoteControlAI
 	}
-	return &remoteLive{agentID: agentID, sessionID: sessionID, ownerID: ownerID, ai: ai, consent: "off", send: send, state: state, viewers: map[*remoteViewer]struct{}{}}
+	return &remoteLive{agentID: agentID, sessionID: sessionID, ownerID: ownerID, started: time.Now(), ai: ai, consent: "off", send: send, state: state, viewers: map[*remoteViewer]struct{}{}}
 }
 
 // remoteHeld tracks keys and buttons pressed through this backend.
@@ -139,6 +141,35 @@ func (l *remoteLive) joinAllowed(userID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return (l.consent == "off" || userID == l.ownerID) && len(l.viewers) < remoteMaxViewers
+}
+
+// remoteLiveSessions lists the sessions on agentID that userID could join.
+func (s *Server) remoteLiveSessions(agentID string, userID int64) []fiber.Map {
+	state := s.state()
+	state.remoteMu.Lock()
+	sessions := make([]*remoteLive, 0, len(state.live))
+	for _, live := range state.live {
+		if live.agentID == agentID {
+			sessions = append(sessions, live)
+		}
+	}
+	state.remoteMu.Unlock()
+	out := []fiber.Map{}
+	for _, live := range sessions {
+		live.mu.Lock()
+		viewers := 0
+		for viewer := range live.viewers {
+			if !viewer.owner {
+				viewers++
+			}
+		}
+		if live.consent == "off" || userID == live.ownerID {
+			out = append(out, fiber.Map{"session_id": live.sessionID, "actor": remoteControlActor(live), "state": live.state,
+				"started_by": live.ownerName, "started_at": live.started.UTC().Format(time.RFC3339), "viewers": viewers})
+		}
+		live.mu.Unlock()
+	}
+	return out
 }
 
 func (l *remoteLive) join(viewer *remoteViewer) (fiber.Map, string) {

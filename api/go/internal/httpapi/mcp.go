@@ -290,6 +290,9 @@ func mcpAPI(ctx context.Context, api http.Handler, key, method, path string, que
 	} else if body, err = json.Marshal(data); err != nil {
 		return nil, err
 	}
+	if result, forwarded, err := mcpRemoteForward(ctx, key, path, body); forwarded {
+		return result, err
+	}
 	u, err := url.Parse("http://localhost" + path)
 	if err != nil {
 		return nil, err

@@ -1,13 +1,20 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
+	"io"
+	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,7 +219,7 @@ func (s *Server) mcpRemoteOpen(ctx context.Context, p *accounts.Principal, agent
 		defer pcancel()
 		return stream.Publish(pctx, agentID, map[string]any{"func": fn, "payload": payload})
 	})
-	live.consent = policy.Mode
+	live.consent, live.ownerName = policy.Mode, p.User.Username
 	session := newMCPRemoteSession(id, agentID, hostname, mode, p.User.ID, p.User.Username, live, time.Now)
 	session.audit = auditor
 	var stopOnce sync.Once
@@ -643,4 +650,96 @@ func mcpRemoteResult(value any) *mcp.CallToolResult {
 		return mcpFailure("Could not encode tool result")
 	}
 	return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: string(raw)}}, content...)}
+}
+
+// Remote-desktop process: it owns every live session, so the MCP process forwards the
+// bridge calls here (QDT_REMOTE_DESKTOP_URL) with a shared secret plus the user's credential.
+
+const (
+	remoteInternalTokenHeader = "X-Qdt-Remote-Internal-Token"
+	remoteMCPCredentialHeader = "X-Qdt-Mcp-Credential"
+	remoteBridgeMaxResponse   = 16 << 20 // a 2048 px JPEG in base64 stays far below
+)
+
+// Read-only remote tools; the catalog test keeps this in step with mcp_tools.json.
+var mcpRemoteReadOnly = map[string]bool{"remote_list_sessions": true, "remote_screenshot": true, "remote_wait": true, "remote_ui_tree": true}
+
+// remoteInternalToken hides the bridge (404) unless the shared secret matches.
+func remoteInternalToken(c fiber.Ctx) error {
+	want := os.Getenv("QDT_REMOTE_INTERNAL_TOKEN")
+	got := c.Get(remoteInternalTokenHeader)
+	if len(want) < 32 || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		return fiber.ErrNotFound
+	}
+	return c.Next()
+}
+
+// mcpBridgeAuthenticate authenticates the forwarded MCP credential (API key or OAuth bearer).
+func (s *Server) mcpBridgeAuthenticate(c fiber.Ctx) error {
+	p, err := s.authenticateMCPCredential(c.Context(), c.Get(remoteMCPCredentialHeader))
+	if err != nil {
+		return fiber.ErrUnauthorized
+	}
+	if !mcpRoleAllows(p, mcpRemoteReadOnly[c.Params("tool")]) {
+		return errForbidden()
+	}
+	c.Locals("principal", p)
+	return c.Next()
+}
+
+func (s *Server) registerRemoteDesktopBridge(app *fiber.App) {
+	app.Post("/remote-control/ai/:tool/", remoteInternalToken, s.mcpBridgeAuthenticate, require("can_use_mesh"), s.mcpRemoteCall)
+	app.Get("/agents/:agent_id/remote-control/session/live/", s.tokenAuthentication, require("can_use_mesh"), s.listRemoteLiveSessions)
+}
+
+func (s *Server) listRemoteLiveSessions(c fiber.Ctx) error {
+	id, _, err := s.commandAgent(c)
+	if err != nil {
+		return err
+	}
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(s.remoteLiveSessions(id, principal(c).User.ID))
+}
+
+var remoteBridgeClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// mcpRemoteForward sends a bridge call to the remote-desktop service; ok=false keeps it in-process.
+func mcpRemoteForward(ctx context.Context, key, path string, body []byte) (any, bool, error) {
+	base := strings.TrimRight(os.Getenv("QDT_REMOTE_DESKTOP_URL"), "/")
+	if base == "" || !strings.HasPrefix(path, "/remote-control/ai/") {
+		return nil, false, nil
+	}
+	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, true, fmt.Errorf("Remote desktop service is misconfigured")
+	}
+	timeout := 60 * time.Second
+	if path == "/remote-control/ai/remote_open/" {
+		timeout = 190 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, true, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(remoteInternalTokenHeader, os.Getenv("QDT_REMOTE_INTERNAL_TOKEN"))
+	req.Header.Set(remoteMCPCredentialHeader, key)
+	res, err := remoteBridgeClient.Do(req)
+	if err != nil {
+		return nil, true, fmt.Errorf("Remote desktop service is unavailable")
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, remoteBridgeMaxResponse+1))
+	if err != nil || len(data) > remoteBridgeMaxResponse {
+		return nil, true, fmt.Errorf("Invalid remote desktop response")
+	}
+	if res.StatusCode >= 400 {
+		return nil, true, fmt.Errorf("API POST %s returned %d", path, res.StatusCode)
+	}
+	var result any
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, true, fmt.Errorf("Invalid remote desktop response")
+	}
+	return result, true, nil
 }

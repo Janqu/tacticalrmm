@@ -316,6 +316,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		defer pcancel()
 		return stream.Publish(pctx, session.agentID, map[string]any{"func": fn, "payload": payload})
 	})
+	live.ownerName = session.requester
 	var joined *remoteLive // set when this browser watches another session
 	var stopOnce sync.Once
 	stop := func() {

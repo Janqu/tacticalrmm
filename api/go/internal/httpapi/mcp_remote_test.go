@@ -592,7 +592,7 @@ func TestMCPRemoteCatalogAndResult(t *testing.T) {
 	if err := json.Unmarshal(mcpCatalogJSON, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	readOnly := map[string]bool{"remote_list_sessions": true, "remote_screenshot": true, "remote_wait": true, "remote_ui_tree": true}
+	readOnly := mcpRemoteReadOnly
 	found := 0
 	for _, def := range catalog {
 		if !mcpRemoteTools[def.Name] {
