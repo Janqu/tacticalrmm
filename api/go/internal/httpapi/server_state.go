@@ -11,6 +11,7 @@ type serverState struct {
 	remoteMu     sync.Mutex
 	remote       map[string]remoteSessionTicket
 	live         map[string]*remoteLive // guarded by remoteMu
+	mcpRemote    *mcpRemoteManager      // guarded by remoteMu
 	downloadsMu  sync.Mutex
 	downloads    map[string]fileDownloadTicket
 	proxyMu      sync.Mutex

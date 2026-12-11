@@ -235,6 +235,9 @@ func newMCPHandler(api http.Handler, authorize func(context.Context, string, str
 				if err != nil {
 					return mcpFailure(err.Error()), nil
 				}
+				if mcpRemoteTools[definition.Name] {
+					return mcpRemoteResult(value), nil
+				}
 				if definition.Name == "take_screenshot" {
 					image, ok := value.(map[string]any)
 					if !ok || image["mime_type"] != "image/jpeg" {

@@ -61,6 +61,9 @@ func mcpRows(value any) []map[string]any {
 }
 
 func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error) {
+	if mcpRemoteTools[name] {
+		return call("POST", "/remote-control/ai/"+name+"/", nil, a)
+	}
 	if mcpArticleMediaTools[name] {
 		return executeMCPArticleMedia(name, a, call)
 	}
