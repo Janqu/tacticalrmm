@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -243,11 +244,13 @@ func newMCPHandler(api http.Handler, authorize func(context.Context, string, str
 					if !ok || image["mime_type"] != "image/jpeg" {
 						return mcpFailure("Invalid screenshot response"), nil
 					}
-					data, ok := image["image"].(string)
-					if !ok {
+					encoded, ok := image["image"].(string)
+					data, err := base64.StdEncoding.DecodeString(encoded)
+					if !ok || err != nil {
 						return mcpFailure("Invalid screenshot response"), nil
 					}
-					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: []byte(data), MIMEType: "image/jpeg"}}}, nil
+					// ImageContent.Data holds raw bytes; the SDK base64-encodes them once.
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: data, MIMEType: "image/jpeg"}}}, nil
 				}
 				raw, err := json.Marshal(value)
 				if err != nil {
