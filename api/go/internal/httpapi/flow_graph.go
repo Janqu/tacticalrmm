@@ -120,6 +120,22 @@ func FlowSchedule(config map[string]any) (flowSchedule, error) {
 	var ok bool
 	switch s.Frequency {
 	case "daily":
+		if raw, exists := config["weekdays"]; exists {
+			fields = append(fields, "weekdays")
+			days, valid := raw.([]any)
+			valid = valid && len(days) > 0 && len(days) <= 7
+			for _, v := range days {
+				day, inRange := flowInt(v, 0, 6)
+				if !inRange || slices.Contains(s.Weekdays, day) {
+					valid = false
+					break
+				}
+				s.Weekdays = append(s.Weekdays, day)
+			}
+			if !valid {
+				return s, errors.New("Die Wochentage müssen 0 (Montag) bis 6 (Sonntag) sein, jeder höchstens einmal.")
+			}
+		}
 	case "weekly", "biweekly":
 		fields = append(fields, "weekday")
 		if s.Weekday, ok = flowInt(config["weekday"], 0, 6); !ok {

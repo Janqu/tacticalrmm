@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func flowGraphFixture() FlowGraph {
@@ -79,6 +80,10 @@ func TestFlowNodeConfigs(t *testing.T) {
 		{"start", map[string]any{"trigger": "schedule", "frequency": "weekly", "timezone": "UTC", "run_time": "17:35", "weekday": 0}, true},
 		{"start", map[string]any{"trigger": "schedule", "frequency": "weekly", "timezone": "UTC", "run_time": "17:35"}, false},
 		{"start", map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Local", "run_time": "05:00"}, false},
+		{"start", map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Europe/Berlin", "run_time": "06:30", "weekdays": []any{0.0, 1.0, 2.0, 3.0, 4.0}}, true},
+		{"start", map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Europe/Berlin", "run_time": "06:30", "weekdays": []any{}}, false},
+		{"start", map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Europe/Berlin", "run_time": "06:30", "weekdays": []any{1.0, 1.0}}, false},
+		{"start", map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Europe/Berlin", "run_time": "06:30", "weekdays": []any{7.0}}, false},
 		{"start", map[string]any{"trigger": "manual", "inputs": map[string]any{}}, false},
 		{"start", map[string]any{"trigger": "webhook", "inputs": map[string]any{"a": []int{1}}}, false},
 		{"wait", map[string]any{"seconds": 1}, true},
@@ -132,5 +137,21 @@ func TestFlowTypedInputsAndConditions(t *testing.T) {
 		if (err == nil) != tc.valid || got != tc.want {
 			t.Fatalf("%#v evaluation: %v %v", tc, got, err)
 		}
+	}
+}
+
+func TestFlowScheduleWeekdays(t *testing.T) {
+	s, err := FlowSchedule(map[string]any{"trigger": "schedule", "frequency": "daily", "timezone": "Europe/Berlin", "run_time": "06:30", "weekdays": []any{0.0, 1.0, 2.0, 3.0, 4.0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, _ := time.LoadLocation("Europe/Berlin")
+	// Friday 07:00 -> skips the weekend to Monday 06:30.
+	next, err := nextFlowOccurrence(s, time.Date(2026, 12, 11, 7, 0, 0, 0, zone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 14, 6, 30, 0, 0, zone); !next.Equal(want) {
+		t.Fatalf("next = %s, want %s", next, want)
 	}
 }
