@@ -100,6 +100,7 @@ type portalFloorplanView struct {
 	UpdatedAt         time.Time               `json:"updated_at"`
 	HasBackground     bool                    `json:"has_background"`
 	BackgroundOpacity float64                 `json:"background_opacity"`
+	SymbolScale       float64                 `json:"symbol_scale"`
 	Rooms             []floorplanRoom         `json:"rooms"`
 	Racks             []floorplanRack         `json:"racks"`
 	Panels            []floorplanPanel        `json:"panels"`
@@ -110,7 +111,7 @@ type portalFloorplanView struct {
 
 func portalFloorplanResponse(db *gorm.DB, contact serviceContact, plan inventoryFloorplan) (portalFloorplanView, error) {
 	view := portalFloorplanView{ID: plan.ID, Name: plan.Name, Building: plan.Building, Width: plan.Width, Height: plan.Height, Version: plan.Version, UpdatedAt: plan.UpdatedAt,
-		HasBackground: plan.BackgroundID != nil, BackgroundOpacity: plan.BackgroundOpacity, Rooms: plan.Rooms, Racks: plan.Racks, Panels: plan.Panels, Placements: plan.Placements, Devices: []portalFloorplanDevice{}}
+		HasBackground: plan.BackgroundID != nil, BackgroundOpacity: plan.BackgroundOpacity, SymbolScale: plan.SymbolScale, Rooms: plan.Rooms, Racks: plan.Racks, Panels: plan.Panels, Placements: plan.Placements, Devices: []portalFloorplanDevice{}}
 	if view.Rooms == nil {
 		view.Rooms = []floorplanRoom{}
 	}

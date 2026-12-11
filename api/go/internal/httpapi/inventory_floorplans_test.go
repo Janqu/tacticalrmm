@@ -467,3 +467,16 @@ func TestFloorplansPostgres(t *testing.T) {
 		t.Fatal("legacy save revoked the customer share")
 	}
 }
+
+func TestFloorplanSymbolScale(t *testing.T) {
+	for scale, ok := range map[float64]bool{0: true, 0.25: true, 1: true, 4: true, 0.2: false, 4.5: false, math.NaN(): false} {
+		p := inventoryFloorplan{Site: 1, Name: "EG", Width: 1200, Height: 800, BackgroundOpacity: 1, SymbolScale: scale}
+		err := validateFloorplan(&p)
+		if (err == nil) != ok {
+			t.Fatalf("scale %v: err=%v", scale, err)
+		}
+		if scale == 0 && p.SymbolScale != 1 {
+			t.Fatalf("zero scale must default to 1, got %v", p.SymbolScale)
+		}
+	}
+}

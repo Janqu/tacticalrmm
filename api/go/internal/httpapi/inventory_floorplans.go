@@ -95,6 +95,7 @@ type inventoryFloorplan struct {
 	ExpectedVersion   int64                `json:"expected_version,omitempty" gorm:"-"`
 	BackgroundID      *int64               `json:"background_id"`
 	BackgroundOpacity float64              `json:"background_opacity"`
+	SymbolScale       float64              `json:"symbol_scale"`
 	CustomerShared    bool                 `json:"customer_shared"`
 }
 
@@ -169,6 +170,12 @@ func validateFloorplan(p *inventoryFloorplan) error {
 	if !finite(p.BackgroundOpacity) || p.BackgroundOpacity < 0 || p.BackgroundOpacity > 1 || (p.BackgroundID != nil && *p.BackgroundID <= 0) {
 		return bad("Invalid background settings.")
 	}
+	if p.SymbolScale == 0 {
+		p.SymbolScale = 1
+	}
+	if !finite(p.SymbolScale) || p.SymbolScale < 0.25 || p.SymbolScale > 4 {
+		return bad("Die Symbolgröße muss zwischen 25 % und 400 % liegen.")
+	}
 	if p.Site <= 0 || p.Name == "" || !text(p.Name, 120) || !text(p.Building, 120) {
 		return bad("Site and a plan name of at most 120 characters are required.")
 	}
@@ -236,7 +243,7 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 	if len(c.Body()) > 512*1024 {
 		return fiber.NewError(413, "Plan is too large.")
 	}
-	input := inventoryFloorplan{BackgroundOpacity: 1}
+	input := inventoryFloorplan{BackgroundOpacity: 1, SymbolScale: 1}
 	if err := json.Unmarshal(c.Body(), &input); err != nil {
 		return fiber.NewError(400, "Invalid plan document.")
 	}
@@ -268,6 +275,9 @@ func (s *Server) inventorySaveFloorplan(c fiber.Ctx) error {
 			}
 			if err := checkFloorplanEdit(tx, old, input.ExpectedVersion); err != nil {
 				return err
+			}
+			if len(fields["symbol_scale"]) == 0 {
+				input.SymbolScale = old.SymbolScale // older editors do not send it
 			}
 			if old.BackgroundID != nil && len(fields["background_id"]) == 0 {
 				return fiber.NewError(409, "Der Plan enthält eine Vorlage. Bitte den aktuellen Editor laden.")
@@ -386,7 +396,7 @@ func storeFloorplan(tx *gorm.DB, p *inventoryFloorplan) error {
 	if err != nil {
 		return err
 	}
-	if err := tx.Table("go_inventory_floorplan").Where("id=?", p.ID).Updates(map[string]any{"name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": string(rooms), "racks": string(racks), "panels": string(panels), "version": p.Version, "updated_at": p.UpdatedAt, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}).Error; err != nil {
+	if err := tx.Table("go_inventory_floorplan").Where("id=?", p.ID).Updates(map[string]any{"name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": string(rooms), "racks": string(racks), "panels": string(panels), "version": p.Version, "updated_at": p.UpdatedAt, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "symbol_scale": p.SymbolScale, "customer_shared": p.CustomerShared}).Error; err != nil {
 		return err
 	}
 	return replaceFloorplanPlacements(tx, p)
@@ -406,7 +416,7 @@ func replaceFloorplanPlacements(tx *gorm.DB, p *inventoryFloorplan) error {
 }
 
 func floorplanAuditValue(p inventoryFloorplan) map[string]any {
-	return map[string]any{"id": p.ID, "name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": p.Rooms, "racks": p.Racks, "panels": p.Panels, "placements": p.Placements, "version": p.Version, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "customer_shared": p.CustomerShared}
+	return map[string]any{"id": p.ID, "name": p.Name, "building": p.Building, "width": p.Width, "height": p.Height, "rooms": p.Rooms, "racks": p.Racks, "panels": p.Panels, "placements": p.Placements, "version": p.Version, "background_id": p.BackgroundID, "background_opacity": p.BackgroundOpacity, "symbol_scale": p.SymbolScale, "customer_shared": p.CustomerShared}
 }
 
 func floorplanSaveError(err error) error {
