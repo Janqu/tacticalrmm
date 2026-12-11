@@ -192,6 +192,14 @@ func TestFloorplansPostgres(t *testing.T) {
 	}
 	exec(string(panels))
 	exec(string(panels))
+	for _, name := range []string{"126_floorplan_symbol_scale.sql", "127_floorplan_meters_per_unit.sql"} {
+		sql, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(sql))
+		exec(string(sql))
+	}
 	exec(`INSERT INTO clients_client(id,name,block_policy_inheritance,failing_checks) VALUES(1,'Test',false,'{}')`)
 	exec(`INSERT INTO clients_site(id,name,client_id,block_policy_inheritance,failing_checks) VALUES(1,'Visible',1,false,'{}'),(2,'Hidden',1,false,'{}')`)
 	exec(`INSERT INTO accounts_user(id,password,is_superuser,username,first_name,last_name,email,is_staff,date_joined,is_active,block_dashboard_login,dark_mode,show_community_scripts,agent_dblclick_action,default_agent_tbl_tab,agents_per_page,client_tree_sort,client_tree_splitter,loading_bar_color,dash_info_color,dash_positive_color,dash_negative_color,dash_warning_color,clear_search_when_switching,is_installer_user)
@@ -477,6 +485,18 @@ func TestFloorplanSymbolScale(t *testing.T) {
 		}
 		if scale == 0 && p.SymbolScale != 1 {
 			t.Fatalf("zero scale must default to 1, got %v", p.SymbolScale)
+		}
+	}
+}
+
+func TestFloorplanMetersPerUnit(t *testing.T) {
+	for _, c := range []struct {
+		value *float64
+		ok    bool
+	}{{nil, true}, {ptr(0.0001), true}, {ptr(0.025), true}, {ptr(1000.0), true}, {ptr(0.0), false}, {ptr(-1.0), false}, {ptr(1000.5), false}, {ptr(math.Inf(1)), false}, {ptr(math.NaN()), false}} {
+		p := inventoryFloorplan{Site: 1, Name: "EG", Width: 1200, Height: 800, BackgroundOpacity: 1, SymbolScale: 1, MetersPerUnit: c.value}
+		if err := validateFloorplan(&p); (err == nil) != c.ok {
+			t.Fatalf("meters_per_unit %v: err=%v", c.value, err)
 		}
 	}
 }
