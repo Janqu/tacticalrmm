@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -655,6 +656,18 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			default:
 				continue
 			}
+		case "resolution":
+			if !started || joined != nil {
+				continue
+			}
+			if _, valid := remoteInteger(content["monitor_id"], -1, 15); !valid || !remoteDisplayModePattern.MatchString(jsonString(content["mode"])) {
+				w.send(fiber.Map{"action": "error", "code": "invalid_resolution", "message": "Ungültige Auflösung."})
+				continue
+			}
+			// The agent offers no RPC to change the display mode yet (remote_session_display
+			// only switches monitors); nothing is sent, so nothing is audited.
+			w.send(fiber.Map{"action": "error", "code": "resolution_unsupported", "message": "Der Agent kann die Bildschirmauflösung noch nicht ändern; bitte den Agent aktualisieren."})
+			continue
 		case "ack":
 			if !started || !ackNegotiated || joined != nil {
 				continue
@@ -783,7 +796,7 @@ func (s *Server) recordRemoteStart(ctx context.Context, session remoteSession) b
 
 func remoteActionPermission(action string) string {
 	switch action {
-	case "input", "shortcut":
+	case "input", "shortcut", "resolution":
 		return "can_remote_input"
 	case "clipboard":
 		return "can_remote_clipboard"
@@ -1117,6 +1130,8 @@ func remoteStartFailure(reply any, sessionID string) fiber.Map {
 	}
 	return fiber.Map{"action": "error", "code": code, "message": message}
 }
+
+var remoteDisplayModePattern = regexp.MustCompile(`^[1-9][0-9]{2,4}x[1-9][0-9]{2,4}$`)
 
 type remoteStartV2 struct {
 	stream      string
