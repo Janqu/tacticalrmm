@@ -29,6 +29,10 @@ const (
 	remoteMaxInputBytes   = 32 << 10
 	remoteMaxFrameData    = 896 << 10 // leaves 128 KiB for MessagePack under NATS' 1 MiB default
 	remoteMaxClipboard    = 64 << 10
+	// End-to-end values (contract: Ende-zu-Ende-Verschlüsselung) are base64 of
+	// 12-byte nonce || ciphertext || 16-byte GCM tag; the server never decrypts them.
+	remoteE2EOverhead     = 12 + 16
+	remoteMaxClipboardEnc = (remoteMaxClipboard + remoteE2EOverhead + 2) / 3 * 4
 	remoteMaxStatusLength = 1024
 	remoteMaxTickets      = 4096
 	remoteMaxMonitors     = 17 // virtual desktop plus 16 physical displays
@@ -499,6 +503,14 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				w.send(fiber.Map{"action": "error", "code": "invalid_display", "message": "Invalid remote display dimensions."})
 				continue
 			}
+			if raw, exists := content["e2e_pub"]; exists {
+				key := jsonString(raw)
+				if !validRemoteE2EKey(key) {
+					w.send(fiber.Map{"action": "error", "code": "invalid_e2e_key", "message": "Invalid end-to-end key."})
+					continue
+				}
+				payload["e2e_pub"] = key
+			}
 			// Virtual displays are only created on agents without a usable monitor; the agent
 			// clamps the count to what its driver supports.
 			displays := int64(1)
@@ -560,6 +572,12 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			}
 			if raw, exists := event["id"]; exists {
 				if id, ok := raw.(string); !ok || !remoteTokenID.MatchString(id) {
+					continue
+				}
+			}
+			if event["type"] == "enc" {
+				// End-to-end keyboard event: shape only, the agent decrypts it.
+				if sealed, ok := event["d"].(string); !ok || len(event) != 2 || !validRemoteSealed(sealed, remoteMaxInputBytes) {
 					continue
 				}
 			}
@@ -634,6 +652,18 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			operation := jsonString(content["operation"])
 			switch operation {
 			case "push":
+				if raw, exists := content["text_enc"]; exists {
+					// Relayed opaque; GCM adds no padding, so the audit still gets the exact size.
+					sealed := jsonString(raw)
+					if _, plain := content["text"]; plain || !validRemoteSealed(sealed, remoteMaxClipboardEnc) {
+						continue
+					}
+					if !s.recordRemoteAction(ctx, session, "clipboard_push", map[string]any{"bytes": remoteSealedSize(sealed), "e2e": true}) {
+						return
+					}
+					fn, payload["text_enc"] = "remote_session_clipboard_set", sealed
+					break
+				}
 				text, valid := remoteClipboardJSON(content["text"])
 				if !valid {
 					continue
@@ -897,6 +927,26 @@ func validRemoteClipboard(text string) bool {
 	return true
 }
 
+// validRemoteE2EKey accepts a base64 uncompressed P-256 point (65 bytes, 0x04 prefix);
+// the endpoints check that it lies on the curve.
+func validRemoteE2EKey(key string) bool {
+	raw, err := base64.StdEncoding.DecodeString(key)
+	return err == nil && len(raw) == 65 && raw[0] == 4
+}
+
+// validRemoteSealed checks only the shape of an end-to-end value, never its content.
+func validRemoteSealed(sealed string, max int) bool {
+	if len(sealed) > max {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	return err == nil && len(raw) >= remoteE2EOverhead
+}
+
+func remoteSealedSize(sealed string) int {
+	return base64.StdEncoding.DecodedLen(len(sealed)) - strings.Count(sealed, "=") - remoteE2EOverhead
+}
+
 func remoteDisplay(content map[string]json.RawMessage) (int64, int64, float64, bool) {
 	var width, height int64
 	var dpr float64
@@ -955,6 +1005,13 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 		}
 		if supported, ok := input["windows_tools"].(bool); ok && supported {
 			out["windows_tools"] = true
+		}
+		if raw, exists := input["e2e_pub"]; exists {
+			key, ok := raw.(string)
+			if !ok || !validRemoteE2EKey(key) {
+				return nil, false
+			}
+			out["e2e_pub"] = key
 		}
 		if fps, valid := remoteNumber(input["max_fps"], 1, 30); valid {
 			out["max_fps"] = fps
@@ -1017,6 +1074,13 @@ func validRemoteAgentFrame(value any) (fiber.Map, bool) {
 			out["message"] = text
 		}
 	case "clipboard":
+		if sealed, ok := input["text_enc"].(string); ok {
+			if _, plain := input["text"]; plain || !validRemoteSealed(sealed, remoteMaxClipboardEnc) {
+				return nil, false
+			}
+			out["text_enc"] = sealed
+			break
+		}
 		text, ok := input["text"].(string)
 		if !ok || !validRemoteClipboard(text) {
 			return nil, false

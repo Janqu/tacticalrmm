@@ -66,6 +66,9 @@ func newRemoteLive(agentID, sessionID string, ownerID int64, ai bool, send func(
 type remoteHeld struct {
 	keys    map[string]bool
 	buttons [5]bool
+	// sealed: an end-to-end encrypted key event was relayed; the server cannot
+	// see whether it is still pressed, so releaseHeld always fires afterwards.
+	sealed bool
 }
 
 func (h *remoteHeld) track(event map[string]any) {
@@ -89,13 +92,15 @@ func (h *remoteHeld) track(event map[string]any) {
 		if button, ok := remoteNumber(event["button"], 0, 4); ok {
 			h.buttons[button] = name == "pointerdown" || h.buttons[button] && name != "pointerup"
 		}
+	case "enc":
+		h.sealed = true
 	case "release":
 		*h = remoteHeld{}
 	}
 }
 
 func (h *remoteHeld) any() bool {
-	return len(h.keys) > 0 || h.buttons != [5]bool{}
+	return len(h.keys) > 0 || h.buttons != [5]bool{} || h.sealed
 }
 
 func (s *Server) registerRemoteLive(live *remoteLive) {

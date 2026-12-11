@@ -109,6 +109,13 @@ func remoteStreamCaps(value any) (fiber.Map, bool) {
 			out[key] = flag
 		}
 	}
+	if raw, exists := input["e2e"]; exists {
+		version, ok := remoteNumber(raw, 1, 255)
+		if !ok {
+			return nil, false
+		}
+		out["e2e"] = version
+	}
 	if raw, exists := input["codecs"]; exists {
 		items, ok := raw.([]any)
 		if !ok || len(items) > 8 {
