@@ -358,7 +358,7 @@ func (s *Server) controlAgentRollout(c fiber.Ctx) error {
 					continue
 				}
 				var a scheduledAgent
-				if err := tx.Table("agents_agent").Where("id=?", t.ID).Take(&a).Error; err != nil {
+				if err := tx.Table("agents_agent").Select(scheduledAgentColumns).Where("id=?", t.ID).Take(&a).Error; err != nil {
 					return err
 				}
 				if !rolloutHealthy(a, p.Version, *t.DispatchedAt, now) {
@@ -415,7 +415,7 @@ func (s *Server) RunAgentRollout(ctx context.Context, bus JobPublisher, now time
 			ids = append(ids, t.ID)
 		}
 		var rows []scheduledAgent
-		if err := tx.Table("agents_agent").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		if err := tx.Table("agents_agent").Select(scheduledAgentColumns).Where("id IN ?", ids).Find(&rows).Error; err != nil {
 			return err
 		}
 		agents := map[int64]scheduledAgent{}

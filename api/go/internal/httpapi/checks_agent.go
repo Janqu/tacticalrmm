@@ -144,7 +144,7 @@ func (s *Server) readAgentChecks(c fiber.Ctx) error {
 	var out []map[string]any
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		var locked struct{ ID int64 }
-		if err := tx.Table("agents_agent").Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ?", id).Take(&locked).Error; err != nil {
+		if err := tx.Table("agents_agent").Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ?", id).Take(&locked).Error; err != nil {
 			return lookupError(err, "Agent")
 		}
 		context, err := resolveAgentPolicies(tx, id)
