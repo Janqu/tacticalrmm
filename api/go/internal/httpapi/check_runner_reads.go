@@ -77,7 +77,7 @@ func (s *Server) agentCheckRunner(c fiber.Ctx) error {
 	force := strings.HasSuffix(c.Path(), "/runchecks/")
 	interval := max(base, 15)
 	if !force {
-		interval, err = effectiveAgentCheckInterval(db, id, c.Params("agentid"))
+		interval, err = checkIntervalFor(db, base, ids)
 		if err != nil {
 			return err
 		}
