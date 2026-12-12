@@ -238,7 +238,17 @@ func TestCheckResultsPostgres(t *testing.T) {
 	}
 	exec("SET CONSTRAINTS ALL IMMEDIATE")
 	exec(string(migration))
+	migration, err = os.ReadFile("../../migrations/072_automation_flows.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
 	migration, err = os.ReadFile("../../migrations/073_automation_flow_debug.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
+	migration, err = os.ReadFile("../../migrations/085_service_desk_assignment.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
