@@ -25,6 +25,17 @@ func decodeWMI(raw json.RawMessage) any {
 	return v
 }
 
+// wmiSubsetSQL keeps only the named top-level keys of a wmi_detail object,
+// so list queries do not ship each agent's full inventory. keys are code
+// constants, never request input.
+func wmiSubsetSQL(column string, keys ...string) string {
+	return "CASE WHEN jsonb_typeof(" + column + ") = 'object' THEN (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(" +
+		column + ") WHERE key IN ('" + strings.Join(keys, "','") + "')) ELSE " + column + " END"
+}
+
+// wmiMakeModelSerialKeys are the keys makeModel and serialNumber read.
+var wmiMakeModelSerialKeys = []string{"make_model", "comp_sys", "comp_sys_prod", "base_board", "serialnumber", "bios"}
+
 func wmiKey(w any, key string) (any, bool) {
 	m, ok := w.(map[string]any)
 	if !ok {
