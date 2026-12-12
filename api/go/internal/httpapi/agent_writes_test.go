@@ -48,8 +48,9 @@ func TestOfflineAgentRemovalWithoutPushTokensPostgres(t *testing.T) {
 	}
 }
 
+// agent_linux.sh deliberately left the Django copy: it no longer installs MeshAgent.
 func TestUninstallScriptsMatchDjango(t *testing.T) {
-	for file, embedded := range map[string]string{"agent_linux.sh": linuxAgentScript, "mac_uninstall.sh": macUninstallScript} {
+	for file, embedded := range map[string]string{"mac_uninstall.sh": macUninstallScript} {
 		source, err := os.ReadFile("../../../tacticalrmm/core/" + file)
 		if errors.Is(err, os.ErrNotExist) {
 			t.Skip("Django source tree not available")
@@ -150,7 +151,6 @@ func newAgentWritesFixture(t *testing.T) *agentWritesFixture {
 	f.app = fiber.New(fiber.Config{ErrorHandler: f.s.handleError})
 	f.app.Delete("/agents/:agent_id/", f.s.authenticate, f.s.uninstallAgent)
 	f.s.registerAgentWrites(f.app)
-	f.s.registerAgentMeshCentral(f.app)
 	return f
 }
 
@@ -268,7 +268,7 @@ func TestAgentEditPostgres(t *testing.T) {
 		}
 	}
 	if f.count("agents_agent", "id=21 AND description='New' AND maintenance_mode AND time_zone='Europe/Berlin' AND modified_by='scoped' AND created_by='scoped' AND hostname='win-host'") != 1 ||
-		f.count("agents_agent_matrix_channels", "agent_id=21 AND matrixchannel_id=8") != 1 || f.count("go_mesh_sync", "generation=1") != 1 {
+		f.count("agents_agent_matrix_channels", "agent_id=21 AND matrixchannel_id=8") != 1 || f.count("go_mesh_sync", "true") != 0 {
 		t.Fatal("edit not stored")
 	}
 	// Only the M2M changed: the model save audits nothing.
@@ -451,37 +451,6 @@ func TestAgentRouteAliasesPostgres(t *testing.T) {
 	if f.count("agents_note", "true") != 0 {
 		t.Fatal("note written")
 	}
-	got := f.call("GET", "/agents/"+writeVisible+"/meshcentral/recover/", "scoped-key", "", 200)
-	if !strings.Contains(got, `"control":"https://mesh.example.test/?login=`) || !strings.Contains(got, `"hostname":"win-host"`) {
-		t.Fatal(got)
-	}
-	f.exec("UPDATE agents_agent SET mesh_node_id='zz' WHERE agent_id=?", writeVisible)
-	got = f.call("GET", "/agents/"+writeVisible+"/meshcentral/recover/", "scoped-key", "", 200)
-	if !strings.Contains(got, `"remote_provider":"go_agent"`) || !strings.Contains(got, `"mesh_available":false`) || !strings.Contains(got, `"control":""`) {
-		t.Fatal(got)
-	}
-	f.exec("UPDATE agents_agent SET mesh_node_id=? WHERE agent_id=?", strings.Repeat("15", 48), writeVisible)
-	f.exec(`UPDATE agents_agent SET mesh_node_id='',remote_control='{"mode":"mesh_fallback","available":true,"transport":"nats"}'::jsonb WHERE agent_id=?`, writeLinux)
-	got = f.call("GET", "/agents/"+writeLinux+"/meshcentral/recover/", "scoped-key", "", 200)
-	if !strings.Contains(got, `"remote_provider":"go_agent"`) || !strings.Contains(got, `"control":""`) || !strings.Contains(got, `"hostname":"lin-host"`) || !strings.Contains(got, `"remote_control"`) {
-		t.Fatal(got)
-	}
-	url, received := bulkPeer(t)
-	f.s.NATS = &agentbus.Client{URL: url}
-	got = f.call("POST", "/agents/"+writeLinux+"/meshcentral/", "scoped-key", "", 200)
-	if got != `"Restarted agent on lin-host"` {
-		t.Fatal(got)
-	}
-	messages := drain(received, 2, t)
-	msg := messages[0]
-	payload := msg["payload"].(map[any]any)
-	restart := messages[1]["payload"].(map[any]any)
-	if msg["subject"] != writeLinux || msg["func"] != "agent_recovery" || payload["action"] != "status" || restart["action"] != "restart" {
-		t.Fatalf("mesh recovery payload %v", msg)
-	}
-	f.s.NATS = nil
-	f.call("POST", "/agents/"+writeVisible+"/meshcentral/", "scoped-key", "", 409) // offline native recovery; never Mesh fallback
-	f.call("POST", "/agents/"+writeHidden+"/meshcentral/", "scoped-key", "", 403)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -553,5 +522,11 @@ func TestAgentUninstallRevokesNATSPostgres(t *testing.T) {
 	drain(received, 1, t)
 	if f.count("logs_debuglog", "agent_id IS NULL AND log_level='error' AND log_type='agent_issues' AND message LIKE 'Unable to reload the NATS authorization configuration%'") != 1 {
 		t.Fatal("reload failure not recorded")
+	}
+}
+
+func TestLinuxInstallScriptNeverInstallsMesh(t *testing.T) {
+	if strings.Contains(linuxAgentScript, "meshDL") || !strings.Contains(linuxAgentScript, "-m install -nomesh ") || !strings.Contains(linuxAgentScript, "\n    RemoveMesh\nfi\nInstallRemoteTools\n") {
+		t.Fatal("linux installer must remove a leftover MeshAgent and never install one")
 	}
 }

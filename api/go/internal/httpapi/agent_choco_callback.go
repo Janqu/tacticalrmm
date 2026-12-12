@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -52,4 +53,13 @@ func (s *Server) agentChocoInstalled(c fiber.Ctx) error {
 		return agentNotFound()
 	}
 	return c.JSON("ok")
+}
+
+// callbackAgentPK is the agent pk behind an authenticated agent callback.
+func callbackAgentPK(c fiber.Ctx) (int64, error) {
+	user := c.Locals(agentCallbackPrincipalKey{}).(*accounts.AgentTokenPrincipal)
+	if user.AgentID == nil {
+		return 0, agentNotFound()
+	}
+	return *user.AgentID, nil
 }

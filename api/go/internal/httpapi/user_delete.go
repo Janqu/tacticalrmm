@@ -3,7 +3,6 @@ package httpapi
 import (
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -61,15 +60,12 @@ func (s *Server) deleteUser(c fiber.Ctx) error {
 			return err
 		}
 		value["id"] = nil // Django audits the deleted instance after clearing its pk.
-		if err := audit.Write(tx, audit.Entry{
+		return audit.Write(tx, audit.Entry{
 			Username: actor.Username, ObjectType: "user", Action: "delete", BeforeValue: value,
 			Message: actor.Username + " deleted user " + user.Username,
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetUpdateDeleteUser",
 				"view_func": "GetUpdateDeleteUser", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": c.IP()},
-		}); err != nil {
-			return err
-		}
-		return mesh.Enqueue(tx)
+		})
 	})
 	if err != nil {
 		return err

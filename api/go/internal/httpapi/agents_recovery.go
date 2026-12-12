@@ -5,13 +5,9 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -21,32 +17,11 @@ func (s *Server) registerAgentRecovery(app *fiber.App) {
 	// AllowAny in Django: the FreeBSD install script calls it unauthenticated.
 	app.Add(allMethods, "/agents/freebsd-agent/:goarch/", s.freebsdAgentDownload)
 	app.Add(allMethods, "/agents/bulkrecovery/", s.authenticate, require("can_recover_agents"), s.bulkAgentRecovery)
-	app.Add(allMethods, "/agents/:agent_id/recover/", s.authenticate, require("can_recover_agents"), func(c fiber.Ctx) error {
-		return s.recoverAgent(c, nil)
-	})
-	app.Add(allMethods, "/agents/:agent_id/:port/webvnc/", s.authenticate, require("can_use_mesh"), func(c fiber.Ctx) error {
-		return s.agentWebVNC(c, mesh.Cookie)
-	})
+	app.Add(allMethods, "/agents/:agent_id/recover/", s.authenticate, require("can_recover_agents"), s.recoverAgent)
 }
 
 func methodNotAllowed(c fiber.Ctx) error {
 	return fiber.NewError(405, "Method \""+c.Method()+"\" not allowed.")
-}
-
-type meshCredentials struct{ MeshSite, MeshUsername, MeshToken string }
-
-// meshCredentials follows the Go WOL convention: MeshCentral is reached via
-// the configured HTTPS site, authenticated as core.mesh_api_superuser.
-func (s *Server) meshCredentials(c fiber.Ctx) (meshCredentials, error) {
-	var core meshCredentials
-	if err := s.DB.WithContext(c.Context()).Table("core_coresettings").Select("mesh_site,mesh_username,mesh_token").Order("id").Take(&core).Error; err != nil {
-		return core, err
-	}
-	base, err := url.Parse(core.MeshSite)
-	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || core.MeshUsername == "" || core.MeshToken == "" {
-		return core, fiber.NewError(503, "MeshCentral is not configured.")
-	}
-	return core, nil
 }
 
 // freebsdAgentDownload is FreebsdAgentDownload. Django additionally checks the
@@ -68,10 +43,8 @@ func (s *Server) freebsdAgentDownload(c fiber.Ctx) error {
 	return fiber.NewError(501, "No QDT FreeBSD agent artifact is available.")
 }
 
-type runMeshCommand func(ctx context.Context, site, username, key, node, cmd string, shell int) error
-
 // recoverAgent is agents.views.recover with Agent.recover.
-func (s *Server) recoverAgent(c fiber.Ctx, run runMeshCommand) error {
+func (s *Server) recoverAgent(c fiber.Ctx) error {
 	id, err := agentID(c)
 	if err != nil {
 		return err
@@ -153,60 +126,4 @@ func (s *Server) requestAgentRestart(ctx context.Context, id string) error {
 func validAgentRecoveryReply(reply any, status string) bool {
 	data, ok := reply.(map[string]any)
 	return ok && data["status"] == status
-}
-
-type meshCookieFunc func(ctx context.Context, site, username, key, node string, port int) (string, error)
-
-// agentWebVNC is WebVNC.get.
-func (s *Server) agentWebVNC(c fiber.Ctx, cookie meshCookieFunc) error {
-	if !remoteProxyPermissions(principal(c), "vnc") {
-		return errForbidden()
-	}
-	id, err := agentID(c)
-	if err != nil {
-		return err
-	}
-	if err := s.hasPermOnAgent(c, id); err != nil {
-		return err
-	}
-	if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
-		return methodNotAllowed(c)
-	}
-	var agent struct{ Hostname, MeshNodeID, Client, Site string }
-	err = s.DB.WithContext(c.Context()).Table("agents_agent a").
-		Joins("JOIN clients_site s ON s.id = a.site_id").
-		Joins("JOIN clients_client cl ON cl.id = s.client_id").
-		Select("a.hostname,COALESCE(a.mesh_node_id,'') AS mesh_node_id,cl.name AS client,s.name AS site").
-		Where("a.agent_id = ?", id).Take(&agent).Error
-	if err != nil {
-		return lookupError(err, "Agent")
-	}
-	if _, err := mesh.NodeID(agent.MeshNodeID); err != nil {
-		return c.JSON(fiber.Map{
-			"hostname":        agent.Hostname,
-			"vnc":             "",
-			"client":          agent.Client,
-			"site":            agent.Site,
-			"vnc_available":   false,
-			"remote_provider": "go_agent",
-		})
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(c.Params("port")))
-	if err != nil {
-		return c.Status(400).JSON("Invalid port")
-	}
-	core, err := s.meshCredentials(c)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(c.Context(), 20*time.Second)
-	defer cancel()
-	value, err := cookie(ctx, core.MeshSite, core.MeshUsername, core.MeshToken, agent.MeshNodeID, port)
-	if err != nil {
-		return c.Status(502).JSON("MeshCentral did not return a VNC session cookie.")
-	}
-	site, _ := url.Parse(core.MeshSite)
-	vnc := core.MeshSite + "/novnc/vnc.html?ws=wss%3A%2F%2F" + site.Host + "%2F" + "meshrelay.ashx%3Fauth%3D" + value +
-		"&show_dot=1&l=en&resize=scale&name=" + agent.Hostname
-	return c.JSON(fiber.Map{"hostname": agent.Hostname, "vnc": vnc, "client": agent.Client, "site": agent.Site, "vnc_available": true, "remote_provider": "meshcentral"})
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/cases"
@@ -43,10 +42,7 @@ func (s *Server) updateAccount(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if err := updateUser(tx, c, before, "GetUpdateDeleteUser", values); err != nil {
-			return err
-		}
-		return mesh.Enqueue(tx)
+		return updateUser(tx, c, before, "GetUpdateDeleteUser", values)
 	})
 	if err != nil {
 		if duplicateUsername(err) {
@@ -179,10 +175,7 @@ func (s *Server) addAccount(c fiber.Ctx) error {
 		if err := tx.Where("username = ?", user.Username).First(&user).Error; err != nil {
 			return err
 		}
-		if err := updateUser(tx, c, user, "GetAddUsers", values); err != nil {
-			return err
-		}
-		return mesh.Enqueue(tx)
+		return updateUser(tx, c, user, "GetAddUsers", values)
 	})
 	if err != nil {
 		if duplicateUsername(err) {

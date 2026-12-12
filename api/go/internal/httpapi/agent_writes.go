@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -559,10 +558,7 @@ func (s *Server) editAgent(c fiber.Ctx) error {
 				return err
 			}
 		}
-		if err := saveAgentCustomValues(tx, pk, customs); err != nil {
-			return err
-		}
-		return mesh.Enqueue(tx) // sync_mesh_perms_task.delay()
+		return saveAgentCustomValues(tx, pk, customs)
 	})
 	if err != nil {
 		return coreError(c, err)

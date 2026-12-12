@@ -25,7 +25,6 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/oauth2"
@@ -579,10 +578,6 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 		return nil, "permission_denied", audit.Write(tx, audit.Entry{Username: truncateRunes(strings.ToLower(identity.Email), 255),
 			ObjectType: "user", Action: "failed_login", Message: "SSO login refused: " + reason,
 			DebugInfo: map[string]any{"provider": app.ProviderID, "uid": identity.Subject, "ip": loginIP(c)}})
-	}
-	// TacticalSocialAdapter.populate_user queues a MeshCentral sync on every login.
-	if err := mesh.Enqueue(tx); err != nil {
-		return nil, "", err
 	}
 	var account struct {
 		ID     int64

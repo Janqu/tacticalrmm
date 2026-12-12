@@ -137,7 +137,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.AgentRemovalsEnabled = config.AgentRemovalsEnabled
 	s.ServerScriptsDisabled = config.ServerScriptsDisabled
 	s.TaskDispatchEnabled = config.TaskDispatchEnabled
-	s.RemoteProxyEnabled = config.RemoteProxyEnabled && config.NATS.VerifiedTLS()
+	s.RemoteProxyEnabled = config.RemoteProxyEnabled && config.NATS.SecureLink()
 	s.Guacd = config.Guacd
 	s.RemoteTunnelBind = config.RemoteTunnelBind
 	s.AgentArtifactBaseURL = config.AgentArtifactBaseURL
@@ -288,7 +288,6 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerRustDesk(app)
 	s.registerRustDeskOIDC(app, config.Origins)
 	s.registerRemoteConsent(app)
-	s.registerAgentMeshCentral(app)
 	s.registerPushTokens(app)
 	s.registerScriptHistory(app)
 	s.registerAgentReads(app)
@@ -299,7 +298,6 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAgentBulk(app)
 	s.registerAgentRecovery(app)
 	s.registerAgentCallbacks(app)
-	s.registerAgentMeshCallbacks(app)
 	s.registerAgentChocoCallback(app)
 	s.registerClientDeployments(app)
 	s.registerCheckResults(app)

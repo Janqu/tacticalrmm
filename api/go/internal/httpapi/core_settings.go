@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -280,10 +279,7 @@ func (s *Server) updateCoreSettings(c fiber.Ctx) error {
 		if err := s.applyPolicyChange(c.Context(), tx, policies, nil, true); err != nil {
 			return err
 		}
-		if err := s.deleteDjangoCachePatterns(c.Context(), "core_settings"); err != nil {
-			return err
-		}
-		return mesh.Enqueue(tx)
+		return s.deleteDjangoCachePatterns(c.Context(), "core_settings")
 	})
 	if errors.Is(err, errSSOSponsor) {
 		return c.Status(fiber.StatusLocked).JSON(ssoSponsorMessage)

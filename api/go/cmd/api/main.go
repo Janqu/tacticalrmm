@@ -206,12 +206,13 @@ func run(logger *slog.Logger) error {
 			return errConfiguration
 		}
 		scriptConfig.RemoteProxyEnabled = enabled
-		if enabled && (bus == nil || !bus.VerifiedTLS()) {
+		if enabled && !bus.SecureLink() {
 			return errConfiguration
 		}
 	}
-	if scriptConfig.RemoteProxyEnabled {
-		scriptConfig.Guacd, err = httpapi.NewGuacdConnector(os.Getenv("GUACD_ADDR"))
+	// guacd is only needed for RDP; VNC is tunnelled natively through the Go agent.
+	if address := os.Getenv("GUACD_ADDR"); scriptConfig.RemoteProxyEnabled && address != "" {
+		scriptConfig.Guacd, err = httpapi.NewGuacdConnector(address)
 		scriptConfig.RemoteTunnelBind = os.Getenv("REMOTE_TUNNEL_BIND")
 		if err != nil || !httpapi.ValidRemoteTunnelBind(scriptConfig.RemoteTunnelBind) {
 			return errConfiguration

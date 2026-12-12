@@ -34,6 +34,23 @@ type Client struct {
 	TLSCAFile, TLSCertFile, TLSKeyFile string
 }
 
+// SecureLink reports whether tunnel bytes may cross the API-broker link: it is
+// mutually authenticated TLS, or the broker runs on this host (loopback only).
+func (c *Client) SecureLink() bool {
+	if c == nil {
+		return false
+	}
+	if c.VerifiedTLS() {
+		return true
+	}
+	endpoint, err := url.Parse(c.URL)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(endpoint.Hostname())
+	return endpoint.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+}
+
 // VerifiedTLS reports whether the broker identity and this client certificate
 // can be verified before a security-sensitive stream is enabled.
 func (c *Client) VerifiedTLS() bool {

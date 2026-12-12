@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -382,24 +381,8 @@ func TestBulkActionsPostgres(t *testing.T) {
 
 func TestAgentRecoveryPostgres(t *testing.T) {
 	f := newBulkFixture(t)
-	var calls []string
-	var runErr error
 	f.app.Add(allMethods, "/agents/:agent_id/recover/", f.s.authenticate, require("can_recover_agents"), func(c fiber.Ctx) error {
-		return f.s.recoverAgent(c, func(ctx context.Context, site, user, key, node, cmd string, shell int) error {
-			if _, ok := ctx.Deadline(); !ok || site != "https://mesh.example.test:8443" || user != "meshadmin" {
-				t.Error("unbounded or misconfigured mesh call")
-			}
-			calls = append(calls, fmt.Sprintf("%d|%s|%s", shell, node[:4], cmd))
-			return runErr
-		})
-	})
-	f.app.Add(allMethods, "/agents/:agent_id/:port/webvnc/", f.s.authenticate, require("can_use_mesh"), func(c fiber.Ctx) error {
-		return f.s.agentWebVNC(c, func(ctx context.Context, site, user, key, node string, port int) (string, error) {
-			if port != 5900 {
-				t.Error("port", port)
-			}
-			return "C00KIE", runErr
-		})
+		return f.s.recoverAgent(c)
 	})
 	f.s.registerAgentRecovery(f.app) // freebsd + bulkrecovery use the real handlers
 
@@ -408,9 +391,6 @@ func TestAgentRecoveryPostgres(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.call("POST", rec(bulkVisibleWin), `{"mode":"tacagent"}`, 409)
-	if len(calls) != 0 {
-		t.Fatalf("native recovery reached MeshCentral: %v", calls)
-	}
 	url, received := bulkPeer(t)
 	f.s.NATS = &agentbus.Client{URL: url}
 	f.exec("UPDATE agents_agent SET mesh_node_id='' WHERE id=23")
@@ -421,8 +401,8 @@ func TestAgentRecoveryPostgres(t *testing.T) {
 	msg := messages[0]
 	inner := msg["payload"].(map[any]any)
 	second := messages[1]["payload"].(map[any]any)
-	if msg["subject"] != bulkVisibleLinux || msg["func"] != "agent_recovery" || inner["action"] != "status" || second["action"] != "restart" || len(calls) != 0 {
-		t.Fatalf("native recovery payload %v mesh calls %v", msg, calls)
+	if msg["subject"] != bulkVisibleLinux || msg["func"] != "agent_recovery" || inner["action"] != "status" || second["action"] != "restart" {
+		t.Fatalf("native recovery payload %v", msg)
 	}
 	f.exec("UPDATE agents_agent SET mesh_node_id=? WHERE id=23", strings.Repeat("cd", 48))
 	if got := f.call("POST", rec(bulkVisibleLinux), `{"mode":"tacagent"}`, 200); got != `"Recovery will be attempted shortly"` {
@@ -432,8 +412,8 @@ func TestAgentRecoveryPostgres(t *testing.T) {
 	msg = messages[0]
 	inner = msg["payload"].(map[any]any)
 	second = messages[1]["payload"].(map[any]any)
-	if msg["subject"] != bulkVisibleLinux || msg["func"] != "agent_recovery" || inner["action"] != "status" || second["action"] != "restart" || len(calls) != 0 {
-		t.Fatalf("native recovery with mesh node payload %v mesh calls %v", msg, calls)
+	if msg["subject"] != bulkVisibleLinux || msg["func"] != "agent_recovery" || inner["action"] != "status" || second["action"] != "restart" {
+		t.Fatalf("native recovery with mesh node payload %v", msg)
 	}
 	f.s.NATS = nil
 	f.call("POST", rec(bulkVisibleLinux), `{"mode":"tacagent"}`, 409)
@@ -449,24 +429,6 @@ func TestAgentRecoveryPostgres(t *testing.T) {
 	f.call("POST", rec(bulkVisibleLinux), `{}`, 400)
 	f.exec("UPDATE agents_agent SET plat='freebsd' WHERE id=23")
 	f.call("POST", rec(bulkVisibleLinux), `{"mode":"tacagent"}`, 501)
-	if len(calls) != 0 {
-		t.Fatal("rejected recovery reached MeshCentral")
-	}
-
-	got := f.call("GET", "/agents/"+bulkVisibleWin+"/5900/webvnc/", "", 200)
-	var vnc map[string]string
-	_ = json.Unmarshal([]byte(got), &vnc)
-	if vnc["vnc"] != "https://mesh.example.test:8443/novnc/vnc.html?ws=wss%3A%2F%2Fmesh.example.test:8443%2Fmeshrelay.ashx%3Fauth%3DC00KIE&show_dot=1&l=en&resize=scale&name=win-host" ||
-		vnc["hostname"] != "win-host" || vnc["client"] != "Acme" || vnc["site"] != "Site 11" {
-		t.Fatal(got)
-	}
-	f.call("GET", "/agents/"+bulkHidden+"/5900/webvnc/", "", 403)
-	f.exec("UPDATE agents_agent SET mesh_node_id='zz' WHERE id=21")
-	got = f.call("GET", "/agents/"+bulkVisibleWin+"/5900/webvnc/", "", 200)
-	if !strings.Contains(got, `"remote_provider":"go_agent"`) || !strings.Contains(got, `"vnc":""`) || !strings.Contains(got, `"vnc_available":false`) {
-		t.Fatal(got)
-	}
-	f.call("POST", "/agents/"+bulkVisibleWin+"/5900/webvnc/", "", 405)
 
 	f.call("GET", "/agents/bulkrecovery/", "", 503)
 	f.call("POST", "/agents/bulkrecovery/", "", 405)

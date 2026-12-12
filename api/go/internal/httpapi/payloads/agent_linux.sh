@@ -23,10 +23,8 @@ fi
 
 DEBUG=0
 INSECURE=0
-NOMESH=0
 
 agentDL='agentDLChange'
-meshDL='meshDLChange'
 
 apiURL='apiURLChange'
 token='tokenChange'
@@ -83,7 +81,7 @@ RemoveOldAgent() {
     fi
 }
 
-InstallMesh() {
+InstallRemoteTools() {
     if [ -f /etc/os-release ]; then
         distroID=$(
             . /etc/os-release
@@ -104,11 +102,9 @@ InstallMesh() {
         fi
     fi
 
-    # Wayland clipboard needs wl-copy/wl-paste; X11 path uses xclip.
-    # Callers: InstallMesh from generate_linux_install.
-    # User: "Kannst du die Zwischenablagen Probleme noch lösen ?"
+    # Remote-control clipboard: Wayland needs wl-copy/wl-paste, X11 uses xclip.
     if ! command -v wl-copy >/dev/null 2>&1 || ! command -v wl-paste >/dev/null 2>&1 || ! command -v xclip >/dev/null 2>&1; then
-        echo "Installing mesh clipboard tools (wl-clipboard / xclip)..."
+        echo "Installing clipboard tools (wl-clipboard / xclip)..."
         if command -v apt-get >/dev/null 2>&1; then
             DEBIAN_FRONTEND=noninteractive apt-get install -y wl-clipboard xclip || true
         elif command -v dnf >/dev/null 2>&1; then
@@ -122,20 +118,9 @@ InstallMesh() {
         elif command -v apk >/dev/null 2>&1; then
             apk add --no-cache wl-clipboard xclip || true
         else
-            echo "WARN: install wl-clipboard and xclip manually for Mesh clipboard support"
+            echo "WARN: install wl-clipboard and xclip manually for remote-control clipboard support"
         fi
     fi
-
-    meshTmpDir='/root/meshtemp'
-    mkdir -p $meshTmpDir
-
-    meshTmpBin="${meshTmpDir}/meshagent"
-    wget --no-check-certificate -q -O ${meshTmpBin} "${meshDL}"
-    chmod +x ${meshTmpBin}
-    mkdir -p ${meshDir}
-    env LC_ALL=en_US.UTF-8 LANGUAGE=en_US XAUTHORITY=foo DISPLAY=bar ${meshTmpBin} -install --installPath=${meshDir}
-    sleep 1
-    rm -rf ${meshTmpDir}
 }
 
 RemoveMesh() {
@@ -170,7 +155,7 @@ while [[ "$#" -gt 0 ]]; do
     case $1 in
     -debug | --debug | debug) DEBUG=1 ;;
     -insecure | --insecure | insecure) INSECURE=1 ;;
-    -nomesh | --nomesh | nomesh) NOMESH=1 ;;
+    -nomesh | --nomesh | nomesh) ;; # MeshCentral is retired; kept for old install commands
     *)
         echo "ERROR: Unknown parameter: $1"
         exit 1
@@ -189,22 +174,19 @@ if [ $? -ne 0 ]; then
 fi
 chmod +x ${agentBin}
 
-if [[ $NOMESH -eq 1 ]]; then
-    echo "Skipping mesh install"
-else
-    if [ -f "${meshSystemBin}" ]; then
-        RemoveMesh
-    fi
-    echo "Downloading and installing mesh agent..."
-    InstallMesh
+# MeshCentral is retired: remove a leftover MeshAgent, never install one.
+if [ -f "${meshSystemBin}" ] || [ -f "${meshSysD}" ]; then
+    echo "Removing old mesh agent..."
+    RemoveMesh
 fi
+InstallRemoteTools
 
 if [ ! -d "${agentBinPath}" ]; then
     echo "Creating ${agentBinPath}"
     mkdir -p ${agentBinPath}
 fi
 
-INSTALL_CMD="${agentBin} -m install -api ${apiURL} -client-id ${clientID} -site-id ${siteID} -agent-type ${agentType} -auth ${token}"
+INSTALL_CMD="${agentBin} -m install -nomesh -api ${apiURL} -client-id ${clientID} -site-id ${siteID} -agent-type ${agentType} -auth ${token}"
 
 if [[ $DEBUG -eq 1 ]]; then
     INSTALL_CMD+=" --log debug"

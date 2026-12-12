@@ -232,17 +232,10 @@ func TestRemoteConsentSettingsAndBlockedPaths(t *testing.T) {
 	if got := f.call("GET", "/agents/"+writeHidden+"/remote-consent/", "admin-key", "", 200); !strings.Contains(got, `"mode":"off"`) {
 		t.Fatal("anderer Kunde betroffen", got)
 	}
-	// Ungesicherte Wege sind gesperrt, MeshCentral liefert keinen Login-Token.
+	// Ungesicherte Wege sind gesperrt.
 	f.exec(`UPDATE agents_agent SET plat='darwin' WHERE agent_id=?`, writeVisible)
 	if got := f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409); !strings.Contains(got, "Einwilligung") {
 		t.Fatal(got)
-	}
-	f.s.registerAgentMeshCentral(f.app)
-	if got := f.call("GET", "/agents/"+writeVisible+"/meshcentral/", "admin-key", "", 200); strings.Contains(got, "login=") || !strings.Contains(got, `"consent_required":true`) {
-		t.Fatal(got)
-	}
-	if got := f.call("GET", "/agents/"+writeHidden+"/meshcentral/", "admin-key", "", 200); !strings.Contains(got, "login=") {
-		t.Fatal("MeshCentral ohne Einwilligungspflicht gesperrt", got)
 	}
 	// Gerät übersteuert den Kunden, Standort liegt dazwischen.
 	f.call("PUT", agent, "admin-key", `{"mode":"off"}`, 200)

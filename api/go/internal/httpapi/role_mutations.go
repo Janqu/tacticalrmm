@@ -7,7 +7,6 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
-	"github.com/Janqu/qdt-rmm-go/internal/mesh"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -86,7 +85,7 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 				return err
 			}
 		}
-		return mesh.Enqueue(tx)
+		return nil
 	})
 	if err != nil {
 		return roleWriteError(err)

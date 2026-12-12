@@ -25,7 +25,7 @@ import (
 // Monitoring status (core.views.status/status_v2), cache clearing and the
 // web-terminal feature probe. Deployment settings that Django reads from
 // local_settings.py come from the environment of the same name: MON_TOKEN,
-// CERT_FILE, NATS_STANDARD_PORT, NATS_WEBSOCKET_PORT, MESH_PORT, HOSTED, DEMO,
+// CERT_FILE, NATS_STANDARD_PORT, NATS_WEBSOCKET_PORT, HOSTED, DEMO,
 // TRMM_DISABLE_WEB_TERMINAL.
 
 func (s *Server) registerCoreStatus(app *fiber.App) {
@@ -150,7 +150,6 @@ type statusV2 struct {
 	CeleryQueueHealth    string          `json:"celery_queue_health"`
 	NatsStdPing          bool            `json:"nats_std_ping"`
 	NatsWsPing           bool            `json:"nats_ws_ping"`
-	MeshPing             bool            `json:"mesh_ping"`
 	ServicesRunning      json.RawMessage `json:"services_running"`
 }
 
@@ -176,7 +175,7 @@ func (s *Server) monitoringStatus(c fiber.Ctx, v2 bool) error {
 		if _, err := exec.LookPath("systemctl"); err != nil {
 			base.ServicesRunning = "not available in docker"
 		} else {
-			base.ServicesRunning = orderedServices("django:rmm", "mesh:meshcentral", "daphne", "celery", "celerybeat", "redis:redis-server", "postgres:postgresql", "mongo:mongod", "nats", "nats-api", "nginx")
+			base.ServicesRunning = orderedServices("django:rmm", "daphne", "celery", "celerybeat", "redis:redis-server", "postgres:postgresql", "mongo:mongod", "nats", "nats-api", "nginx")
 		}
 		return monitoringJSON(c, base)
 	}
@@ -189,8 +188,7 @@ func (s *Server) monitoringStatus(c fiber.Ctx, v2 bool) error {
 		CeleryQueueLen: queueLen, CeleryQueueHealth: health,
 		NatsStdPing:     localPortOpen(envPort("NATS_STANDARD_PORT", 4222)),
 		NatsWsPing:      localPortOpen(envPort("NATS_WEBSOCKET_PORT", 9235)),
-		MeshPing:        localPortOpen(envPort("MESH_PORT", 4430)),
-		ServicesRunning: orderedServices("mesh:meshcentral", "daphne", "celery", "celerybeat", "redis:redis-server", "nats", "nats-api"),
+		ServicesRunning: orderedServices("daphne", "celery", "celerybeat", "redis:redis-server", "nats", "nats-api"),
 	})
 }
 
