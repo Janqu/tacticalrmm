@@ -18,8 +18,14 @@ available_kb=$(df -Pk /rmmbackups/native | awk 'NR == 2 {print $4}')
 stage=$(mktemp -d /rmmbackups/native/.pending.XXXXXXXX)
 # A failed run must not fill the database disk: drop its partial files.
 trap 'rm -rf -- "$stage"' ERR
+# qdt_backup_blob holds the device backup contents (tens of GB, themselves
+# backups): the server backup keeps the table definition and the backup
+# catalogue but not the blob data, so a server restore has no device backup
+# contents. No foreign key references the table.
 for database in tacticalrmm meshcentral; do
-  runuser -u postgres -- pg_dump --format=custom "$database" >"$stage/$database.dump"
+  exclude=()
+  [[ $database != tacticalrmm ]] || exclude=(--exclude-table-data=public.qdt_backup_blob)
+  runuser -u postgres -- pg_dump --format=custom "${exclude[@]}" "$database" >"$stage/$database.dump"
   pg_restore --list "$stage/$database.dump" >/dev/null
 done
 runuser -u postgres -- pg_dumpall --roles-only >"$stage/roles.sql"
