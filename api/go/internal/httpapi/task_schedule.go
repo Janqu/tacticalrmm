@@ -120,21 +120,24 @@ func (s *Server) runScheduledTasks(ctx context.Context, now time.Time, dryRun bo
 	}
 	// ponytail: dispatch serially (up to 5s per publication); use bounded
 	// concurrency if measured fleet latency exceeds the scheduler minute.
+	defaultZone, zoneLoaded := "", false
 	for _, candidate := range candidates {
 		var subject, occurrence string
 		eligible := false
 		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			agent, err := readRow(tx, "agents_agent", candidate.AgentID, true)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			if err != nil {
+			// Lock and read only what scheduling uses, not the inventory columns.
+			var agents []struct{ Plat, AgentID, TimeZone string }
+			if err := tx.Raw("SELECT plat,agent_id,COALESCE(time_zone,'') AS time_zone FROM agents_agent WHERE id=? FOR UPDATE", candidate.AgentID).Scan(&agents).Error; err != nil {
 				return err
 			}
-			if agent["plat"] != "linux" && agent["plat"] != "darwin" {
+			if len(agents) == 0 {
 				return nil
 			}
-			subject = checkResultText(agent["agent_id"])
+			agent := agents[0]
+			if agent.Plat != "linux" && agent.Plat != "darwin" {
+				return nil
+			}
+			subject = agent.AgentID
 			task, err := effectiveAgentTask(tx, candidate.AgentID, candidate.TaskID, subject, true)
 			if taskDispatchNotFound(err) {
 				return nil
@@ -155,13 +158,16 @@ func (s *Server) runScheduledTasks(ctx context.Context, now time.Time, dryRun bo
 			if int64(checkResultInt(result["agent_id"])) != candidate.AgentID || int64(checkResultInt(result["task_id"])) != candidate.TaskID {
 				return nil
 			}
-			zone := checkResultText(agent["time_zone"])
+			zone := agent.TimeZone
 			if zone == "" {
-				core, err := readCore(tx, false)
-				if err != nil {
-					return err
+				if !zoneLoaded {
+					core, err := readCore(tx, false)
+					if err != nil {
+						return err
+					}
+					defaultZone, zoneLoaded = checkResultText(core["default_time_zone"]), true
 				}
-				zone = checkResultText(core["default_time_zone"])
+				zone = defaultZone
 			}
 			due, err := scheduledTaskDue(task, result, zone, now)
 			if err != nil || !due {
