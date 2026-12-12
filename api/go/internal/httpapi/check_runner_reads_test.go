@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 	"testing"
 )
@@ -71,6 +72,27 @@ func testAgentCheckRunner(t *testing.T, db *gorm.DB, id int64, agentID, token, o
 				t.Fatalf("script expansion: %v %v", args, env)
 			}
 		}
+	}
+	// Checks sharing a script reuse it within one response.
+	var record struct{ Payload json.RawMessage }
+	if err := db.Raw("SELECT to_jsonb(ch) AS payload FROM checks_check ch WHERE id=103").Scan(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	payload := record.Payload
+	scripts := newRunnerScripts()
+	if _, err := runnerCheckPayloadCached(db, id, payload, scripts); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("UPDATE scripts_script SET script_body='changed' WHERE id=81").Error; err != nil {
+		t.Fatal(err)
+	}
+	cached, err := runnerCheckPayloadCached(db, id, payload, scripts)
+	fresh, freshErr := runnerCheckPayload(db, id, payload)
+	if err != nil || freshErr != nil || cached["script"].(fiber.Map)["code"] != "echo hello" || fresh["script"].(fiber.Map)["code"] != "changed" {
+		t.Fatalf("script cache: %v %v %v %v", cached["script"], fresh["script"], err, freshErr)
+	}
+	if err := db.Exec("UPDATE scripts_script SET script_body='echo {{greeting}}' WHERE id=81").Error; err != nil {
+		t.Fatal(err)
 	}
 	if interval, err := effectiveAgentCheckInterval(db, id, agentID); err != nil || interval != 30 {
 		t.Fatalf("overridden interval not excluded: %d %v", interval, err)

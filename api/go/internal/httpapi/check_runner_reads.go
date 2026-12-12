@@ -93,8 +93,9 @@ func (s *Server) agentCheckRunner(c fiber.Ctx) error {
 		if err := query.Select("to_jsonb(ch) AS payload").Order("ch.id").Find(&records).Error; err != nil {
 			return err
 		}
+		scripts := newRunnerScripts()
 		for _, record := range records {
-			row, err := runnerCheckPayload(db, id, record.Payload)
+			row, err := runnerCheckPayloadCached(db, id, record.Payload, scripts)
 			if err != nil {
 				return err
 			}
@@ -104,7 +105,30 @@ func (s *Server) agentCheckRunner(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"agent": id, "check_interval": interval, "checks": out})
 }
 
+// runnerScript is a check's script as the agent receives it.
+type runnerScript struct {
+	ScriptBody, Shell string
+	RunAsUser         bool
+	Env               json.RawMessage
+	ScriptHash        *string
+}
+
+// runnerScripts memoizes scripts and snippets within one checkrunner
+// response: policy checks often share scripts and snippets.
+type runnerScripts struct {
+	scripts  map[any]runnerScript
+	snippets map[string]*string
+}
+
+func newRunnerScripts() *runnerScripts {
+	return &runnerScripts{scripts: map[any]runnerScript{}, snippets: map[string]*string{}}
+}
+
 func runnerCheckPayload(db *gorm.DB, agentPK int64, raw json.RawMessage) (map[string]any, error) {
+	return runnerCheckPayloadCached(db, agentPK, raw, newRunnerScripts())
+}
+
+func runnerCheckPayloadCached(db *gorm.DB, agentPK int64, raw json.RawMessage, cache *runnerScripts) (map[string]any, error) {
 	row, err := decodeRow(raw)
 	if err != nil {
 		return nil, err
@@ -117,22 +141,28 @@ func runnerCheckPayload(db *gorm.DB, agentPK int64, raw json.RawMessage) (map[st
 	row["script"] = nil
 	args, env := []string{}, []string{}
 	if scriptID != nil {
-		var script struct {
-			ScriptBody, Shell string
-			RunAsUser         bool
-			Env               json.RawMessage
-			ScriptHash        *string
-		}
-		if err := db.Table("scripts_script").Select("COALESCE(script_body,'') AS script_body,shell,run_as_user,to_jsonb(env_vars) AS env,script_hash").Where("id=?", scriptID).Take(&script).Error; err != nil {
-			return nil, err
+		script, ok := cache.scripts[scriptID]
+		if !ok {
+			if err := db.Table("scripts_script").Select("COALESCE(script_body,'') AS script_body,shell,run_as_user,to_jsonb(env_vars) AS env,script_hash").Where("id=?", scriptID).Take(&script).Error; err != nil {
+				return nil, err
+			}
+			cache.scripts[scriptID] = script
 		}
 		code, err := expandScriptSnippets(script.ScriptBody, func(name string) (string, bool, error) {
+			if code, ok := cache.snippets[name]; ok {
+				return derefString(code), code != nil, nil
+			}
 			var snippet struct{ Code string }
 			err := db.Table("scripts_scriptsnippet").Select("code").Where("name=?", name).Take(&snippet).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
+				cache.snippets[name] = nil
 				return "", false, nil
 			}
-			return snippet.Code, err == nil, err
+			if err != nil {
+				return "", false, err
+			}
+			cache.snippets[name] = &snippet.Code
+			return snippet.Code, true, nil
 		})
 		if err != nil {
 			return nil, scriptExpansionFailure(err)
@@ -174,4 +204,11 @@ func runnerCheckPayload(db *gorm.DB, agentPK int64, raw json.RawMessage) (map[st
 	}
 	row["script_args"], row["env_vars"] = args, env
 	return row, nil
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
