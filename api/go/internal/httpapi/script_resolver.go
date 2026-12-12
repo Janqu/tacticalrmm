@@ -19,7 +19,7 @@ type scriptModelRef struct {
 
 var scriptModelTables = map[string]string{"agent": "agents_agent", "site": "clients_site", "client": "clients_client"}
 var scriptModelFields = map[string]map[string]bool{
-	"agent":  scriptFieldSet("id agent_id hostname version operating_system plat goarch public_ip total_ram boot_time logged_in_username last_logged_in_user monitoring_type description overdue_email_alert overdue_text_alert overdue_dashboard_alert offline_time overdue_time check_interval needs_reboot choco_installed time_zone maintenance_mode block_policy_inheritance default_shell default_shell_custom site_id policy_id alert_template_id"),
+	"agent":  scriptFieldSet("id agent_id hostname version operating_system plat goarch public_ip total_ram boot_time logged_in_username last_logged_in_user monitoring_type description mesh_node_id overdue_email_alert overdue_text_alert overdue_dashboard_alert offline_time overdue_time check_interval needs_reboot choco_installed time_zone maintenance_mode block_policy_inheritance default_shell default_shell_custom site_id policy_id alert_template_id"),
 	"site":   scriptFieldSet("id name client_id block_policy_inheritance workstation_policy_id server_policy_id alert_template_id"),
 	"client": scriptFieldSet("id name block_policy_inheritance workstation_policy_id server_policy_id alert_template_id"),
 }
