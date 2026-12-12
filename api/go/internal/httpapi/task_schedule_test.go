@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -23,13 +24,48 @@ func TestScheduledTasksRequireNATSBeforeClaim(t *testing.T) {
 func TestScheduledTaskClaims(t *testing.T) {
 	dsn := os.Getenv("TRMM_TASK_SCHEDULE_TEST_DSN")
 	if dsn == "" {
-		t.Skip("run tools/compare_django.py --task-schedule-only")
+		t.Skip("set TRMM_TASK_SCHEDULE_TEST_DSN to a disposable loopback PostgreSQL database")
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
 		t.Fatal("isolated loopback database required")
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	// The job commits its own transactions, so the fixture lives in a
+	// throwaway schema instead of a rolled-back transaction.
+	schema := fmt.Sprintf("go_contract_%d", time.Now().UnixNano())
+	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPool, _ := admin.DB()
+	defer adminPool.Close()
+	defer admin.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
+	initial, err := os.ReadFile("../../migrations/000_initial.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := os.ReadFile("../../migrations/010_scheduled_task_claim.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := os.ReadFile("testdata/task_schedule_contract.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Transaction(func(tx *gorm.DB) error {
+		for _, statement := range []string{"CREATE SCHEMA " + schema, strings.ReplaceAll(string(initial), "public.", schema+"."), "SET LOCAL search_path TO " + schema, string(claims), string(fixture)} {
+			if err := tx.Exec(statement).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	query := u.Query()
+	query.Set("search_path", schema)
+	u.RawQuery = query.Encode()
+	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +74,9 @@ func TestScheduledTaskClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	var schema string
-	if err := db.Raw("SELECT current_schema()").Scan(&schema).Error; err != nil || !strings.HasPrefix(schema, "go_contract_") {
-		t.Fatal("isolated contract schema required")
+	var current string
+	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
+		t.Fatalf("isolated contract schema required: %q %v", current, err)
 	}
 	now := time.Date(2026, 9, 25, 10, 15, 0, 0, time.UTC)
 	server := &Server{DB: db}
