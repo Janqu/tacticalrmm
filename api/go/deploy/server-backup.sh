@@ -6,10 +6,18 @@ umask 077
 exec 9>/run/lock/qdt-rmm-server-backup.lock
 flock -n 9 || { echo 'A server backup is already running.' >&2; exit 1; }
 install -d -m 0700 /rmmbackups/native
+# Backups share the database disk: keep this many complete backups and
+# require room for one more (size of the newest plus 10 GiB reserve).
+keep=${QDT_SERVER_BACKUP_KEEP:-2}
+[[ $keep =~ ^[1-9][0-9]*$ ]] || { echo 'QDT_SERVER_BACKUP_KEEP must be a positive integer.' >&2; exit 2; }
+latest=$(find /rmmbackups/native -mindepth 1 -maxdepth 1 -type d -name '20*Z' | sort | tail -n 1)
+needed_kb=10485760
+[[ -z $latest ]] || needed_kb=$((needed_kb + $(du -sk "$latest" | cut -f1)))
 available_kb=$(df -Pk /rmmbackups/native | awk 'NR == 2 {print $4}')
-[[ $available_kb -ge 10485760 ]] || { echo 'Backup requires at least 10 GiB free; keep database disk space reserved.' >&2; exit 1; }
+[[ $available_kb -ge $needed_kb ]] || { echo "Backup needs $((needed_kb / 1048576)) GiB free, $((available_kb / 1048576)) GiB available; keep database disk space reserved." >&2; exit 1; }
 stage=$(mktemp -d /rmmbackups/native/.pending.XXXXXXXX)
-# Failed backups remain private for diagnosis; only complete directories get published.
+# A failed run must not fill the database disk: drop its partial files.
+trap 'rm -rf -- "$stage"' ERR
 for database in tacticalrmm meshcentral; do
   runuser -u postgres -- pg_dump --format=custom "$database" >"$stage/$database.dump"
   pg_restore --list "$stage/$database.dump" >/dev/null
@@ -34,4 +42,10 @@ systemctl list-unit-files --no-pager >"$stage/unit-states.txt"
 destination="/rmmbackups/native/$(date -u +%Y%m%dT%H%M%SZ)"
 [[ ! -e $destination ]]
 mv -T "$stage" "$destination"
+trap - ERR
 printf 'Backup complete: %s\n' "$destination"
+# Only after a verified new backup: remove the oldest beyond $keep.
+find /rmmbackups/native -mindepth 1 -maxdepth 1 -type d -name '20*Z' | sort -r | tail -n +"$((keep + 1))" | while IFS= read -r old; do
+  rm -rf -- "$old"
+  printf 'Removed old backup: %s\n' "$old"
+done
