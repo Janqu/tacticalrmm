@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -41,7 +43,7 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		if err := lockCheckResult(tx, *principal.AgentID, checkID); err != nil {
 			return err
 		}
-		agent, err := readRow(tx, "agents_agent", *principal.AgentID, false)
+		agent, err := resultAgent(tx, *principal.AgentID, false)
 		if err != nil {
 			return lookupError(err, "Agent")
 		}
@@ -194,6 +196,27 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 
 // lockCheckResult serializes writers of one agent's result for one check.
 // Taken before any result or dispatch row lock.
+// resultAgent reads the agent fields check/task result handling and alerting
+// use (checkResultAlerts, taskRunnerAlerts, effectiveCheckAlertTemplate,
+// syncServiceRMMTicket), not the whole row: wmi_detail, services and disks
+// are tens of KB and this runs for every result.
+func resultAgent(tx *gorm.DB, id int64, lock bool) (map[string]any, error) {
+	var raw []byte
+	query := `SELECT jsonb_build_object('id',id,'agent_id',agent_id,'hostname',hostname,'site_id',site_id,
+ 'monitoring_type',monitoring_type,'policy_id',policy_id,'maintenance_mode',maintenance_mode) FROM agents_agent WHERE id=?`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	row := tx.Raw(query, id).Row()
+	if err := row.Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return nil, err
+	}
+	return decodeRow(raw)
+}
+
 func lockCheckResult(tx *gorm.DB, agentPK, checkID int64) error {
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", fmt.Sprintf("checkresult:%d:%d", agentPK, checkID)).Error; err != nil {
 		return fmt.Errorf("lock check result %d/%d: %w", agentPK, checkID, err)

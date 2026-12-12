@@ -99,9 +99,13 @@ func publishPaced(ctx context.Context, bus JobPublisher, stats *PublishJobStats,
 	return nil
 }
 
+// scheduledAgentColumns are the scheduledAgent fields; without an explicit
+// Select gorm reads every column, including the agent inventory.
+const scheduledAgentColumns = "id,agent_id,hostname,version,plat,operating_system,goarch,last_seen,offline_time,overdue_time"
+
 func scheduledAgents(conn *gorm.DB, where string, args ...any) ([]scheduledAgent, error) {
 	var agents []scheduledAgent
-	query := conn.Table("agents_agent").Select("id,agent_id,hostname,version,plat,operating_system,goarch,last_seen,offline_time,overdue_time").Order("id")
+	query := conn.Table("agents_agent").Select(scheduledAgentColumns).Order("id")
 	if where != "" {
 		query = query.Where(where, args...)
 	}
@@ -331,7 +335,7 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 				}
 				// Share the agent row lock with manual updates and recheck live metadata.
 				var current scheduledAgent
-				if err := tx.Table("agents_agent").Where("id=?", agent.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current).Error; err != nil {
+				if err := tx.Table("agents_agent").Select(scheduledAgentColumns).Where("id=?", agent.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current).Error; err != nil {
 					return err
 				}
 				if !agentUpdateOlder(current.Version, latest) {

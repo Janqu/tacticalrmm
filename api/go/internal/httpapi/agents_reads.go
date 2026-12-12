@@ -166,10 +166,13 @@ type agentListRow struct {
 	Tags                  json.RawMessage `gorm:"column:tags"`
 }
 
-const agentListSelect = `a.id, a.agent_id, a.hostname, a.monitoring_type, a.description, a.needs_reboot,
+// agentListSelect trims wmi_detail to the keys agentTableEntry reads; the
+// full inventory is tens of KB per agent.
+var agentListSelect = `a.id, a.agent_id, a.hostname, a.monitoring_type, a.description, a.needs_reboot,
 	a.overdue_text_alert, a.overdue_email_alert, a.overdue_dashboard_alert, a.last_seen, a.boot_time,
 	a.maintenance_mode, a.logged_in_username, a.last_logged_in_user, a.policy_id, a.block_policy_inheritance,
-	a.plat, a.goarch, a.version, a.operating_system, a.public_ip, a.wmi_detail, a.offline_time, a.overdue_time,
+	a.plat, a.goarch, a.version, a.operating_system, a.public_ip, a.offline_time, a.overdue_time,
+	` + wmiSubsetSQL("a.wmi_detail", append([]string{"cpu", "cpus", "graphics", "gpus", "network_config", "local_ips", "disk", "disks", "proxmox"}, wmiMakeModelSerialKeys...)...) + ` AS wmi_detail,
 	s.name AS site_name, c.name AS client_name, a.alert_template_id, t.name AS template_name,
 	t.agent_always_email AS template_email, t.agent_always_text AS template_text, t.agent_always_alert AS template_alert,
 	EXISTS (SELECT 1 FROM winupdate_winupdate w WHERE w.agent_id = a.id AND w.action = 'approve' AND NOT w.installed) AS has_patches_pending,

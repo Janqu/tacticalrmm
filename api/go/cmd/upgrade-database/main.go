@@ -112,6 +112,10 @@ var migrations = []string{
 	"123_asset_credentials.sql",
 	"124_portal_tags.sql",
 	"125_report_mails_presence.sql",
+	"126_floorplan_symbol_scale.sql",
+	"127_floorplan_meters_per_unit.sql",
+	"128_alerts_open_index.sql",
+	"129_history_log_indexes.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

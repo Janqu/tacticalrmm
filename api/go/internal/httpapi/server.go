@@ -169,7 +169,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		IdleTimeout:                  60 * time.Second,
 		ErrorHandler:                 s.handleError,
 	})
-	app.Use(requestid.New(), recover.New())
+	app.Use(requestid.New(), recover.New(), compressJSON)
 	app.Use(func(c fiber.Ctx) error {
 		limit := 4 * 1024 * 1024
 		if c.Method() == fiber.MethodPatch && c.Path() == "/api/v3/checkrunner/" {

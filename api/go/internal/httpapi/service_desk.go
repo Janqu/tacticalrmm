@@ -566,7 +566,7 @@ func (s *Server) serviceSave(c fiber.Ctx) error {
 		}
 		if r.AgentID != nil {
 			var agent struct{ ID int64 }
-			if e := tx.Table("agents_agent").Where("id=? AND site_id=?", *r.AgentID, r.SiteID).Clauses(clause.Locking{Strength: "SHARE"}).Take(&agent).Error; e != nil {
+			if e := tx.Table("agents_agent").Select("id").Where("id=? AND site_id=?", *r.AgentID, r.SiteID).Clauses(clause.Locking{Strength: "SHARE"}).Take(&agent).Error; e != nil {
 				if errors.Is(e, gorm.ErrRecordNotFound) {
 					return fiber.NewError(400, "Das Gerät muss zum ausgewählten Standort gehören.")
 				}

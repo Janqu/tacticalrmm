@@ -138,6 +138,10 @@ services:
       - ./api/go/migrations/123_asset_credentials.sql:/docker-entrypoint-initdb.d/123_asset_credentials.sql:ro
       - ./api/go/migrations/124_portal_tags.sql:/docker-entrypoint-initdb.d/124_portal_tags.sql:ro
       - ./api/go/migrations/125_report_mails_presence.sql:/docker-entrypoint-initdb.d/125_report_mails_presence.sql:ro
+      - ./api/go/migrations/126_floorplan_symbol_scale.sql:/docker-entrypoint-initdb.d/126_floorplan_symbol_scale.sql:ro
+      - ./api/go/migrations/127_floorplan_meters_per_unit.sql:/docker-entrypoint-initdb.d/127_floorplan_meters_per_unit.sql:ro
+      - ./api/go/migrations/128_alerts_open_index.sql:/docker-entrypoint-initdb.d/128_alerts_open_index.sql:ro
+      - ./api/go/migrations/129_history_log_indexes.sql:/docker-entrypoint-initdb.d/129_history_log_indexes.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

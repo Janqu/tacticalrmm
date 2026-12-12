@@ -1,0 +1,16 @@
+[Unit]
+Description=QDT RMM native policy and alert-template cache synchronization
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tactical
+Group=tactical
+EnvironmentFile=/etc/qdt-rmm/api.env
+ExecStart=/opt/rmm-go-trial/scheduled-jobs --job sync-policy-cache
+TimeoutStartSec=11min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

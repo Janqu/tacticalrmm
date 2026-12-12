@@ -27,6 +27,12 @@ func effectiveAgentCheckInterval(db *gorm.DB, id int64, agentID string) (int, er
 	if err != nil {
 		return 0, err
 	}
+	return checkIntervalFor(db, interval, ids)
+}
+
+// checkIntervalFor lowers the agent's base interval to its shortest custom
+// check interval among the effective checks ids.
+func checkIntervalFor(db *gorm.DB, interval int, ids []int64) (int, error) {
 	if len(ids) > 0 {
 		var custom int
 		if err := db.Table("checks_check").Select("COALESCE(MIN(run_interval),0)").Where("id IN ? AND run_interval>0", ids).Scan(&custom).Error; err != nil {

@@ -1196,10 +1196,12 @@ finish within the scheduling minute.
 
 Run the command once per minute when handing over the Python
 `core.tasks.scheduled_task_runner` schedule; never run both producers concurrently.
-It does not install or switch production scheduling. Use
-`compare_django.py --task-schedule-only --jobs-binary /path/to/scheduled-jobs
---nats-url nats://127.0.0.1:54222` for 48 isolated Django/NATS/claim contracts,
-including the database-backed Go race check.
+It does not install or switch production scheduling. The claim and
+ambiguous-publication contract runs without Django:
+`TRMM_TASK_SCHEDULE_TEST_DSN=postgresql://…@127.0.0.1:…/db go test ./internal/httpapi -run TestScheduledTaskClaims`
+builds and drops its own `go_contract_*` schema. The older
+`compare_django.py --task-schedule-only` contracts need the retired Python
+backend.
 
 ### Windows task synchronization
 

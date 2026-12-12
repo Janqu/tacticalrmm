@@ -46,15 +46,30 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 			stats.AlreadyRunning = true
 			return nil
 		}
-		var ids []int64
-		if err := tx.Table("agents_agent").Order("id").Pluck("id", &ids).Error; err != nil {
+		// One read for all agents and their open availability alerts instead
+		// of two queries per agent; only the fields the sweep, its alert
+		// template lookup and syncServiceRMMTicket use (no inventory columns).
+		var agentRows [][]byte
+		if err := tx.Raw(`SELECT jsonb_build_object('id',id,'agent_id',agent_id,'hostname',hostname,'site_id',site_id,
+ 'monitoring_type',monitoring_type,'policy_id',policy_id,'maintenance_mode',maintenance_mode,'last_seen',last_seen,
+ 'offline_time',offline_time,'overdue_time',overdue_time,'version',version,'overdue_dashboard_alert',overdue_dashboard_alert,
+ 'overdue_email_alert',overdue_email_alert,'overdue_text_alert',overdue_text_alert) FROM agents_agent ORDER BY id`).Scan(&agentRows).Error; err != nil {
 			return err
 		}
-		for _, id := range ids {
-			agent, err := readRow(tx, "agents_agent", id, false)
+		var openRows []struct{ AgentID, ID int64 }
+		if err := tx.Raw("SELECT agent_id, id FROM alerts_alert WHERE alert_type='availability' AND resolved=false AND agent_id IS NOT NULL ORDER BY id").Scan(&openRows).Error; err != nil {
+			return err
+		}
+		openByAgent := map[int64][]int64{}
+		for _, row := range openRows {
+			openByAgent[row.AgentID] = append(openByAgent[row.AgentID], row.ID)
+		}
+		for _, raw := range agentRows {
+			agent, err := decodeRow(raw)
 			if err != nil {
 				return err
 			}
+			id := int64(checkResultInt(agent["id"]))
 			if agent["maintenance_mode"] == true {
 				continue
 			}
@@ -74,10 +89,7 @@ func (s *Server) processAgentAvailability(ctx context.Context, now time.Time, dr
 					continue
 				}
 			}
-			var open []int64
-			if err := tx.Table("alerts_alert").Where("agent_id=? AND alert_type='availability' AND resolved=false", id).Order("id").Pluck("id", &open).Error; err != nil {
-				return err
-			}
+			open := openByAgent[id]
 			if recovery && len(open) == 0 {
 				continue
 			}

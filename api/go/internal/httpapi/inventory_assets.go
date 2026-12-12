@@ -45,7 +45,7 @@ func (s *Server) inventoryAssets(c fiber.Ctx) error {
  'site_name',x.name,'client_id',x.client_id,'client_name',parent.name,
  'profile_name',p.name,'profile_defaults',p.defaults,'purchase_price',a.purchase_price::text,
  'agent_data', CASE WHEN g.id IS NULL THEN NULL ELSE jsonb_build_object(
- 'agent_id',g.agent_id,'hostname',g.hostname,'plat',g.plat,'wmi_detail',g.wmi_detail,
+ 'agent_id',g.agent_id,'hostname',g.hostname,'plat',g.plat,'wmi_detail',` + wmiSubsetSQL("g.wmi_detail", wmiMakeModelSerialKeys...) + `,
  'operating_system',g.operating_system,'total_ram',g.total_ram,'public_ip',g.public_ip,
  'last_seen',g.last_seen,'offline_time',g.offline_time,'overdue_time',g.overdue_time,'monitoring_type',g.monitoring_type) END,
  'snmp_data', CASE WHEN d.id IS NULL THEN NULL ELSE jsonb_build_object(

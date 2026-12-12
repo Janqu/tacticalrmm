@@ -61,6 +61,18 @@ func TestNativeScheduleOwnership(t *testing.T) {
 	}
 }
 
+// Policy sync keeps its own timer (excluded above); NOTIFICATION-WORKERS.md installs these files.
+func TestPolicySyncUnitsShipped(t *testing.T) {
+	service, err := os.ReadFile("systemd/qdt-rmm-policy-sync.service")
+	if err != nil || !strings.Contains(string(service), "ExecStart=/opt/rmm-go-trial/scheduled-jobs --job sync-policy-cache") {
+		t.Fatal("policy-sync service missing or wrong job", err)
+	}
+	timer, err := os.ReadFile("systemd/qdt-rmm-policy-sync.timer")
+	if err != nil || !strings.Contains(string(timer), "Unit=qdt-rmm-policy-sync.service") {
+		t.Fatal("policy-sync timer missing", err)
+	}
+}
+
 func TestNativeScheduleInstallRollback(t *testing.T) {
 	source, err := os.ReadFile("native-schedules.sh")
 	if err != nil {

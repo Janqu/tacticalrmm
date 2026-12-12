@@ -212,10 +212,13 @@ func TestEEReportingAssetsAndBoundaries(t *testing.T) {
 	if status != 200 || string(body) != `{"b":1,"a":[1,2]}` || !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
 		t.Fatalf("queryschema: %d %s", status, body)
 	}
-	for _, target := range []string{"/reporting/templates/preview/", "/reporting/templates/preview/analysis/"} {
-		if status, _, body := eeDo(t, app, "POST", target, map[string]any{"variables": ""}, ""); status != 501 || !strings.Contains(string(body), "not available") {
-			t.Fatalf("%s: %d %s", target, status, body)
-		}
+	// Preview renders natively (eereport_render_test.go); only PDF output is still unavailable.
+	if status, _, body := eeDo(t, app, "POST", "/reporting/templates/preview/", map[string]any{"variables": ""}, ""); status != 400 || !strings.Contains(string(body), `"template_md":["This field is required."]`) {
+		t.Fatalf("preview validation: %d %s", status, body)
+	}
+	pdf := map[string]any{"template_md": "x", "type": "html", "template_variables": "", "dependencies": map[string]any{}, "format": "pdf"}
+	if status, _, body := eeDo(t, app, "POST", "/reporting/templates/preview/", pdf, ""); status != 501 || !strings.Contains(string(body), "not available") {
+		t.Fatalf("preview pdf: %d %s", status, body)
 	}
 	if status, _, body := eeDo(t, app, "POST", "/reporting/templates/preview/analysis/", map[string]any{}, ""); status != 400 || string(body) != `"'variables' is required"` {
 		t.Fatalf("analysis validation: %d %s", status, body)

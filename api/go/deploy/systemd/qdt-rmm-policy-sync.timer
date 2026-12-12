@@ -1,0 +1,11 @@
+[Unit]
+Description=Process queued QDT RMM policy changes
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+Unit=qdt-rmm-policy-sync.service
+
+[Install]
+WantedBy=timers.target
