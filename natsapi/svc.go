@@ -84,7 +84,7 @@ func Svc(logger *logrus.Logger, cfg string) {
 					}
 					logger.Debugln("Public IP", p)
 					stmt := `
-					UPDATE agents_agent SET public_ip=$1 WHERE agents_agent.agent_id=$2;`
+					UPDATE agents_agent SET public_ip=$1 WHERE agents_agent.agent_id=$2 AND public_ip IS DISTINCT FROM $1;`
 					_, err = db.Exec(stmt, p.PublicIP, p.Agentid)
 					if err != nil {
 						logger.Errorln(err)
@@ -99,25 +99,21 @@ func Svc(logger *logrus.Logger, cfg string) {
 					if !validAgent(logger, msg.Subject, r.Agentid) {
 						return
 					}
+					// One statement, and no write when nothing changed: agents
+					// repeat the same info every few minutes.
 					stmt := `
 						UPDATE agents_agent
 						SET hostname=$1, operating_system=$2,
-						plat=$3, total_ram=$4, boot_time=$5, needs_reboot=$6, logged_in_username=$7, goarch=$8
-						WHERE agents_agent.agent_id=$9;`
+						plat=$3, total_ram=$4, boot_time=$5, needs_reboot=$6, logged_in_username=$7, goarch=$8,
+						last_logged_in_user=CASE WHEN $7 <> 'None' THEN $7 ELSE last_logged_in_user END
+						WHERE agents_agent.agent_id=$9
+						AND (hostname, operating_system, plat, total_ram, boot_time, needs_reboot, logged_in_username, goarch, last_logged_in_user)
+						IS DISTINCT FROM ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $7 <> 'None' THEN $7 ELSE last_logged_in_user END);`
 
 					logger.Debugln("Info", r)
 					_, err = db.Exec(stmt, r.Hostname, r.OS, r.Platform, r.TotalRAM, r.BootTime, r.RebootNeeded, r.Username, r.GoArch, r.Agentid)
 					if err != nil {
 						logger.Errorln(err)
-					}
-
-					if r.Username != "None" {
-						stmt = `UPDATE agents_agent SET last_logged_in_user=$1 WHERE agents_agent.agent_id=$2;`
-						logger.Debugln("Updating last logged in user:", r.Username)
-						_, err = db.Exec(stmt, r.Username, r.Agentid)
-						if err != nil {
-							logger.Errorln(err)
-						}
 					}
 				}
 			}()
@@ -136,7 +132,7 @@ func Svc(logger *logrus.Logger, cfg string) {
 						return
 					}
 					stmt := `
-					UPDATE agents_agent SET disks=$1 WHERE agents_agent.agent_id=$2;`
+					UPDATE agents_agent SET disks=$1 WHERE agents_agent.agent_id=$2 AND disks IS DISTINCT FROM $1;`
 
 					_, err = db.Exec(stmt, b, r.Agentid)
 					if err != nil {
@@ -160,7 +156,7 @@ func Svc(logger *logrus.Logger, cfg string) {
 					}
 
 					stmt := `
-					UPDATE agents_agent SET services=$1 WHERE agents_agent.agent_id=$2;`
+					UPDATE agents_agent SET services=$1 WHERE agents_agent.agent_id=$2 AND services IS DISTINCT FROM $1;`
 
 					_, err = db.Exec(stmt, b, r.Agentid)
 					if err != nil {
@@ -183,7 +179,7 @@ func Svc(logger *logrus.Logger, cfg string) {
 						return
 					}
 					stmt := `
-					UPDATE agents_agent SET wmi_detail=$1 WHERE agents_agent.agent_id=$2;`
+					UPDATE agents_agent SET wmi_detail=$1 WHERE agents_agent.agent_id=$2 AND wmi_detail IS DISTINCT FROM $1;`
 
 					_, err = db.Exec(stmt, b, r.Agentid)
 					if err != nil {
