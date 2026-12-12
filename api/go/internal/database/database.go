@@ -28,7 +28,11 @@ func Open(ctx context.Context, dsn string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("open PostgreSQL: %w", err)
 	}
 	pool.SetMaxOpenConns(20)
-	pool.SetMaxIdleConns(5)
+	// Keep half the pool warm: with 5 idle slots every burst of agent
+	// callbacks closed and reopened connections (backend start plus auth).
+	// Connections idle for five minutes are still released.
+	pool.SetMaxIdleConns(10)
+	pool.SetConnMaxIdleTime(5 * time.Minute)
 	pool.SetConnMaxLifetime(30 * time.Minute)
 	if err := pool.PingContext(ctx); err != nil {
 		_ = pool.Close()
