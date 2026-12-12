@@ -4,10 +4,9 @@ package httpapi
 //
 // Everything with plain data semantics is native: CRUD, import/export, shared
 // templates, asset management, query schema and replay of stored history in
-// html/plaintext. Rendering is NOT ported: templates are sandboxed Jinja2 with
-// Markdown extensions whose data sources are an ORM-call DSL
-// (getattr(queryset, op)(**values)), charts are Plotly and PDFs are WeasyPrint.
-// Those routes reject with 501 instead of rendering differently.
+// html/plaintext. Template preview and variable analysis render natively
+// (eereport_render.go, eereport_dsl.go). Still 501: PDF output (WeasyPrint),
+// run/email of stored templates and schedules; Plotly charts are rejected.
 
 import (
 	"bytes"
@@ -87,8 +86,8 @@ func (s *Server) eeRoutes(app *fiber.App, auth, optionalAuth fiber.Handler) {
 	app.Post("/reporting/templates/shared/", auth, perms, s.eeSharedImport)
 	app.Post("/reporting/templates/"+pk+"run/", auth, gen, s.eeRenderTemplate)
 	app.Post("/reporting/templates/"+pk+"email/", auth, gen, s.eeRenderTemplate)
-	app.Post("/reporting/templates/preview/", auth, perms, eeRenderUnavailableHandler)
-	app.Post("/reporting/templates/preview/analysis/", auth, gen, eeAnalysis)
+	app.Post("/reporting/templates/preview/", auth, perms, s.eePreview)
+	app.Post("/reporting/templates/preview/analysis/", auth, gen, s.eeAnalysis)
 	app.Post("/reporting/schedules/"+pk+"run/", auth, perms, s.eeRunSchedule)
 	app.Add(read, "/reporting/history/", auth, perms, s.eeList(eeHistory))
 	app.Delete("/reporting/history/"+pk, auth, perms, s.eeDelete(eeHistory))
@@ -637,17 +636,6 @@ func (s *Server) eeDelete(m *eeModel) fiber.Handler {
 // ---- rendering boundary ----
 
 func eeRenderUnavailableHandler(c fiber.Ctx) error { return fiber.NewError(501, eeRenderUnavailable) }
-
-func eeAnalysis(c fiber.Ctx) error {
-	input, err := jsonObject(c)
-	if err != nil {
-		return err
-	}
-	if raw, ok := input["variables"]; !ok || jsonType(raw) == "NoneType" {
-		return c.Status(400).JSON("'variables' is required")
-	}
-	return eeRenderUnavailableHandler(c)
-}
 
 // eeFormat reproduces `format = request.data["format"]` plus the choice check.
 func eeFormat(c fiber.Ctx) (string, error) {
