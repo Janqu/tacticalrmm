@@ -43,7 +43,7 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 		if err := lockCheckResult(tx, *principal.AgentID, checkID); err != nil {
 			return err
 		}
-		agent, err := checkResultAgent(tx, *principal.AgentID)
+		agent, err := resultAgent(tx, *principal.AgentID, false)
 		if err != nil {
 			return lookupError(err, "Agent")
 		}
@@ -196,14 +196,18 @@ func (s *Server) checkRunnerResult(c fiber.Ctx) error {
 
 // lockCheckResult serializes writers of one agent's result for one check.
 // Taken before any result or dispatch row lock.
-// checkResultAgent reads the agent fields result handling and alerting use
-// (checkResultAlerts, effectiveCheckAlertTemplate, syncServiceRMMTicket),
-// not the whole row: wmi_detail, services and disks are tens of KB and this
-// runs for every check result.
-func checkResultAgent(tx *gorm.DB, id int64) (map[string]any, error) {
+// resultAgent reads the agent fields check/task result handling and alerting
+// use (checkResultAlerts, taskRunnerAlerts, effectiveCheckAlertTemplate,
+// syncServiceRMMTicket), not the whole row: wmi_detail, services and disks
+// are tens of KB and this runs for every result.
+func resultAgent(tx *gorm.DB, id int64, lock bool) (map[string]any, error) {
 	var raw []byte
-	row := tx.Raw(`SELECT jsonb_build_object('id',id,'agent_id',agent_id,'hostname',hostname,'site_id',site_id,
- 'monitoring_type',monitoring_type,'policy_id',policy_id,'maintenance_mode',maintenance_mode) FROM agents_agent WHERE id=?`, id).Row()
+	query := `SELECT jsonb_build_object('id',id,'agent_id',agent_id,'hostname',hostname,'site_id',site_id,
+ 'monitoring_type',monitoring_type,'policy_id',policy_id,'maintenance_mode',maintenance_mode) FROM agents_agent WHERE id=?`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	row := tx.Raw(query, id).Row()
 	if err := row.Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, gorm.ErrRecordNotFound

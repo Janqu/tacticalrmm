@@ -193,7 +193,7 @@ func (s *Server) taskRunnerResult(c fiber.Ctx) error {
 		if err := tx.Exec("SET LOCAL lock_timeout='5s'").Error; err != nil {
 			return err
 		}
-		agent, err := readRow(tx, "agents_agent", agentPK, true)
+		agent, err := resultAgent(tx, agentPK, true)
 		if err != nil {
 			return err
 		}
