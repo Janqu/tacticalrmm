@@ -8,10 +8,9 @@ relying on this address long term. Access is limited to the LAN/VPN.
 | --- | --- |
 | rmm2.q-dt.de | Static frontend |
 | api2.q-dt.de | Go API on 127.0.0.1:18082, with Go dashboard WebSocket |
-| mesh2.q-dt.de | Separate MeshCentral on 127.0.0.1:14430 |
 
 All API paths go to Go. There is no Python API, Django fallback or Celery
-runtime in CT107. PostgreSQL16, Redis, NATS, Mesh and credentials are independent.
+runtime in CT107. PostgreSQL16, Redis, NATS and credentials are independent.
 Production rmm.q-dt.de is not routed here and must not be modified.
 
 The checked-in LXC helpers are being retired in favor of the root Compose stack;
@@ -22,7 +21,7 @@ database were not deleted.
 
 ## Runtime and updates
 
-Services: trmm-go, trmm-mesh, nginx, postgresql, redis-server, nats-server.
+Services: trmm-go, nginx, postgresql, redis-server, nats-server.
 Environment: `/etc/trmm-staging.env` (root:trmm 0640).
 Binary: `/opt/trmm/bin/trmm-go`. Copy a new binary to `.next`, rename, then
 restart only `trmm-go` through `pct exec 107` on Proxmox. Do not rerun schema
@@ -45,7 +44,7 @@ The Allauth config endpoint advertises no SSO providers. Unsupported server
 scripts, web terminal, SSO and AI are disabled in dashboard capabilities.
 
 The agent installer explicitly returns HTTP501: a usable installer requires
-Go enrollment, Mesh agent delivery, agent configuration/check-in and individual
+Go enrollment, agent configuration/check-in and individual
 NATS credentials. These are not complete. No real agent is enrolled here.
 Inventory writes, encrypted documents and SNMP scan/poll operations must not be
 assumed migrated merely because their list views load.

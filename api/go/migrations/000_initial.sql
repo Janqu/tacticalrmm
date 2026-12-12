@@ -1,6 +1,6 @@
 -- qdt-rmm fresh PostgreSQL schema; empty database only.
 -- Derived from local model metadata, contains no users, credentials or production data.
--- Apply 001_mesh_sync.sql and 002_script_note_completion.sql afterwards.
+-- Apply 002_script_note_completion.sql afterwards.
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;

@@ -8,11 +8,11 @@ A bounded production management-API trial began on 2026-09-27, with automatic
 rollback scheduled after 30 minutes. See [the operational record](deploy/PRODUCTION_TRIAL_2026-09-27.md).
 Agent callbacks and Python schedulers remain in place; this is not full cutover.
 The work recorded for 2026-10-02 below is local only: nothing was deployed, and no
-production system, real agent, IdP, SMTP server or MeshCentral was used.
+production system, real agent, IdP or SMTP server was used.
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| Agent runtime | Enrollment, scoped NATS credentials, telemetry, check/task callbacks; opt-in check remediation queue, POSIX task-result sync, scheduled execution and Windows task reconciliation; check reset/resetall/csbulkrun, task run, script test/download, software uninstall; agent bulk actions/maintenance, recover, webvnc; agent PUT/DELETE, notes POST, MeshCentral POST/recover, codesign POST/PATCH; WebSockets `/ws/agent/<id>/cmd/` and `/terminal/<session>/`; mesh callbacks (meshexe/syncmesh/meshreinstall/choco) and client deployments CRUD; winupdate reboot completion, task and combined collector/note callbacks, legacy note adoption, script `output=email` via the SMTP queue (migration 027); immediate NATS credential revocation on agent/user delete; `remove-orphaned-tasks` name sweep + UI maintenance | Remaining automatic dispatch; production timer enablement |
+| Agent runtime | Enrollment, scoped NATS credentials, telemetry, check/task callbacks; opt-in check remediation queue, POSIX task-result sync, scheduled execution and Windows task reconciliation; check reset/resetall/csbulkrun, task run, script test/download, software uninstall; agent bulk actions/maintenance, recover, webvnc; agent PUT/DELETE, notes POST, recover, codesign POST/PATCH; WebSockets `/ws/agent/<id>/cmd/` and `/terminal/<session>/`; agent callbacks (choco) and client deployments CRUD; winupdate reboot completion, task and combined collector/note callbacks, legacy note adoption, script `output=email` via the SMTP queue (migration 027); immediate NATS credential revocation on agent/user delete; `remove-orphaned-tasks` name sweep + UI maintenance | Remaining automatic dispatch; production timer enablement |
 | Automation/policy | Checks/tasks writes, policy and alert-template writes, policy task run/status; client/site/core/alert-template changes enqueue `go_policy_sync` (migration 034); `scheduled-jobs --job sync-policy-cache` reconciles | Celery retired 2026-10-28; policy sync runs from its own `deploy/systemd/qdt-rmm-policy-sync.timer` (deliberately not in `native-schedules.sh`) |
 | Core/accounts | Core status/v2 status, clearcache, webtermperms, schedules CRUD, urlaction run/test, smstest (Twilio, stdlib); SSO providers/settings and OIDC flow (go-oidc); Matrix channel list/create/PUT/history; scoped `/agents/bulkrecovery/` (`QDT_AGENT_RECOVERIES_ENABLED`); opt-in durable uninstall (`QDT_AGENT_REMOVALS_ENABLED`) | `/api/schema/` and swagger-ui; `/ws/trmmcli/`, `/core/serverscript/test/` and `run_on_server` (501, no interpreters in the image, would expose API secrets); FreeBSD agent artifact and wrapped EXE installers (501, external `EXE_GEN_URL` service); codesign POST with a valid token (501, would push upstream builds); beta/v1 API (not requested) |
 | AI | AI chat, sessions and `openai/generate` with 45 tools and `internal/cmdsafety` | Live provider rehearsal |
@@ -161,7 +161,7 @@ frontend lint config is broken and `vue-tsc` errors are pre-existing.
   site scope; 97 Django/response/database contracts pass. DELETE remains unsupported
   as in Python.
 - Production rehearsal: isolated restored production database + attachment key,
-  existing-agent/NATS/Mesh compatibility and rollback verification before cutover.
+  existing-agent/NATS compatibility and rollback verification before cutover.
 
 Native task and check callbacks explicitly report unavailable external actions.
 Saving an SNMP device attempts native poller setup when needed; setup errors return

@@ -113,7 +113,7 @@ def run(seed, go_request, snapshot):
             client = APIClient()
             token = hashlib.sha256(f"contract-user-{actor}".encode()).hexdigest()
             client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
-            with patch("accounts.views.sync_mesh_perms_task.delay") as dispatch:
+            with patch("accounts.views.sync_mesh_perms_task.delay"):
                 reference = client.delete(path)
             expected = (reference.status_code, reference.json())
             expected_state = state()
@@ -121,14 +121,11 @@ def run(seed, go_request, snapshot):
             actual = go_request("DELETE", path, user_id=actor)
             assert actual == expected, (name, expected, actual)
             assert state() == expected_state, (name, "deletion effects differ", state(), expected_state)
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT generation FROM go_mesh_sync")
-                assert cursor.fetchall() == ([(1,)] if dispatch.called else []), name
             print(f"PASS user delete {name}")
 
         # A failure after cascading deletes must also restore retained references,
-        # the account, its audit entry and the durable Mesh dispatch.
-        for table, operation in [("go_mesh_sync", "INSERT"), ("logs_auditlog", "INSERT"),
+        # the account and its audit entry.
+        for table, operation in [("logs_auditlog", "INSERT"),
                                  ("accounts_user", "DELETE")]:
             prepare(True)
             assert go_request("GET", "/core/version/")[0] == 200
@@ -139,14 +136,11 @@ def run(seed, go_request, snapshot):
             try:
                 assert go_request("DELETE", "/accounts/2/users/")[0] == 500
                 assert state() == before, (table, "deletion did not roll back")
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT count(*) FROM go_mesh_sync")
-                    assert cursor.fetchone()[0] == 0
             finally:
                 with connection.cursor() as cursor:
                     cursor.execute(f"DROP TRIGGER reject_user_delete ON {table}")
                     cursor.execute("DROP FUNCTION reject_user_delete()")
-        print("PASS user delete cascade/audit/outbox rollback")
+        print("PASS user delete cascade/audit rollback")
     finally:
         clean()
         seed()

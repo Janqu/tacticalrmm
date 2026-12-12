@@ -65,7 +65,7 @@ Default installer URLs point to localhost:8088. To install on another machine,
 configure `AGENT_API_URL`, `AGENT_ARTIFACT_BASE_URL`, `PUBLIC_ORIGINS` and the bind
 address for that test environment, with HTTPS termination. Linux installation
 requires systemd. The agent retains existing internal service/config paths for
-compatibility. Generated installers use `-nomesh`; Mesh installation is separate.
+compatibility. Generated installers use `-nomesh`; MeshCentral is retired (removed 2026-12-13).
 
 ## Services and data
 
@@ -89,8 +89,8 @@ removing the entire test database. Existing PostgreSQL16/17 data directories
 cannot be attached as PostgreSQL18 volumes; use a tested dump/restore migration.
 
 This creates a fresh local environment. It does not replace the Proxmox test
-instance or change production `rmm.q-dt.de`. MeshCentral and deployed agents
-are not automatically imported or connected.
+instance or change production `rmm.q-dt.de`. Deployed agents are not
+automatically imported or connected.
 
 ## Run native jobs locally
 
@@ -166,9 +166,8 @@ list page opens. See `api/go/README.md` and staging notes for implementation det
 
 Native agent enrollment and installer version checks are available at
 `/api/v3/newagent/` and `/api/v3/installer/`, using an authenticated account with
-installation permission and access to the target site. Mesh provisioning remains
-separate. Agent `/api/v3/` and `/api/v4/` paths retain their
-prefix at the proxy; frontend `/api/` paths still have it stripped.
+installation permission and access to the target site. Agent `/api/v3/` and
+`/api/v4/` paths retain their prefix at the proxy; frontend `/api/` paths still have it stripped.
 
 The frontend is copied from the current source checkout, not the old deployed
 bundle. See `frontend/README.md` for its source revision and existing test
@@ -178,7 +177,7 @@ compatibility; they are not evidence of a Python runtime.
 ## Repository layout
 
 This repository is the **QDT RMM backend**: Go API, MCP tooling, backup
-workers, agent enrollment, MeshCentral integration, and the Docker Compose
+workers, agent enrollment, and the Docker Compose
 stack. The `frontend/` directory holds a copy of the Web build that the Go
 proxy serves, not its source.
 

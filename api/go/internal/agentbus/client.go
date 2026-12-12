@@ -35,7 +35,9 @@ type Client struct {
 }
 
 // SecureLink reports whether tunnel bytes may cross the API-broker link: it is
-// mutually authenticated TLS, or the broker runs on this host (loopback only).
+// mutually authenticated TLS, or the broker runs on this host (loopback IP
+// literal only; names such as "localhost" are resolved and not trusted).
+// nats.go splits server lists on commas, so a list never counts as local.
 func (c *Client) SecureLink() bool {
 	if c == nil {
 		return false
@@ -43,12 +45,16 @@ func (c *Client) SecureLink() bool {
 	if c.VerifiedTLS() {
 		return true
 	}
+	if strings.ContainsAny(c.URL, ", ") {
+		return false
+	}
 	endpoint, err := url.Parse(c.URL)
-	if err != nil {
+	if err != nil || endpoint.User != nil || (endpoint.Path != "" && endpoint.Path != "/") ||
+		endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.ForceQuery {
 		return false
 	}
 	ip := net.ParseIP(endpoint.Hostname())
-	return endpoint.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+	return ip != nil && ip.IsLoopback()
 }
 
 // VerifiedTLS reports whether the broker identity and this client certificate

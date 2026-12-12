@@ -27,8 +27,6 @@ local_settings.py
 db.sqlite3
 api/tacticalrmm/static
 celerybeat-schedule
-meshagent.exe
-meshagent-x86.exe
 app.ini
 .env.dev
 .env
@@ -63,7 +61,6 @@ setup_dev.yml
 query_schema.json
 gunicorn_config.py
 set_local_config.py
-api/tacticalrmm/tacticalrmm/private/exe/mesh*
 .qdt-test-session
 docker/qdt-rmm/artifacts/*
 !docker/qdt-rmm/artifacts/.gitkeep

@@ -61,7 +61,7 @@ func TestStringListMatchesListFieldOfCharFields(t *testing.T) {
 func TestInitialSetupValidationAndPermissions(t *testing.T) {
 	valid := map[string]json.RawMessage{"timezone": json.RawMessage(`"Europe/Berlin"`), "companyname": json.RawMessage(`" Example "`)}
 	values, err := initialSetupValues(valid)
-	if err != nil || values["default_time_zone"] != "Europe/Berlin" || *values["mesh_company_name"].(*string) != "Example" {
+	if _, stored := values["mesh_company_name"]; err != nil || values["default_time_zone"] != "Europe/Berlin" || stored {
 		t.Fatalf("unexpected values: %v %v", values, err)
 	}
 	for _, bad := range []map[string]json.RawMessage{
@@ -116,7 +116,7 @@ func TestInitialSetupTransaction(t *testing.T) {
 	defer tx.Rollback()
 	// Temporary tables shadow real data. The failing core constraint exercises
 	// rollback after both organisation rows and their audits have been inserted.
-	sql := `CREATE TEMP TABLE core_coresettings (id integer PRIMARY KEY, default_time_zone text, mesh_company_name text CHECK(mesh_company_name <> 'reject-core'),modified_by text,modified_time timestamptz,smtp_host_password text);
+	sql := `CREATE TEMP TABLE core_coresettings (id integer PRIMARY KEY, default_time_zone text CHECK(default_time_zone <> 'Pacific/Fiji'), mesh_company_name text,modified_by text,modified_time timestamptz,smtp_host_password text);
  INSERT INTO core_coresettings VALUES (1,'UTC','',NULL,NULL,'test-redaction-value');
  CREATE TEMP TABLE clients_client (id serial PRIMARY KEY, name text UNIQUE, created_by text,created_time timestamptz,modified_by text,modified_time timestamptz,block_policy_inheritance boolean,failing_checks jsonb,workstation_policy_id integer,server_policy_id integer,alert_template_id integer);
  CREATE TEMP TABLE clients_site (id serial PRIMARY KEY,client_id integer,name text,created_by text,created_time timestamptz,modified_by text,modified_time timestamptz,block_policy_inheritance boolean,failing_checks jsonb,workstation_policy_id integer,server_policy_id integer,alert_template_id integer);
@@ -130,8 +130,8 @@ func TestInitialSetupTransaction(t *testing.T) {
 		c.Locals("principal", &accounts.Principal{User: accounts.User{Username: "root", IsSuperuser: true}})
 		return c.Next()
 	}, s.addClient)
-	request := func(company string) int {
-		payload := map[string]any{"client": map[string]string{"name": "Example"}, "site": map[string]string{"name": "HQ"}, "initialsetup": true, "timezone": "Europe/Berlin", "companyname": company}
+	request := func(zone string) int {
+		payload := map[string]any{"client": map[string]string{"name": "Example"}, "site": map[string]string{"name": "HQ"}, "initialsetup": true, "timezone": zone, "companyname": "Example Ltd"}
 		raw, _ := json.Marshal(payload)
 		req := httptest.NewRequest("POST", "/clients/", strings.NewReader(string(raw)))
 		req.Header.Set("Content-Type", "application/json")
@@ -142,7 +142,7 @@ func TestInitialSetupTransaction(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	if status := request("reject-core"); status != 500 {
+	if status := request("Pacific/Fiji"); status != 500 {
 		t.Fatalf("constraint failure status=%d", status)
 	}
 	for _, table := range []string{"clients_client", "clients_site", "logs_auditlog"} {
@@ -154,14 +154,14 @@ func TestInitialSetupTransaction(t *testing.T) {
 			t.Fatalf("%s was partially committed", table)
 		}
 	}
-	if status := request("Example Ltd"); status != 200 {
+	if status := request("Europe/Berlin"); status != 200 {
 		t.Fatalf("setup status=%d", status)
 	}
 	var core struct{ DefaultTimeZone, MeshCompanyName string }
 	if err := tx.Table("core_coresettings").Take(&core).Error; err != nil {
 		t.Fatal(err)
 	}
-	if core.DefaultTimeZone != "Europe/Berlin" || core.MeshCompanyName != "Example Ltd" {
+	if core.DefaultTimeZone != "Europe/Berlin" || core.MeshCompanyName != "" {
 		t.Fatalf("settings not saved: %v", core)
 	}
 	for _, table := range []string{"clients_client", "clients_site"} {

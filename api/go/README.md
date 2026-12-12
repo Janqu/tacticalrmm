@@ -132,9 +132,8 @@ existing Knox tokens and update the audit metadata without logging credentials.
 Role creation validates all declared permission flags, unique names and existing
 client/site IDs. The role, relationship rows and Django-compatible creation audit
 commit together. Unknown/read-only input is ignored, duplicate IDs collapse, and
-failed writes roll back. Role creation does not dispatch a MeshCentral task in
-Django. Role updates/deletions now commit their database changes, audit entries
-and a durable MeshCentral request together. Updates preserve omitted flags/scopes;
+failed writes roll back. Role updates/deletions commit their database changes and
+audit entries together (MeshCentral is retired; no sync request is queued). Updates preserve omitted flags/scopes;
 deletions clear affected users' role IDs without changing their audit timestamps.
 As in Django, scope-only edits do not appear in the role audit because its save
 hook runs before many-to-many updates. Go authorization reads roles directly;
@@ -149,13 +148,13 @@ are partial and use the serializer field allowlist, including nullable roles,
 login timestamps and normalized IP addresses. They preserve existing passwords,
 TOTP secrets and Knox tokens. Account-management permission is always required;
 root protection allows self-editing, matching the regular Django configuration.
-User data, the creation/modification audits and Mesh requests commit together.
+User data and the creation/modification audits commit together.
 
 User listing includes literal case-insensitive search and social-account display
 metadata for database-configured OIDC applications. Settings-backed social apps
 and sites-framework overrides remain pending. Deletion reproduces Django-owned
 dependent-row cascades and nullable ownership links, retaining unrelated records
-and database sessions. Deletion, its audit and Mesh request commit atomically.
+and database sessions. Deletion and its audit commit atomically.
 
 Agent reads (`agents_reads.go`, `agents_wmi.go`,
 `agents_cache.go`) reproduce `AgentPerms`/`AgentNotesPerms`/`AgentHistoryPerms`,
@@ -188,7 +187,7 @@ Custom-field arrays use ID order; Django defines no ordering for these rows, so
 the comparison checks their content independently of database query-plan order.
 
 Client/site writes and custom-field CRUD run in one transaction with their audit
-rows (Django dispatches no MeshCentral task for them). Permissions, DRF validation
+rows. Permissions, DRF validation
 messages, Django's exact response strings (including the literal `{client} was
 updated`), role-scope auto-grant on creation, `?move_to_site` agent moves and the
 model collector's cascades (custom values, deployments, SNMP devices, reports,
@@ -203,13 +202,8 @@ the refresh runs about 10 queries per agent inside the request. Still refused wi
 501 (no writes): moving a site to another client and client creation with
 `initialsetup` (CoreSettings.save side effects).
 
-The standalone `cmd/mesh-sync` command now implements the MeshCentral permission
-reconciliation: eligible users, superuser overrides, client/site scopes, account
-creation/deletion, device rights and display names. It reads the existing Django
-tables through GORM and authenticates using MeshCentral's AES-GCM token format.
-The same command also runs as a worker for durable requests from user creation/
-updates/deletions and role updates/deletions. Other synchronization triggers
-remain pending.
+MeshCentral and its sync worker (`cmd/mesh-sync`, `internal/mesh`, table
+`go_mesh_sync`) were removed on 2026-12-13; there is no MeshCentral reconciliation.
 
 Login primitives now verify Django's default PBKDF2-SHA256, PBKDF2-SHA1,
 Argon2id/Argon2i (version 19), bcrypt-SHA256 and scrypt password encodings.
@@ -256,9 +250,8 @@ Core settings, URL actions and the key store follow Django's permission classes
 (HEAD needs the edit permission, as in DRF), partial-serializer validation
 (including nested list-item errors), token masking and audit rules. Django audits
 CoreSettings and key-store values with plaintext secrets; Go writes `"[redacted]"`
-for tokens, SMTP/Twilio/Mesh secrets and key-store values (changes are still
-detected on the real values). Settings PUT commits the update, audit and a Mesh
-outbox request together. Enabling SSO checks the sponsorship token like
+for tokens, SMTP/Twilio secrets and key-store values (changes are still
+detected on the real values). Settings PUT commits the update and audit together. Enabling SSO checks the sponsorship token like
 `token_is_valid` (invalid: 423, nothing saved; Django crashes with a 500).
 Changing the default workstation/server policy or alert template — and the
 same fields on clients/sites, or a site's client — re-materializes every agent's
@@ -283,8 +276,6 @@ export DJANGO_SECRET_KEY='your-development-django-secret'
 export SESSION_COOKIE_DOMAIN='example.com'
 export ROOT_USER='your-existing-root-username'
 export REDIS_URL='redis://127.0.0.1:6379/0'
-# Apply the explicit Go-owned outbox migration before using user or role mutations:
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_mesh_sync.sql
 # Required only before enabling the Go note_async mode:
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/002_script_note_completion.sql
 go run ./cmd/api
@@ -292,7 +283,7 @@ go run ./cmd/api
 
 The default address is `127.0.0.1:8080`; override it with `LISTEN_ADDR`.
 Database and table names are mapped explicitly. Startup does not create or
-change the schema. The migrations add Go-owned outbox and note-completion tables; they do not alter
+change the schema. The migrations add Go-owned tables such as note completion; they do not alter
 Django columns. The completion table references existing histories and notes. Credentials, SQL parameters and request bodies are not logged.
 The first `CORS_ALLOWED_ORIGINS` entry supplies the TOTP issuer hostname, matching
 Django's first frontend origin. New TOTP setup requires that origin to be set.
@@ -306,67 +297,6 @@ workers. The four Django `TRMM_{CHECK_CREDS,LOGIN}_{MIN,DAY}_THROTTLE` environme
 variables accept positive counts up to 10,000. Custom Django cookie settings,
 `SECRET_KEY_FALLBACKS`, authentication backends, and DEBUG/DEMO TOTP bypasses are
 not implemented; verify deployment overrides before cutover.
-
-### MeshCentral synchronization
-
-```sh
-# DATABASE_URL points at the existing development database.
-export MESH_WS_URL='wss://mesh.example.com'
-go run ./cmd/mesh-sync --dry-run
-go run ./cmd/mesh-sync
-# Run alongside the API to process requests automatically:
-go run ./cmd/mesh-sync --worker
-# Or process at most one ready generation, suitable for an external scheduler:
-go run ./cmd/mesh-sync --worker --once
-```
-
-`MESH_WS_URL` is the base URL, without `/control.ashx` or an authentication query;
-it defaults to `ws://127.0.0.1:4430`. External MeshCentral deployments and custom
-ports must set it explicitly. Credentials and the company name come from
-`core_coresettings`. `TRMM_DISABLE_MESH_SYNC_TASK=true` skips the command entirely
-and leaves durable requests pending.
-In contrast, the database setting `sync_mesh_with_trmm=false` removes all
-TRMM-managed MeshCentral accounts, matching Django. Managed accounts use Django's
-existing `___<digits>` recognition rule; other accounts are preserved.
-
-Dry runs query MeshCentral and print a deterministic plan without passwords or
-authentication tokens. A PostgreSQL advisory lock prevents simultaneous Go runs;
-it does **not** coordinate with Django's Redis lock. Run only one implementation's
-synchronizer against a deployment. The database snapshot transaction ends before
-network mutations. Each WebSocket request has a 120-second deadline and
-each reconciliation a two-hour deadline; cancellation closes active connections.
-
-The worker checks for pending requests every five seconds, then processes further
-pending changes immediately after a successful run. One persistent row coalesces
-requests using increasing generation numbers. It acknowledges only the generation
-read before the run, preserving changes committed during synchronization. Failures
-retain the request and schedule a retry after 30 seconds; a new mutation makes it
-ready immediately. Delivery is at least once, so a crash after remote writes can
-repeat reconciliation. No database transaction remains open during remote writes.
-There is no separate broker or generic job framework. Deployment supervision and
-the remaining Celery tasks/schedules are still pending.
-
-To inspect progress:
-
-```sql
-SELECT generation, completed_generation, attempts, requested_at, next_attempt_at
-FROM go_mesh_sync;
-```
-
-Equal generation counters mean the latest request completed. The absence of a row
-means no request has been queued. A stopped worker leaves API changes committed
-and their requests pending. If enqueueing fails, the user/role mutation and its audit
-roll back together.
-
-Compared with Python's fire-and-forget writes, Go requires mutation acknowledgments
-and returns a failing exit status on errors. The request/response handling follows
-[MeshCentral's server implementation](https://github.com/Ylianst/MeshCentral/blob/master/meshuser.js),
-including the users response without a response ID. Earlier successful remote
-changes cannot be rolled back; another run reconciles the current state. Existing
-unlinked accounts are reused instead of being created twice. Invalid/duplicate
-agent node IDs, malformed inventories and paginated node responses abort before
-any mutation. Paging support remains pending. The source's chunk thresholds and
-seven-second pauses are retained, once per chunk of changed devices.
 
 ## Checks
 
@@ -410,11 +340,9 @@ docker run --detach --rm --name tacticalrmm-go-test \
 docker run --detach --rm --name tacticalrmm-go-redis-test \
   --publish 127.0.0.1:56379:6379 redis:7-alpine
 go build -o /tmp/tacticalrmm-go-api ./cmd/api
-go build -o /tmp/tacticalrmm-go-mesh-sync ./cmd/mesh-sync
 ../tacticalrmm/.venv/bin/python tools/compare_django.py \
   --dsn postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test \
-  --go-binary /tmp/tacticalrmm-go-api \
-  --mesh-binary /tmp/tacticalrmm-go-mesh-sync
+  --go-binary /tmp/tacticalrmm-go-api
 docker stop tacticalrmm-go-test
 docker stop tacticalrmm-go-redis-test
 ```
@@ -423,25 +351,15 @@ This requires the existing Django requirements and their native libraries. On
 Apple Silicon macOS with Homebrew, set `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`
 when running the reference test so WeasyPrint finds Pango/GObject.
 
-With `--mesh-binary`, the same isolated Django schema also feeds a simulated
-MeshCentral WebSocket server. The comparison executes the real Python task and
-compares its mutations and resulting state with the Go command, including dry
-runs and repeat execution. Python independently decrypts Go authentication tokens.
-Failure checks cover invalid node IDs, rejected mutations and concurrent-run locks.
-Go tests additionally cover missing/paginated inventories and cancellation.
-Worker checks exercise API-to-Mesh dispatch, persisted retry delays, process
-crash recovery, request coalescing, changes during synchronization, continuous
-polling and graceful shutdown. User creation, renaming, deactivation and deletion are
-verified through the API, outbox and simulated MeshCentral server. Account tests
-also check Unicode normalization, email/IP validation, privilege-field rejection,
-root protection, transaction rollback and concurrent username uniqueness.
+User creation, renaming, deactivation and deletion are verified through the API.
+Account tests also check Unicode normalization, email/IP validation,
+privilege-field rejection, root protection, transaction rollback and concurrent
+username uniqueness.
 Listing cases cover search escaping, social metadata and read permissions.
 Deletion cases compare dependent records and injected rollback failures.
 Client/site cases compare scoped responses, custom fields, counts and HEAD rules.
 Role comparisons cover the complete mutation/audit
-state and whether Django dispatches a task; injected outbox failures must roll
-back the role, scope, user and audit changes.
-These checks do not replace validation against a deployed MeshCentral version.
+state; injected failures must roll back the role, scope, user and audit changes.
 
 ## Manager read migration
 
@@ -745,14 +663,13 @@ deployment was performed.
 `--agent-writes-only --nats-url ...` runs 65 contracts for agent edit (PUT
 /agents/<id>/, incl. alert-template re-evaluation with Django's two audit
 entries, patch policy and custom fields), uninstall (DELETE, Django's full
-collector cascade), the agent-scoped note/MeshCentral aliases and CodeSign
+collector cascade), the agent-scoped note aliases and CodeSign
 PATCH/POST against a local token-service stub. Deliberate differences: the edit
 validates everything before one atomic commit (Django commits the agent before
 a later policy/custom-field error) and also requires the destination site and
 reassigned patch-policy agent to be in the caller's scope; uninstall checks
 foreign keys (SNMP probe PROTECT, backup replicas) before publishing the
-uninstall exactly once, then commits, then calls MeshCentral `removedevices`
-once; NATS/Mesh failures are recorded in the debug log, never retried. With
+uninstall exactly once, then commits; NATS failures are recorded in the debug log, never retried. With
 `NATS_AUTH_CONFIG`, the committed delete (and user edit/delete) regenerates the
 NATS authorization include immediately (Python `reload_nats`) on the
 provisioner's goroutine; a failure is debug-logged and the two-second

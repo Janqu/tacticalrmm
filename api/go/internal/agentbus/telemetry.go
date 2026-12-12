@@ -148,9 +148,7 @@ func telemetryUpdates(msg *nats.Msg) (map[string]any, error) {
 		if user := p["logged_in_username"]; user != "None" && user != "" {
 			updates["last_logged_in_user"] = user
 		}
-		if meshUpdate, ok := telemetryMeshHealth(p["mesh"]); ok {
-			updates["mesh_health"] = meshUpdate
-		}
+		// Older agents still send a "mesh" snapshot; MeshCentral is gone, so it is ignored.
 		if remoteControl, ok := telemetryRemoteControl(p["remote_control"]); ok {
 			updates["remote_control"] = remoteControl
 		}
@@ -223,42 +221,6 @@ func telemetryNumber(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// telemetryMeshHealth accepts an optional local Mesh snapshot on agent-agentinfo.
-// Invalid/oversized payloads are ignored (do not fail the whole check-in).
-func telemetryMeshHealth(v any) (string, bool) {
-	if v == nil {
-		return "", false
-	}
-	mesh, ok := v.(map[string]any)
-	if !ok || len(mesh) > 16 {
-		return "", false
-	}
-	out := map[string]any{"reported_at": time.Now().UTC().Format(time.RFC3339)}
-	for _, key := range []string{"exists", "stale", "service_ok"} {
-		if b, ok := mesh[key].(bool); ok {
-			out[key] = b
-		}
-	}
-	if _, ok := out["exists"]; !ok {
-		return "", false
-	}
-	for key, max := range map[string]int{
-		"service": 64, "node_id": 255, "session": 32, "mesh_ver": 32,
-		"sha256": 64, "expected_sha256": 64, "path": 1024,
-	} {
-		s, ok := mesh[key].(string)
-		if !ok || s == "" || len(s) > max || strings.ContainsRune(s, 0) {
-			continue
-		}
-		out[key] = s
-	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		return "", false
-	}
-	return string(encoded), true
 }
 
 func telemetryRemoteControl(v any) (string, bool) {

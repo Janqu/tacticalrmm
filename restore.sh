@@ -149,16 +149,7 @@ sudo systemctl restart systemd-journald.service
 
 sudo apt update
 
-print_green 'Installing NodeJS'
-
 sudo mkdir -p /etc/apt/keyrings
-curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-NODE_MAJOR=24
-echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list
-sudo apt update
-sudo apt install -y gcc g++ make
-sudo apt install -y nodejs
-sudo npm install -g npm
 
 print_green 'Restoring Nginx'
 
@@ -264,6 +255,8 @@ sudo chown ${USER}:${USER} -R /etc/conf.d
 print_green 'Restoring systemd services'
 
 sudo cp $tmp_dir/systemd/* /etc/systemd/system/
+# older backups still carry the retired meshcentral unit
+sudo rm -f /etc/systemd/system/meshcentral.service
 
 # migrate daphne to uvicorn for older systems
 if ! grep -q uvicorn /etc/systemd/system/daphne.service; then
@@ -361,83 +354,6 @@ sudo chmod +x /usr/local/bin/nats-server
 sudo chown ${USER}:${USER} /usr/local/bin/nats-server
 rm -rf ${nats_tmp}
 
-print_green 'Restoring MeshCentral'
-
-MESH_VER=$(grep "^MESH_VER" "$SETTINGS_FILE" | awk -F'[= "]' '{print $5}')
-sudo tar -xzf $tmp_dir/meshcentral/mesh.tar.gz -C /
-sudo chown ${USER}:${USER} -R /meshcentral
-rm -f /meshcentral/package.json /meshcentral/package-lock.json
-
-FROM_MONGO=false
-if grep -q postgres "/meshcentral/meshcentral-data/config.json"; then
-  MESH_POSTGRES_USER=$(jq '.settings.postgres.user' /meshcentral/meshcentral-data/config.json -r)
-  MESH_POSTGRES_PW=$(jq '.settings.postgres.password' /meshcentral/meshcentral-data/config.json -r)
-else
-  FROM_MONGO=true
-  MESH_POSTGRES_USER=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
-  MESH_POSTGRES_PW=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
-fi
-
-print_green 'Creating MeshCentral DB'
-
-sudo -iu postgres psql -c "CREATE DATABASE meshcentral"
-sudo -iu postgres psql -c "CREATE USER ${MESH_POSTGRES_USER} WITH PASSWORD '${MESH_POSTGRES_PW}'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESH_POSTGRES_USER} SET client_encoding TO 'utf8'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESH_POSTGRES_USER} SET default_transaction_isolation TO 'read committed'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESH_POSTGRES_USER} SET timezone TO 'UTC'"
-sudo -iu postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE meshcentral TO ${MESH_POSTGRES_USER}"
-sudo -iu postgres psql -c "ALTER DATABASE meshcentral OWNER TO ${MESH_POSTGRES_USER}"
-sudo -iu postgres psql -c "GRANT USAGE, CREATE ON SCHEMA PUBLIC TO ${MESH_POSTGRES_USER}"
-
-if [ "$FROM_MONGO" = true ]; then
-  print_green 'Converting mesh mongo to postgres'
-
-  # https://github.com/amidaware/trmm-awesome/blob/main/scripts/migrate-mesh-to-postgres.sh
-  mesh_data='/meshcentral/meshcentral-data'
-  if [[ ! -f "${mesh_data}/meshcentral.db.json" ]]; then
-    echo -ne "${RED}ERROR: meshcentral.db.json was not found${NC}\n"
-    echo -ne "${RED}Unable to convert mongo to postgres${NC}\n"
-    echo -ne "${RED}You probably didn't download the lastest backup.sh file before doing a backup and were using an outdated version${NC}\n"
-    echo -ne "${RED}You will need to download the latest backup script, run a fresh backup on your old server, wipe this server and attempt a fresh restore.${NC}\n"
-    exit 1
-  fi
-  MESH_PG_PORT='5432'
-  MESH_PG_HOST='localhost'
-  cp ${mesh_data}/config.json ${mesh_data}/config-mongodb-$(date "+%Y%m%dT%H%M%S").bak
-
-  cat ${mesh_data}/config.json |
-    jq '.settings |= with_entries(select((.key | ascii_downcase) as $key | $key != "mongodb" and $key != "mongodbname"))' |
-    jq " .settings.postgres.user |= \"${MESH_POSTGRES_USER}\" " |
-    jq " .settings.postgres.password |= \"${MESH_POSTGRES_PW}\" " |
-    jq " .settings.postgres.port |= \"${MESH_PG_PORT}\" " |
-    jq " .settings.postgres.host |= \"${MESH_PG_HOST}\" " >${mesh_data}/config-postgres.json
-
-  mv ${mesh_data}/config-postgres.json ${mesh_data}/config.json
-else
-  gzip -d $tmp_dir/postgres/mesh-db*.psql.gz
-  PGPASSWORD=${MESH_POSTGRES_PW} psql -h localhost -U ${MESH_POSTGRES_USER} -d meshcentral -f $tmp_dir/postgres/mesh-db*.psql
-fi
-
-cd /meshcentral
-mesh_pkg="$(
-  cat <<EOF
-{
-  "dependencies": {
-    "archiver": "7.0.1",
-    "meshcentral": "${MESH_VER}",
-    "otplib": "13.4.1",
-    "pg": "8.16.3"
-  }
-}
-EOF
-)"
-echo "${mesh_pkg}" >/meshcentral/package.json
-npm install
-
-if [ "$FROM_MONGO" = true ]; then
-  node node_modules/meshcentral --dbimport >/dev/null
-fi
-
 print_green 'Restoring the backend'
 
 cp $tmp_dir/rmm/local_settings.py /rmm/api/tacticalrmm/tacticalrmm/
@@ -503,7 +419,6 @@ echo "Running management commands...please wait..."
 API=$(python manage.py get_config api)
 WEB_VERSION=$(python manage.py get_config webversion)
 FRONTEND=$(python manage.py get_config webdomain)
-meshdomain=$(python manage.py get_config meshdomain)
 WEBTAR_URL=$(python manage.py get_webtar_url)
 CERT_PUB_KEY=$(python manage.py get_config certfile)
 CERT_PRIV_KEY=$(python manage.py get_config keyfile)
@@ -519,7 +434,7 @@ fi
 
 print_green 'Restoring nginx configs'
 
-for i in frontend meshcentral; do
+for i in frontend; do
   sudo cp ${tmp_dir}/nginx/${i}.conf /etc/nginx/sites-available/
   sudo ln -s /etc/nginx/sites-available/${i}.conf /etc/nginx/sites-enabled/${i}.conf
 done
@@ -626,9 +541,9 @@ sudo ln -s /etc/nginx/sites-available/rmm.conf /etc/nginx/sites-enabled/rmm.conf
 
 HAS_11=$(grep 127.0.1.1 /etc/hosts)
 if [[ $HAS_11 ]]; then
-  sudo sed -i "/127.0.1.1/s/$/ ${API} ${FRONTEND} ${meshdomain}/" /etc/hosts
+  sudo sed -i "/127.0.1.1/s/$/ ${API} ${FRONTEND}/" /etc/hosts
 else
-  echo "127.0.1.1 ${API} ${FRONTEND} ${meshdomain}" | sudo tee --append /etc/hosts >/dev/null
+  echo "127.0.1.1 ${API} ${FRONTEND}" | sudo tee --append /etc/hosts >/dev/null
 fi
 
 sudo systemctl enable nats.service
@@ -648,20 +563,14 @@ rm -f /tmp/${webtar}
 sudo chown ${USER}:${USER} -R /rmm
 sudo chown ${USER}:${USER} /var/log/celery
 sudo chown ${USER}:${USER} -R /etc/conf.d/
-sudo chown -R $USER:$GROUP /home/${USER}/.npm
 sudo chown -R $USER:$GROUP /home/${USER}/.config
 sudo chown -R $USER:$GROUP /home/${USER}/.cache
 
 print_green 'Enabling and starting services'
 
-HAS_OLD_MONGO_DEP=$(grep mongod /etc/systemd/system/meshcentral.service)
-if [[ $HAS_OLD_MONGO_DEP ]]; then
-  sudo sed -i 's/mongod.service/postgresql.service/g' /etc/systemd/system/meshcentral.service
-fi
-
 sudo systemctl daemon-reload
 
-for i in rmm frontend meshcentral; do
+for i in rmm frontend; do
   conf="/etc/nginx/sites-enabled/${i}.conf"
   if grep -q "ssl_stapling" "$conf"; then
     sudo sed -i '/ssl_stapling/d' "$conf"
@@ -674,54 +583,6 @@ for i in celery.service celerybeat.service rmm.service daphne.service nats-api.s
   sudo systemctl start ${i}
 done
 sleep 5
-
-# disable compression if set to fix some mesh issues
-mesh_cfg='/meshcentral/meshcentral-data/config.json'
-
-check_jq_filter='
-( .settings // {} ) |
-to_entries |
-map(
-    select((.key | ascii_downcase) | IN("compression", "wscompression", "agentwscompression"))
-) |
-all(.value == false)
-'
-
-apply_jq_filter='
-.settings |= (
-    with_entries(
-        if ((.key | ascii_downcase) | IN("compression", "wscompression", "agentwscompression")) then
-            .value = false
-        else
-            .
-        end
-    )
-)
-'
-
-if ! which jq >/dev/null; then
-  echo "installing jq"
-  sudo apt-get install -y jq >/dev/null
-fi
-
-if which jq >/dev/null; then
-  if ! jq -e "$check_jq_filter" "$mesh_cfg" >/dev/null; then
-    echo "Disabling mesh compression"
-    # backup to homedir first
-    cp "$mesh_cfg" ~/meshcfg-$(date "+%Y%m%dT%H%M%S").bak
-    mesh_tmp=$(mktemp)
-    if jq "$apply_jq_filter" "$mesh_cfg" >"$mesh_tmp"; then
-      if [ -s "$mesh_tmp" ]; then
-        mv "$mesh_tmp" "$mesh_cfg"
-      fi
-    fi
-    rm -f "$mesh_tmp"
-  fi
-fi
-
-print_green 'Starting meshcentral'
-sudo systemctl enable meshcentral
-sudo systemctl start meshcentral
 
 printf >&2 "${YELLOW}%0.s*${NC}" {1..80}
 printf >&2 "\n\n"

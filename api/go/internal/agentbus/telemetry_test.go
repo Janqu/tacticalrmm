@@ -44,19 +44,14 @@ func TestTelemetryWireAndValidation(t *testing.T) {
 	info["mesh"] = map[string]any{"exists": true, "service_ok": true, "service": "active", "session": "wayland"}
 	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
 	if err != nil {
-		t.Fatalf("mesh info: %v", err)
-	}
-	rawMesh, ok := updates["mesh_health"].(string)
-	if !ok || !strings.Contains(rawMesh, `"service":"active"`) || !strings.Contains(rawMesh, `"exists":true`) {
-		t.Fatalf("mesh_health %v", updates["mesh_health"])
-	}
-	info["mesh"] = "bad"
-	updates, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info))
-	if err != nil {
-		t.Fatalf("bad mesh must not fail check-in: %v", err)
+		t.Fatalf("legacy mesh info must not fail check-in: %v", err)
 	}
 	if _, ok := updates["mesh_health"]; ok {
-		t.Fatal("invalid mesh should be ignored")
+		t.Fatal("legacy mesh snapshot must be ignored")
+	}
+	info["mesh"] = "bad"
+	if _, err = telemetryUpdates(telemetryMessage(t, "agent-agentinfo", info)); err != nil {
+		t.Fatalf("bad mesh must not fail check-in: %v", err)
 	}
 	info["mesh"] = map[string]any{"exists": true}
 	info["remote_control"] = map[string]any{"mode": "mesh_fallback", "available": true, "transport": "nats", "fallback": "meshcentral", "capabilities": []any{"health", "terminal"}}

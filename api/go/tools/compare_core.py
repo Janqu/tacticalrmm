@@ -94,15 +94,12 @@ def run(seed, go_request, snapshot, redis_url):
             entry["before_value"] = redact(entry["before_value"])
             entry["after_value"] = redact(entry["after_value"])
             audits.append(entry)
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT generation FROM go_mesh_sync")
-            mesh = cursor.fetchall()
         return {"core": norm(CoreSettings.objects.order_by("id").values()),
                 "urlaction": norm(URLAction.objects.order_by("id").values()),
                 "keystore": norm(GlobalKVStore.objects.order_by("id").values()),
                 "codesign": list(CodeSignToken.objects.order_by("id").values()),
                 "agents": list(Agent.objects.order_by("id").values_list("id", "alert_template_id")),
-                "audit": audits, "mesh": mesh}
+                "audit": audits}
 
     cache_db = redis.Redis.from_url(redis_url)
 
@@ -152,7 +149,6 @@ def run(seed, go_request, snapshot, redis_url):
             flags |= {"can_view_core_settings": True, "can_run_urlactions": True, "can_view_global_keystore": True}
         Role.objects.filter(pk=1).update(**flags)
 
-    dispatched = []
     purged = []
 
     def django(method, path, data, user_id):
@@ -166,12 +162,11 @@ def run(seed, go_request, snapshot, redis_url):
             patterns.append(key)
             return delete(key, *args, **kwargs)
         # The harness uses LocMemCache; record TacticalRedisCache purges instead.
-        with patch("core.views.sync_mesh_perms_task.delay") as mesh, \
+        with patch("core.views.sync_mesh_perms_task.delay"), \
                 patch("alerts.tasks.cache_agents_alert_template.delay", side_effect=celery_task), \
                 patch.object(cache, "delete_many_pattern", lambda pattern, version=None: patterns.append(pattern), create=True), \
                 patch.object(cache, "delete", record_delete):
             response = client.generic(method, path, **kwargs)
-        dispatched.append(mesh.call_count)
         purged.append([key for key in CACHE_KEYS if not any(fnmatchcase(key, ":1:" + p) for p in patterns)])
         return response.status_code, json.loads(response.content) if response.content else None
 
@@ -200,7 +195,7 @@ def run(seed, go_request, snapshot, redis_url):
         {"check_history_prune_days": -1}, {"smtp_port": 99999999999}, {"terminal_mode": "legacy"},
         {"agent_debug_level": "error", "agent_auto_update": False},
         {"id": 5, "created_time": "2000-01-01T00:00:00Z", "modified_time": "2000-01-01T00:00:00Z", "unknown": 1},
-        {"created_by": "someone", "modified_by": "ignored"}, {"created_by": None}, {"mesh_company_name": "Co"},
+        {"created_by": "someone", "modified_by": "ignored"}, {"created_by": None},
         {"workstation_policy": 999}, {"alert_template": None}, {"server_policy": "x"}, {"alert_template": 999},
         [1], None,
     ]
@@ -238,8 +233,6 @@ def run(seed, go_request, snapshot, redis_url):
             fill_cache()
             expected = django(method, path, body, user)
             expected_state = state()
-            # Django's Celery dispatch is mocked; Go records the same intent in its outbox.
-            expected_state["mesh"] = [(1,)] if dispatched[-1] else []
             expected_state["cache"] = purged[-1]
             setup(scenario)
             fill_cache()

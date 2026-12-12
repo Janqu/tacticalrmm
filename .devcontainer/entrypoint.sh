@@ -9,11 +9,6 @@ set -e
 : "${POSTGRES_USER:=tactical}"
 : "${POSTGRES_PASS:=tactical}"
 : "${POSTGRES_DB:=tacticalrmm}"
-: "${MESH_SERVICE:=tactical-meshcentral}"
-: "${MESH_WS_URL:=ws://${MESH_SERVICE}:4443}"
-: "${MESH_USER:=meshcentral}"
-: "${MESH_PASS:=meshcentralpass}"
-: "${MESH_HOST:=tactical-meshcentral}"
 : "${API_HOST:=tactical-backend}"
 : "${REDIS_HOST:=tactical-redis}"
 : "${API_PORT:=8000}"
@@ -38,16 +33,9 @@ function django_setup {
     sleep 5
   done
 
-  until (echo >/dev/tcp/"${MESH_SERVICE}"/4443) &>/dev/null; do
-    echo "waiting for meshcentral container to be ready..."
-    sleep 5
-  done
-
   echo "setting up django environment"
 
   # configure django settings
-  MESH_TOKEN="$(cat ${TACTICAL_DIR}/tmp/mesh_token)"
-
   DJANGO_SEKRET=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 80 | head -n 1)
 
   BASE_DOMAIN=$(echo "import tldextract; no_fetch_extract = tldextract.TLDExtract(suffix_list_urls=()); extracted = no_fetch_extract('${API_HOST}'); print(f'{extracted.domain}.{extracted.suffix}')" | python)
@@ -101,11 +89,7 @@ DATABASES = {
     }
 }
 
-MESH_USERNAME = '${MESH_USER}'
-MESH_SITE = 'https://${MESH_HOST}'
-MESH_TOKEN_KEY = '${MESH_TOKEN}'
 REDIS_HOST    = '${REDIS_HOST}'
-MESH_WS_URL = '${MESH_WS_URL}'
 ADMIN_ENABLED = True
 TRMM_INSECURE = True
 EOF
@@ -119,7 +103,6 @@ EOF
   "${VIRTUAL_ENV}"/bin/python manage.py generate_json_schemas
   "${VIRTUAL_ENV}"/bin/python manage.py collectstatic --no-input
   "${VIRTUAL_ENV}"/bin/python manage.py initial_db_setup
-  "${VIRTUAL_ENV}"/bin/python manage.py initial_mesh_setup
   "${VIRTUAL_ENV}"/bin/python manage.py load_chocos
   "${VIRTUAL_ENV}"/bin/python manage.py load_community_scripts
   "${VIRTUAL_ENV}"/bin/python manage.py reload_nats
@@ -138,17 +121,13 @@ if [ "$1" = 'tactical-init-dev' ]; then
 
   test -f "${TACTICAL_READY_FILE}" && rm "${TACTICAL_READY_FILE}"
 
-  mkdir -p /meshcentral-data
   mkdir -p ${TACTICAL_DIR}/tmp
   mkdir -p ${TACTICAL_DIR}/certs
   mkdir -p ${TACTICAL_DIR}/reporting
   mkdir -p ${TACTICAL_DIR}/reporting/assets
-  mkdir -p /mongo/data/db
   mkdir -p /redis/data
-  touch /meshcentral-data/.initialized && chown -R 1000:1000 /meshcentral-data
   touch ${TACTICAL_DIR}/tmp/.initialized && chown -R 1000:1000 ${TACTICAL_DIR}
   touch ${TACTICAL_DIR}/certs/.initialized && chown -R 1000:1000 ${TACTICAL_DIR}/certs
-  touch /mongo/data/db/.initialized && chown -R 1000:1000 /mongo/data/db
   touch /redis/data/.initialized && chown -R 1000:1000 /redis/data
   touch ${TACTICAL_DIR}/reporting && chown -R 1000:1000 ${TACTICAL_DIR}/reporting
   mkdir -p ${TACTICAL_DIR}/api/tacticalrmm/private/exe

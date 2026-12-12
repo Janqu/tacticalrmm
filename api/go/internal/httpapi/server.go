@@ -431,9 +431,6 @@ func timeoutForRequest(method, path string) time.Duration {
 			return 75 * time.Second
 		}
 	}
-	if method == fiber.MethodPost && len(parts) == 5 && parts[1] == "agents" && parts[3] == "recover" {
-		return 65 * time.Second // mesh recovery waits up to 60s for the agent
-	}
 	if method == fiber.MethodPost && parts[1] == "agents" && parts[3] == "patch-runs" {
 		if len(parts) == 5 {
 			return 190 * time.Second

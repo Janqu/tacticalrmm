@@ -128,7 +128,6 @@ def main():
             sync_mesh_with_trmm=False, enable_server_scripts=False,
             smtp_host="", smtp_host_user="", smtp_host_password="", smtp_from_email="",
             email_alert_recipients=[], sms_alert_recipients=[],
-            mesh_site="https://mesh2.q-dt.de", mesh_username="", mesh_token="",
         )])
         Client.objects.bulk_create([Client(id=1, name="Staging Test")])
         Site.objects.bulk_create([Site(id=1, name="Testlabor", client_id=1)])
@@ -152,7 +151,7 @@ def main():
         sql = "-- Fresh, model-derived Go staging database. Import into an EMPTY database only.\n"
         sql += rewrite_schema(dumped, schema)
         sql += "\nSET search_path TO public;\n"
-        for migration in ("001_mesh_sync.sql", "002_script_note_completion.sql"):
+        for migration in ("002_script_note_completion.sql",):
             sql += "\n-- Go-owned extension: " + migration + "\n"
             sql += (root / "migrations" / migration).read_text()
         write_private(credentials, json.dumps({"username": admin.username, "password": password,

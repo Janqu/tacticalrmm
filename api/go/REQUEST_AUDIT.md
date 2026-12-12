@@ -19,7 +19,7 @@ that SNMP polling, report delivery or all automation scheduling are complete.
 2026-09-24: scoped installer generation, NATS credential synchronization/reload,
 telemetry ingestion and agent configuration/startup/software callbacks have also
 been added. Original missing-route lists below are historical. Installer EXE
-wrapping, Mesh provisioning and agent task contracts remain incomplete.
+wrapping and agent task contracts remain incomplete (MeshCentral provisioning is obsolete: removed 2026-12-13).
 
 Native check interval, due-check and forced-check delivery plus result ingestion
 are implemented at `/api/v3/{agent}/checkinterval/`, `checkrunner/`, `runchecks/`
@@ -46,7 +46,7 @@ tests cover scope denial, duplicate registration, token ownership and rollback.
 The findings below record the original audit; these three method/path entries
 are no longer missing. Installer generation, NATS provisioning and telemetry
 have since been verified with a real Linux agent in an isolated Docker container.
-Mesh setup remains open.
+Mesh setup is obsolete (MeshCentral removed 2026-12-13).
 
 Scope: local QDT RMM Docker stack, 2026-09-23. Production and api2 were not
 changed. HTTP observations are distinct from source inspection. No agent
@@ -85,7 +85,7 @@ registered in the current Go API:
 | Methods | Path | Caller |
 | --- | --- | --- |
 | GET, POST | `/api/v3/installer/` | install.go |
-| POST | `/api/v3/meshexe/` | install.go |
+| POST | `/api/v3/meshexe/` | install.go (removed 2026-12-13) |
 | POST | `/api/v3/newagent/` | install.go |
 | POST | `/api/v3/checkin/` | svc.go |
 | GET | `/api/v3/{agent}/config/` | svc.go |
@@ -96,8 +96,8 @@ registered in the current Go API:
 | GET, PATCH | `/api/v3/{task}/{agent}/taskrunner/` | agent.go |
 | POST | `/api/v3/software/` | agent_windows.go |
 | POST | `/api/v3/choco/` | choco_windows.go |
-| POST | `/api/v3/syncmesh/` | agent.go |
-| GET | `/api/v3/{agent}/meshreinstall/` | agent.go |
+| POST | `/api/v3/syncmesh/` | agent.go (removed 2026-12-13) |
+| GET | `/api/v3/{agent}/meshreinstall/` | agent.go (removed 2026-12-13) |
 
 These callbacks ARE registered in Go (not end-to-end agent verified):
 

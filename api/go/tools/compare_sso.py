@@ -192,7 +192,6 @@ def main():
         Role.objects.all().delete()
         CoreSettings.objects.all().delete()
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM go_mesh_sync")
             cursor.execute("DELETE FROM django_session")
             for table in ("socialaccount_socialapp", "socialaccount_socialaccount", "accounts_user", "account_emailaddress"):
                 cursor.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), 100, true)")
@@ -287,8 +286,6 @@ def main():
             for model in apps.get_models():
                 if model._meta.managed and not model._meta.proxy:
                     editor.create_model(model)
-        with connection.cursor() as cursor:
-            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/001_mesh_sync.sql").read_text())
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

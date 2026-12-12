@@ -18,7 +18,7 @@ const coreSettingsTable = "core_coresettings"
 // Secrets are masked in responses (tokens) and redacted in audit entries (all).
 var (
 	maskedTokenFields = []string{"open_ai_token", "minimax_token", "hetzner_token"}
-	coreSecretFields  = []string{"open_ai_token", "minimax_token", "hetzner_token", "twilio_auth_token", "twilio_account_sid", "smtp_host_password", "mesh_token"}
+	coreSecretFields  = []string{"open_ai_token", "minimax_token", "hetzner_token", "twilio_auth_token", "twilio_account_sid", "smtp_host_password"}
 	coreArrayColumns  = map[string]bool{"email_alert_recipients": true, "sms_alert_recipients": true}
 )
 
@@ -37,11 +37,18 @@ func maskToken(value any) any {
 
 var coreForeignKeys = []string{"workstation_policy", "server_policy", "alert_template"}
 
+// MeshCentral is retired. The columns stay for older binaries but are neither
+// returned, audited nor written.
+var coreLegacyMeshColumns = []string{"mesh_token", "mesh_username", "mesh_site", "mesh_device_group", "mesh_company_name", "sync_mesh_with_trmm"}
+
 // readCore names foreign keys as DRF does (no _id suffix).
 func readCore(tx *gorm.DB, lock bool) (map[string]any, error) {
 	row, err := readRow(tx, coreSettingsTable, 0, lock)
 	if err != nil {
 		return nil, err
+	}
+	for _, column := range coreLegacyMeshColumns {
+		delete(row, column)
 	}
 	for _, field := range coreForeignKeys {
 		row[field] = row[field+"_id"]
@@ -163,11 +170,9 @@ func coreParsers(tx *gorm.DB) map[string]parser {
 		"check_history_prune_days": posIntSpec, "resolved_alerts_prune_days": posIntSpec,
 		"agent_history_prune_days": posIntSpec, "debug_log_prune_days": posIntSpec,
 		"audit_log_prune_days": posIntSpec, "report_history_prune_days": posIntSpec,
-		"agent_debug_level": choiceSpec("info", "warning", "error", "critical"),
-		"clear_faults_days": signedIntSpec,
-		"mesh_token":        nullChar, "mesh_username": nullChar, "mesh_site": nullChar,
-		"mesh_device_group": nullChar, "mesh_company_name": nullChar,
-		"sync_mesh_with_trmm": boolSpec, "agent_auto_update": boolSpec,
+		"agent_debug_level":  choiceSpec("info", "warning", "error", "critical"),
+		"clear_faults_days":  signedIntSpec,
+		"agent_auto_update":  boolSpec,
 		"workstation_policy": relatedSpec(tx, "automation_policy"), "server_policy": relatedSpec(tx, "automation_policy"),
 		"alert_template": relatedSpec(tx, "alerts_alerttemplate"),
 		"date_format":    charSpec(30, false, true),

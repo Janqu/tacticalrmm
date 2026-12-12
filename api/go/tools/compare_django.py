@@ -29,7 +29,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", required=True)
     parser.add_argument("--go-binary", required=True, type=Path)
-    parser.add_argument("--mesh-binary", type=Path)
     parser.add_argument("--jobs-binary", type=Path)
     parser.add_argument("--redis-url", default="redis://127.0.0.1:56379/0")
     parser.add_argument("--nats-url", default="")
@@ -186,8 +185,6 @@ def main():
 
     def seed():
         # All referenced tables live in this unique schema, including cascades.
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM go_mesh_sync")
         request_local.username = None
         request_local.debug_info = {}
         cache.clear()
@@ -322,7 +319,6 @@ def main():
                 if model._meta.managed and not model._meta.proxy:
                     editor.create_model(model)
         with connection.cursor() as cursor:
-            cursor.execute((Path(__file__).resolve().parents[1] / "migrations/001_mesh_sync.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/002_script_note_completion.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/004_matrix_delivery_queue.sql").read_text())
             cursor.execute((Path(__file__).resolve().parents[1] / "migrations/005_task_dispatch.sql").read_text())
@@ -1137,11 +1133,11 @@ def main():
             if len(payload) > 1 and payload[1].get("block_local"):
                 CoreSettings.objects.update(block_local_user_logon=True)
             client = APIClient()
-            with patch("accounts.views.sync_mesh_perms_task.delay") as mesh_dispatch:
+            # Django still dispatches MeshCentral sync; Go has nothing to compare.
+            with patch("accounts.views.sync_mesh_perms_task.delay"):
                 expected = client.generic(method, path, data=body, content_type=headers.get("Content-Type", "application/octet-stream"), **{
                     "HTTP_" + key.upper().replace("-", "_"): value for key, value in headers.items()
                 })
-            dispatched = mesh_dispatch.call_count
             password_input = payload[0].get("password") if payload and isinstance(payload[0], dict) else None
             expected_body, expected_state = decode(expected.content), snapshot(password_input)
             seed()
@@ -1165,9 +1161,6 @@ def main():
                 assert actual.headers.get("WWW-Authenticate") == expected.get("WWW-Authenticate"), label
             actual_state = snapshot(password_input)
             assert actual_state == expected_state, (label, "database effects differ", actual_state, expected_state)
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT generation, completed_generation FROM go_mesh_sync")
-                assert cursor.fetchall() == ([(1, 0)] if dispatched else []), (label, "Mesh dispatch differs")
             print("PASS", label)
         print(f"{len(cases)} Django/Go contract cases passed")
 
@@ -1175,25 +1168,6 @@ def main():
         seed()
         go_request("GET", "/core/version/")
         before = snapshot()
-        with connection.cursor() as cursor:
-            cursor.execute("""CREATE FUNCTION fail_mesh_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN RAISE EXCEPTION 'injected outbox failure'; END $$""")
-            cursor.execute("CREATE TRIGGER fail_mesh_enqueue BEFORE INSERT OR UPDATE ON go_mesh_sync FOR EACH ROW EXECUTE FUNCTION fail_mesh_enqueue()")
-        try:
-            for method, data in (("PUT", {"name": "Rollback", "can_view_clients": []}), ("DELETE", None)):
-                assert go_request(method, "/accounts/roles/1/", data)[0] == 500
-                assert snapshot() == before, "outbox failure did not roll back role/audit/scopes/users"
-            for method, path, data in (
-                ("PUT", "/accounts/2/users/", {"username": "rollback-user", "role": 2}),
-                ("POST", "/accounts/users/", {"username": "rollback-user", "email": "", "password": "secret", "role": 1}),
-            ):
-                assert go_request(method, path, data)[0] == 500
-                assert snapshot() == before, "outbox failure did not roll back user/audit"
-        finally:
-            with connection.cursor() as cursor:
-                cursor.execute("DROP TRIGGER fail_mesh_enqueue ON go_mesh_sync")
-                cursor.execute("DROP FUNCTION fail_mesh_enqueue()")
-        print("PASS role mutation/audit/outbox atomic rollback")
         for data, expected_status in (
             ({"username": "admin", "email": "", "password": "secret"}, 400),
             ({"username": "invalid-role", "email": "", "password": "secret", "role": 999}, 404),
@@ -1210,10 +1184,7 @@ def main():
         assert User.objects.filter(username="concurrent-user").count() == 1
         assert AuditLog.objects.filter(object_type="user", action="add").count() == 1
         assert check_password("secret", User.objects.get(username="concurrent-user").password)
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT generation, completed_generation FROM go_mesh_sync")
-            assert cursor.fetchall() == [(1, 0)]
-        print("PASS user/audit/outbox rollback and concurrent unique creation")
+        print("PASS user/audit rollback and concurrent unique creation")
 
         # Deliberate safety improvement: failed writes must not leave orphan
         # audit entries, and failed auditing must roll back a preceding deletion.
@@ -1319,9 +1290,6 @@ def main():
         compare_core(seed, go_request, snapshot, args.redis_url)
         from compare_login import run
         run(base, seed, args.redis_url, schema + ":")
-        if args.mesh_binary:
-            from compare_mesh import run as compare_mesh
-            compare_mesh(args.mesh_binary.resolve(strict=True), env, seed, go_request)
         compare_manager_reads()
         compare_write_flows()
         compare_monitoring_reads()

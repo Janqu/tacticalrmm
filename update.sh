@@ -65,7 +65,6 @@ if [[ "${CURRENT_TRMM_VER}" == "${LATEST_TRMM_VER}" ]] && ! [[ "$force" = true ]
   exit 0
 fi
 
-LATEST_MESH_VER=$(grep "^MESH_VER" "$TMP_SETTINGS" | awk -F'[= "]' '{print $5}')
 LATEST_PIP_VER=$(grep "^PIP_VER" "$TMP_SETTINGS" | awk -F'[= "]' '{print $5}')
 NATS_SERVER_VER=$(grep "^NATS_SERVER_VER" "$TMP_SETTINGS" | awk -F'[= "]' '{print $5}')
 
@@ -344,119 +343,12 @@ if ! [[ $HAS_LATEST_NATS ]]; then
   rm -rf ${nats_tmp}
 fi
 
-if [ -d ~/.npm ]; then
-  sudo rm -rf ~/.npm
-fi
-
 if [ -d ~/.cache ]; then
   sudo rm -rf ~/.cache
 fi
 
 if [ -d ~/.config ]; then
   sudo chown -R $USER:$GROUP ~/.config
-fi
-
-if ! which npm >/dev/null; then
-  sudo apt install -y npm
-fi
-
-# older distros still might not have npm after above command, due to recent changes to node apt packages which replaces nodesource with official node
-# if we still don't have npm, force a switch to nodesource
-if ! which npm >/dev/null; then
-  sudo systemctl stop meshcentral
-  sudo chown ${USER}:${USER} -R /meshcentral
-  sudo apt remove -y nodejs
-  sudo rm -rf /usr/lib/node_modules
-
-  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs
-  sudo npm install -g npm
-
-  cd /meshcentral
-  rm -rf node_modules/ package-lock.json
-  npm install
-  sudo systemctl start nginx
-  sleep 1
-  sudo systemctl start meshcentral
-fi
-
-sudo npm install -g npm
-
-# disable compression if set to fix some mesh issues
-mesh_cfg='/meshcentral/meshcentral-data/config.json'
-
-check_jq_filter='
-( .settings // {} ) |
-to_entries |
-map(
-    select((.key | ascii_downcase) | IN("compression", "wscompression", "agentwscompression"))
-) |
-all(.value == false)
-'
-
-apply_jq_filter='
-.settings |= (
-    with_entries(
-        if ((.key | ascii_downcase) | IN("compression", "wscompression", "agentwscompression")) then
-            .value = false
-        else
-            .
-        end
-    )
-)
-'
-
-if ! which jq >/dev/null; then
-  echo "installing jq"
-  sudo apt-get install -y jq >/dev/null
-fi
-
-if which jq >/dev/null; then
-  if ! jq -e "$check_jq_filter" "$mesh_cfg" >/dev/null; then
-    echo "Disabling mesh compression"
-    # backup to homedir first
-    cp "$mesh_cfg" ~/meshcfg-$(date "+%Y%m%dT%H%M%S").bak
-    mesh_tmp=$(mktemp)
-    if jq "$apply_jq_filter" "$mesh_cfg" >"$mesh_tmp"; then
-      if [ -s "$mesh_tmp" ]; then
-        mv "$mesh_tmp" "$mesh_cfg"
-      fi
-    fi
-    rm -f "$mesh_tmp"
-  fi
-fi
-
-if which jq >/dev/null; then
-  cp "$mesh_cfg" ~/meshcfg${CURRENT_TRMM_VER}-$(date "+%Y%m%dT%H%M%S").bak
-  mesh_tmp2=$(mktemp)
-  if jq '.settings.autoBackup = false' "$mesh_cfg" >"$mesh_tmp2" && [ -s "$mesh_tmp2" ]; then
-    mv "$mesh_tmp2" "$mesh_cfg"
-  fi
-fi
-
-CURRENT_MESH_VER=$(cd /meshcentral/node_modules/meshcentral && node -p -e "require('./package.json').version")
-if [[ "${CURRENT_MESH_VER}" != "${LATEST_MESH_VER}" ]] || [[ "$force" = true ]]; then
-  printf >&2 "${GREEN}Updating meshcentral from ${CURRENT_MESH_VER} to ${LATEST_MESH_VER}${NC}\n"
-  sudo systemctl stop meshcentral
-  sudo chown ${USER}:${USER} -R /meshcentral
-  cd /meshcentral
-  rm -rf node_modules/ package.json package-lock.json
-  mesh_pkg="$(
-    cat <<EOF
-{
-  "dependencies": {
-    "archiver": "7.0.1",
-    "meshcentral": "${LATEST_MESH_VER}",
-    "otplib": "13.4.1",
-    "pg": "8.16.3"
-  }
-}
-EOF
-  )"
-  echo "${mesh_pkg}" >/meshcentral/package.json
-  npm install
-  sudo systemctl start nginx
-  sleep 1
-  sudo systemctl start meshcentral
 fi
 
 # update from main repo
@@ -572,7 +464,6 @@ echo "Running management commands...please wait..."
 API=$(python manage.py get_config api)
 WEB_VERSION=$(python manage.py get_config webversion)
 FRONTEND=$(python manage.py get_config webdomain)
-MESHDOMAIN=$(python manage.py get_config meshdomain)
 WEBTAR_URL=$(python manage.py get_webtar_url)
 CERT_PUB_KEY=$(python manage.py get_config certfile)
 CERT_PRIV_KEY=$(python manage.py get_config keyfile)
@@ -689,7 +580,7 @@ fi
 
 qdt_install_mcp_nginx
 
-for i in rmm frontend meshcentral; do
+for i in rmm frontend; do
   conf="/etc/nginx/sites-enabled/${i}.conf"
   if grep -q "ssl_stapling" "$conf"; then
     # backup to homedir first
@@ -698,14 +589,14 @@ for i in rmm frontend meshcentral; do
   fi
 done
 
-CHECK_HOSTS=$(grep 127.0.1.1 /etc/hosts | grep "$API" | grep "$FRONTEND" | grep "$MESHDOMAIN")
+CHECK_HOSTS=$(grep 127.0.1.1 /etc/hosts | grep "$API" | grep "$FRONTEND")
 HAS_11=$(grep 127.0.1.1 /etc/hosts)
 
 if ! [[ $CHECK_HOSTS ]]; then
   if [[ $HAS_11 ]]; then
-    sudo sed -i "/127.0.1.1/s/$/ ${API} ${FRONTEND} ${MESHDOMAIN}/" /etc/hosts
+    sudo sed -i "/127.0.1.1/s/$/ ${API} ${FRONTEND}/" /etc/hosts
   else
-    echo "127.0.1.1 ${API} ${FRONTEND} ${MESHDOMAIN}" | sudo tee --append /etc/hosts >/dev/null
+    echo "127.0.1.1 ${API} ${FRONTEND}" | sudo tee --append /etc/hosts >/dev/null
   fi
 fi
 

@@ -8,7 +8,6 @@ set -e
 : "${NGINX_RESOLVER:=127.0.0.11}"
 : "${BACKEND_SERVICE:=tactical-backend}"
 : "${FRONTEND_SERVICE:=tactical-frontend}"
-: "${MESH_SERVICE:=tactical-meshcentral}"
 : "${WEBSOCKETS_SERVICE:=tactical-websockets}"
 : "${NATS_SERVICE:=tactical-nats}"
 : "${DEV:=0}"
@@ -207,51 +206,6 @@ server {
 
     listen 8080;
     server_name ${APP_HOST};
-    return 301 https://\$server_name\$request_uri;
-}
-
-# meshcentral config
-server {
-    resolver ${NGINX_RESOLVER} valid=30s;
-
-    listen 4443 ssl;
-    proxy_send_timeout 330s;
-    proxy_read_timeout 330s;
-    server_name ${MESH_HOST};
-    ssl_certificate ${CERT_PUB_PATH};
-    ssl_certificate_key ${CERT_PRIV_PATH};
-    
-    ssl_session_cache shared:WEBSSL:10m;
-
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers on;
-    ssl_ciphers EECDH+AESGCM:EDH+AESGCM;
-    ssl_ecdh_curve secp384r1;
-    add_header X-Content-Type-Options nosniff;
-
-    location / {
-        #Using variable to disable start checks
-        set \$meshcentral http://${MESH_SERVICE}:4443;
-
-        proxy_pass \$meshcentral;
-        proxy_http_version 1.1;
-
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
-
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-Host \$host:\$server_port;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-}
-
-server {
-    resolver ${NGINX_RESOLVER} valid=30s;
-
-    listen 8080;
-    server_name ${MESH_HOST};
     return 301 https://\$server_name\$request_uri;
 }
 EOF

@@ -177,14 +177,9 @@ func staffSchemaDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mesh, err := os.ReadFile("../../migrations/001_mesh_sync.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, sql := range []string{
 		strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)),
 		"SET LOCAL search_path TO " + schema,
-		strings.NewReplacer("BEGIN;", "", "COMMIT;", "").Replace(string(mesh)),
 	} {
 		if err := tx.Exec(sql).Error; err != nil {
 			t.Fatal(err)

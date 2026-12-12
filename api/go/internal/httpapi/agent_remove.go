@@ -11,8 +11,8 @@ import (
 )
 
 type agentRemoval struct {
-	ID, AgentPK                                                 int64
-	AgentID, Hostname, Platform, MeshNodeID, RequestedBy, Stage string
+	ID, AgentPK                                     int64
+	AgentID, Hostname, Platform, RequestedBy, Stage string
 }
 
 // queueAgentRemoval records a durable uninstall intent. The worker publishes
@@ -49,8 +49,9 @@ func (s *Server) queueAgentRemoval(c fiber.Ctx) error {
 			return fiber.NewError(400, "Agent uninstall is not supported for this platform.")
 		}
 		hostname = checkResultText(row["hostname"])
-		res := tx.Exec(`INSERT INTO go_agent_removal(agent_pk,agent_id,hostname,platform,mesh_node_id,requested_by) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_pk) DO NOTHING`,
-			pk, id, hostname, platform, checkResultText(row["mesh_node_id"]), principal(c).User.Username)
+		// mesh_node_id stays NOT NULL in the table for older binaries; always empty now.
+		res := tx.Exec(`INSERT INTO go_agent_removal(agent_pk,agent_id,hostname,platform,mesh_node_id,requested_by) VALUES(?,?,?,?,'',?) ON CONFLICT(agent_pk) DO NOTHING`,
+			pk, id, hostname, platform, principal(c).User.Username)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -113,7 +114,7 @@ func (s *Server) ProcessAgentRemovals(ctx context.Context) (bool, error) {
 			}
 		}()
 		var job agentRemoval
-		res := db.Table("go_agent_removal").Where("stage IN ('pending','delete','mesh')").Order("updated_at,id").Take(&job)
+		res := db.Table("go_agent_removal").Where("stage IN ('pending','delete')").Order("updated_at,id").Take(&job)
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -144,12 +145,7 @@ func (s *Server) ProcessAgentRemovals(ctx context.Context) (bool, error) {
 			if err := db.Transaction(func(tx *gorm.DB) error {
 				// Lock the parent row so concurrent SNMP probe assignment cannot
 				// pass its FK check between protection and the uninstall command.
-				current, err := readRow(tx, "agents_agent", job.AgentPK, true)
-				if err != nil {
-					return err
-				}
-				job.MeshNodeID = checkResultText(current["mesh_node_id"])
-				if err := tx.Table("go_agent_removal").Where("id=?", job.ID).Update("mesh_node_id", job.MeshNodeID).Error; err != nil {
+				if _, err := readRow(tx, "agents_agent", job.AgentPK, true); err != nil {
 					return err
 				}
 				if err := agentRemovalAllowed(tx, job.AgentPK); err != nil {
@@ -176,26 +172,16 @@ func (s *Server) ProcessAgentRemovals(ctx context.Context) (bool, error) {
 				return errors.New("agent uninstall incomplete; inspect removal stage")
 			}
 			s.reloadNATSAuth(ctx)
-			job.Stage = "done"
+			return nil
 		}
-		if job.Stage == "delete" {
-			if err := db.Transaction(func(tx *gorm.DB) error { return finishAgentRemoval(tx, job) }); err != nil {
-				return err
-			}
-			s.reloadNATSAuth(ctx)
-			job.Stage = "done"
+		// Stage "delete": the agent acknowledged; only the local deletion remains.
+		if err := db.Transaction(func(tx *gorm.DB) error { return finishAgentRemoval(tx, job) }); err != nil {
+			return err
 		}
-		// Legacy rows stopped here after database deletion. Completing them is
-		// intentionally local and idempotent; MeshCentral is no longer contacted.
-		return completeLegacyAgentRemoval(db, job.ID)
+		s.reloadNATSAuth(ctx)
+		return nil
 	})
 	return processed, err
-}
-
-func completeLegacyAgentRemoval(db *gorm.DB, id int64) error {
-	return db.Table("go_agent_removal").Where("id=? AND stage<>'done'", id).Updates(map[string]any{
-		"stage": "done", "updated_at": time.Now().UTC(),
-	}).Error
 }
 
 func finishAgentRemoval(tx *gorm.DB, job agentRemoval) error {

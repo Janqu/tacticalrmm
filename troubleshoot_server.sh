@@ -143,22 +143,6 @@ else
 	exit
 fi
 
-while [[ $meshdomain != *[.]*[.]* ]]; do
-	echo -e "${YELLOW}Enter the subdomain for meshcentral (e.g. mesh.example.com)${NC}: "
-	read meshdomain
-done
-
-if ping -c 1 $meshdomain &>/dev/null; then
-	echo -e ${GREEN} Verified $meshdomain | tee -a checklog.log
-	printf >&2 "\n\n"
-else
-	echo -e ${RED} $meshdomain doesnt exist please create it or check for a typo | tee -a checklog.log
-	printf >&2 "\n\n" | tee -a checklog.log
-	printf >&2 "You will have a log file called checklog.log in the directory you ran this script from\n\n"
-	printf >&2 "\n\n"
-	exit
-fi
-
 while [[ $domain != *[.]* ]]; do
 	echo -e "${YELLOW}Enter yourdomain used for letsencrypt (e.g. example.com)${NC}: "
 	read domain
@@ -197,21 +181,6 @@ else
 
 fi
 
-# Check meshdomain IPs
-locmeship=$(dig @"$locdns" +short $meshdomain | grep -m 1 -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
-remmeship=$(dig @8.8.8.8 +short $meshdomain | grep -m 1 -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
-
-if [ "$locmeship" = "$remmeship" ]; then
-	echo -e ${GREEN} Success $meshdomain is Locally Resolved: "$locmeship" Remotely Resolved: "$remmeship" | tee -a checklog.log
-	printf >&2 "\n\n" | tee -a checklog.log
-else
-	echo -e ${RED} Locally Resolved: "$locmeship" Remotely Resolved: "$remmeship" | tee -a checklog.log
-	printf >&2 "\n\n" | tee -a checklog.log
-	echo -e ${RED} Your Local and Remote IP for $meshdomain all agents will require non-public DNS to find TRMM server | tee -a checklog.log
-	printf >&2 "\n\n" | tee -a checklog.log
-
-fi
-
 echo -e ${YELLOW} Checking Services | tee -a checklog.log
 printf >&2 "\n\n"
 
@@ -223,7 +192,6 @@ celerybeatstatus=$(systemctl is-active celerybeat)
 nginxstatus=$(systemctl is-active nginx)
 natsstatus=$(systemctl is-active nats)
 natsapistatus=$(systemctl is-active nats-api)
-meshcentralstatus=$(systemctl is-active meshcentral)
 postgresqlstatus=$(systemctl is-active postgresql)
 redisserverstatus=$(systemctl is-active redis-server)
 
@@ -300,17 +268,6 @@ if [ $natsapistatus = active ]; then
 else
 	printf >&2 "\n\n" | tee -a checklog.log
 	echo -e ${RED} 'nats-api Service isnt running (Tactical wont work without this)' | tee -a checklog.log
-	printf >&2 "\n\n"
-
-fi
-
-# meshcentral Service
-if [ $meshcentralstatus = active ]; then
-	echo -e ${GREEN} Success meshcentral Service is running | tee -a checklog.log
-	printf >&2 "\n\n"
-else
-	printf >&2 "\n\n" | tee -a checklog.log
-	echo -e ${RED} 'meshcentral Service isnt running (Tactical wont work without this)' | tee -a checklog.log
 	printf >&2 "\n\n"
 
 fi

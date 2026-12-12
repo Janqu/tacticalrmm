@@ -12,11 +12,11 @@ Source changes across tacticalrmm/api/go, rmmagent and tacticalrmm-web. Not depl
 
 ## Permissions
 
-`can_use_mesh` remains the master desktop-view/file-read permission. New nullable role refinements `can_remote_input` and `can_remote_clipboard` default to legacy true; an explicit false restricts native remote input or clipboard. Neither grants access without `can_use_mesh`. Superusers retain existing behavior.
+`can_use_mesh` keeps its name but is now the generic remote-access permission (remote control, file browser, RustDesk); it remains the master desktop-view/file-read permission. New nullable role refinements `can_remote_input` and `can_remote_clipboard` default to legacy true; an explicit false restricts native remote input or clipboard. Neither grants access without `can_use_mesh`. Superusers retain existing behavior.
 
 The API enforces every input/shortcut/clipboard action. Canonical release-all input remains permitted for cleanup. Ongoing sessions revalidate every 30 seconds and terminate if initially granted rights are revoked. New rights are shown by preflight and respected by the browser.
 
-VNC requires both refinements because its protocol would bypass filtering. RDP requires input; clipboard was already disabled there. MeshCentral link/cookie issuance is blocked for restricted roles, and the updated mesh synchronizer removes incompatible direct grants. Previously issued external sessions/tokens require external synchronization/termination; this is not instant global revocation. Terminal/script/file-write access remains governed by its existing separate permissions.
+VNC requires both refinements because its protocol would bypass filtering. RDP requires input; clipboard was already disabled there. (MeshCentral link/cookie issuance and its permission synchronizer existed when this was written; both were removed on 2026-12-13.) Terminal/script/file-write access remains governed by its existing separate permissions.
 
 ## File transfers
 
@@ -29,10 +29,10 @@ VNC requires both refinements because its protocol would bypass filtering. RDP r
 ## Deployment order
 
 1. Back up and apply `048_remote_permissions.sql` before creating/updating roles. Reapplying it does not reset explicit restrictions. New-install compose and upgrade-database include it. Reads tolerate missing columns, but role writes require the migration.
-2. Deploy the Go API and updated mesh-sync worker together with the frontend. In mixed legacy deployments, route preflight, remote sessions, role CRUD and file transfer routes to the updated Go API; do not assume generic `/api/v3/` already does so.
+2. Deploy the Go API together with the frontend. In mixed legacy deployments, route preflight, remote sessions, role CRUD and file transfer routes to the updated Go API; do not assume generic `/api/v3/` already does so.
 3. Publish a complete verified agent release using AGENT_RELEASES.md, then update a designated pilot. Do not relabel or overwrite previously published artifacts.
-4. Confirm preflight, restricted view/input/clipboard behavior and file transfers on the pilot. Recheck external MeshCentral grants before treating restrictions as effective there.
-5. Verify real Windows login/UAC/user-switch behavior and Linux sessions before fleet rollout. The retained old agent release remains the binary rollback; nullable columns may remain in place. Rolling back to an API/worker that ignores the refinements also removes their enforcement.
+4. Confirm preflight, restricted view/input/clipboard behavior and file transfers on the pilot.
+5. Verify real Windows login/UAC/user-switch behavior and Linux sessions before fleet rollout. The retained old agent release remains the binary rollback; nullable columns may remain in place. Rolling back to an API that ignores the refinements also removes their enforcement.
 
 ## Remaining platform limits
 
@@ -42,7 +42,7 @@ Physical WOL, actual desktop/UAC transitions, long-running network-loss scenario
 
 ## Validation
 
-- Targeted API, account, Mesh permission and upgrade tests passed with the Go race detector. Linux amd64 API and mesh-sync builds passed.
+- Targeted API, account and upgrade tests passed with the Go race detector. Linux amd64 API build passed (the mesh-sync worker no longer exists).
 - Frontend: 71 remote/file-transfer tests, TypeScript checking and production build passed. Build output: `/tmp/tacticalrmm-remote-web-final`.
 - Agent remote, clipboard, capture, file-transfer and MessagePack wire-contract tests passed with the race detector. Linux and Windows test binaries cross-compiled. A separate Linux execution attempt did not complete and is not counted as passed; its temporary server directory was removed.
 - PostgreSQL migration integration tests were skipped because no test database was available. Browser interaction and real client sessions have not been verified.

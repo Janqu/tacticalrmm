@@ -42,7 +42,7 @@ func TestPolicyChangeHooksPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"000_initial.sql", "001_mesh_sync.sql"} {
+	for _, file := range []string{"000_initial.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

@@ -26,11 +26,11 @@ func (s *Server) bulkAgentRecovery(c fiber.Ctx) error {
 	count := int64(0)
 	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		var agents []struct {
-			ID               int64
-			MeshNodeID, Plat string
+			ID   int64
+			Plat string
 		}
 		if err := agentScope(tx.Table("agents_agent a").Joins("JOIN clients_site s ON s.id=a.site_id"), c).
-			Select("a.id,a.mesh_node_id,a.plat").Find(&agents).Error; err != nil {
+			Select("a.id,a.plat").Find(&agents).Error; err != nil {
 			return err
 		}
 		for _, agent := range agents {

@@ -116,9 +116,10 @@ var migrations = []string{
 	"127_floorplan_meters_per_unit.sql",
 	"128_alerts_open_index.sql",
 	"129_history_log_indexes.sql",
+	"130_drop_mesh_sync.sql",
 }
 
-const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_mesh_sync go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"
+const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"
 
 // Check identity/state columns before IF NOT EXISTS can hide incompatible DDL.
 // Constraints, indexes and defaults still require review after manual changes.

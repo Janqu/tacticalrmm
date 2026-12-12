@@ -125,12 +125,8 @@ sudo systemctl restart systemd-journald.service
 
 DJANGO_SEKRET=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 80 | head -n 1)
 ADMINURL=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 70 | head -n 1)
-MESHPASSWD=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 25 | head -n 1)
 pgusername=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
 pgpw=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
-meshusername=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
-MESHPGUSER=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
-MESHPGPWD=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
 
 cls() {
   printf "\033c"
@@ -195,16 +191,11 @@ while [[ $frontenddomain != *[.]*[.]* ]]; do
   read frontenddomain
 done
 
-while [[ $meshdomain != *[.]*[.]* ]]; do
-  echo -ne "${YELLOW}Enter the subdomain for meshcentral (e.g. mesh.example.com)${NC}: "
-  read meshdomain
-done
-
 echo -ne "${YELLOW}Enter the root domain (e.g. example.com or example.co.uk)${NC}: "
 read rootdomain
 
 while [[ $letsemail != *[@]*[.]* ]]; do
-  echo -ne "${YELLOW}Enter a valid email address for django and meshcentral${NC}: "
+  echo -ne "${YELLOW}Enter a valid email address for django${NC}: "
   read letsemail
 done
 
@@ -242,15 +233,15 @@ if grep -q manage_etc_hosts /etc/hosts; then
   sudo systemctl restart cloud-init >/dev/null
 fi
 
-CHECK_HOSTS=$(grep 127.0.1.1 /etc/hosts | grep "$rmmdomain" | grep "$meshdomain" | grep "$frontenddomain")
+CHECK_HOSTS=$(grep 127.0.1.1 /etc/hosts | grep "$rmmdomain" | grep "$frontenddomain")
 HAS_11=$(grep 127.0.1.1 /etc/hosts)
 
 if ! [[ $CHECK_HOSTS ]]; then
   print_green 'Adding subdomains to hosts file'
   if [[ $HAS_11 ]]; then
-    sudo sed -i "/127.0.1.1/s/$/ ${rmmdomain} ${frontenddomain} ${meshdomain}/" /etc/hosts
+    sudo sed -i "/127.0.1.1/s/$/ ${rmmdomain} ${frontenddomain}/" /etc/hosts
   else
-    echo "127.0.1.1 ${rmmdomain} ${frontenddomain} ${meshdomain}" | sudo tee --append /etc/hosts >/dev/null
+    echo "127.0.1.1 ${rmmdomain} ${frontenddomain}" | sudo tee --append /etc/hosts >/dev/null
   fi
 fi
 
@@ -348,16 +339,6 @@ for i in sites-available sites-enabled; do
   sudo mkdir -p /etc/nginx/$i
 done
 
-print_green 'Installing NodeJS'
-
-curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-NODE_MAJOR=24
-echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list
-sudo apt update
-sudo apt install -y gcc g++ make
-sudo apt install -y nodejs
-sudo npm install -g npm
-
 print_green "Installing Python ${PYTHON_VER}"
 
 sudo apt install -y build-essential zlib1g-dev libncurses5-dev libgdbm-dev libnss3-dev libssl-dev libreadline-dev libffi-dev libsqlite3-dev libbz2-dev
@@ -401,17 +382,6 @@ sudo -iu postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE tacticalrmm TO ${pgu
 sudo -iu postgres psql -c "ALTER DATABASE tacticalrmm OWNER TO ${pgusername}"
 sudo -iu postgres psql -c "GRANT USAGE, CREATE ON SCHEMA PUBLIC TO ${pgusername}"
 
-print_green 'Creating database for meshcentral'
-
-sudo -iu postgres psql -c "CREATE DATABASE meshcentral"
-sudo -iu postgres psql -c "CREATE USER ${MESHPGUSER} WITH PASSWORD '${MESHPGPWD}'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESHPGUSER} SET client_encoding TO 'utf8'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESHPGUSER} SET default_transaction_isolation TO 'read committed'"
-sudo -iu postgres psql -c "ALTER ROLE ${MESHPGUSER} SET timezone TO 'UTC'"
-sudo -iu postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE meshcentral TO ${MESHPGUSER}"
-sudo -iu postgres psql -c "ALTER DATABASE meshcentral OWNER TO ${MESHPGUSER}"
-sudo -iu postgres psql -c "GRANT USAGE, CREATE ON SCHEMA PUBLIC TO ${MESHPGUSER}"
-
 print_green 'Cloning repos'
 
 sudo mkdir /rmm
@@ -449,75 +419,6 @@ sudo chmod +x /usr/local/bin/nats-server
 sudo chown ${USER}:${USER} /usr/local/bin/nats-server
 rm -rf ${nats_tmp}
 
-print_green 'Installing MeshCentral'
-
-MESH_VER=$(grep "^MESH_VER" "$SETTINGS_FILE" | awk -F'[= "]' '{print $5}')
-
-sudo mkdir -p /meshcentral/meshcentral-data
-sudo chown ${USER}:${USER} -R /meshcentral
-cd /meshcentral
-sudo chown ${USER}:${USER} -R /meshcentral
-
-mesh_pkg="$(
-  cat <<EOF
-{
-  "dependencies": {
-    "archiver": "7.0.1",
-    "meshcentral": "${MESH_VER}",
-    "otplib": "13.4.1",
-    "pg": "8.16.3"
-  }
-}
-EOF
-)"
-echo "${mesh_pkg}" >/meshcentral/package.json
-
-meshcfg="$(
-  cat <<EOF
-{
-  "settings": {
-    "cert": "${meshdomain}",
-    "WANonly": true,
-    "minify": 1,
-    "port": 4430,
-    "aliasPort": 443,
-    "redirPort": 800,
-    "allowLoginToken": true,
-    "allowFraming": true,
-    "agentPing": 35,
-    "allowHighQualityDesktop": true,
-    "tlsOffload": "127.0.0.1",
-    "agentCoreDump": false,
-    "compression": false,
-    "wsCompression": false,
-    "agentWsCompression": false,
-    "maxInvalidLogin": { "time": 5, "count": 5, "coolofftime": 30 },
-	"autoBackup": false,
-    "postgres": {
-      "user": "${MESHPGUSER}",
-      "password": "${MESHPGPWD}",
-      "port": "5432",
-      "host": "localhost"
-    }
-  },
-  "domains": {
-    "": {
-      "title": "Tactical RMM",
-      "title2": "Tactical RMM",
-      "newAccounts": false,
-      "certUrl": "https://${meshdomain}:443/",
-      "geoLocation": true,
-      "cookieIpCheck": false,
-      "mstsc": true
-    }
-  }
-}
-EOF
-)"
-echo "${meshcfg}" >/meshcentral/meshcentral-data/config.json
-
-npm install
-
 localvars="$(
   cat <<EOF
 SECRET_KEY = "${DJANGO_SEKRET}"
@@ -543,8 +444,6 @@ DATABASES = {
     }
 }
 
-MESH_USERNAME = "${meshusername}"
-MESH_SITE = "https://${meshdomain}"
 ADMIN_ENABLED = True
 EOF
 )"
@@ -808,51 +707,7 @@ echo "${nginxrmm}" | sudo tee /etc/nginx/sites-available/rmm.conf >/dev/null
 
 qdt_install_mcp_nginx
 
-nginxmesh="$(
-  cat <<EOF
-server {
-  listen 80;
-  listen [::]:80;
-  server_name ${meshdomain};
-  return 301 https://\$server_name\$request_uri;
-}
-
-server {
-
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    proxy_send_timeout 330s;
-    proxy_read_timeout 330s;
-    server_name ${meshdomain};
-    ssl_certificate ${CERT_PUB_KEY};
-    ssl_certificate_key ${CERT_PRIV_KEY};
-
-    ssl_session_cache shared:WEBSSL:10m;
-
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers on;
-    ssl_ciphers EECDH+AESGCM:EDH+AESGCM;
-    ssl_ecdh_curve secp384r1;
-    add_header X-Content-Type-Options nosniff;
-
-    location / {
-        proxy_pass http://127.0.0.1:4430/;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host \$host;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header X-Forwarded-Host \$host:\$server_port;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-}
-EOF
-)"
-echo "${nginxmesh}" | sudo tee /etc/nginx/sites-available/meshcentral.conf >/dev/null
-
 sudo ln -s /etc/nginx/sites-available/rmm.conf /etc/nginx/sites-enabled/rmm.conf
-sudo ln -s /etc/nginx/sites-available/meshcentral.conf /etc/nginx/sites-enabled/meshcentral.conf
 
 sudo mkdir /etc/conf.d
 
@@ -928,33 +783,7 @@ echo "${celerybeatservice}" | sudo tee /etc/systemd/system/celerybeat.service >/
 
 sudo chown ${USER}:${USER} -R /etc/conf.d/
 
-meshservice="$(
-  cat <<EOF
-[Unit]
-Description=MeshCentral Server
-After=network.target postgresql.service nginx.service
-[Service]
-Type=simple
-LimitNOFILE=1000000
-ExecStart=/usr/bin/node node_modules/meshcentral
-Environment=NODE_ENV=production
-WorkingDirectory=/meshcentral
-User=${USER}
-Group=${USER}
-Restart=always
-RestartSec=10s
-
-[Install]
-WantedBy=multi-user.target
-EOF
-)"
-echo "${meshservice}" | sudo tee /etc/systemd/system/meshcentral.service >/dev/null
-
 sudo systemctl daemon-reload
-
-if [ -d ~/.npm ]; then
-  sudo chown -R $USER:$GROUP ~/.npm
-fi
 
 if [ -d ~/.config ]; then
   sudo chown -R $USER:$GROUP ~/.config
@@ -1020,62 +849,12 @@ for i in rmm.service daphne.service celery.service celerybeat.service nginx; do
   sudo systemctl start ${i}
 done
 sleep 5
-sudo systemctl enable meshcentral
-
-print_green 'Starting meshcentral and waiting for it to be ready'
-
-sudo systemctl restart meshcentral
-
-sleep 3
-
-# The first time we start meshcentral, it will need some time to generate certs and install plugins.
-# This will take anywhere from a few seconds to a few minutes depending on the server's hardware
-# We will know it's ready once the last line of the systemd service stdout is 'MeshCentral HTTP server running on port.....'
-while ! [[ $CHECK_MESH_READY ]]; do
-  CHECK_MESH_READY=$(sudo journalctl -u meshcentral.service -b --no-pager | grep "MeshCentral HTTP server running on port")
-  echo -ne "${GREEN}Mesh Central not ready yet...${NC}\n"
-  sleep 5
-done
-
-print_green 'Generating meshcentral login token key'
-
-MESHTOKENKEY=$(node /meshcentral/node_modules/meshcentral --logintokenkey)
-
-meshtoken="$(
-  cat <<EOF
-MESH_TOKEN_KEY = "${MESHTOKENKEY}"
-EOF
-)"
-echo "${meshtoken}" | tee --append $local_settings >/dev/null
-
-print_green 'Creating meshcentral account and group'
-
-sudo systemctl stop meshcentral
-sleep 1
-cd /meshcentral
-
-node node_modules/meshcentral --createaccount ${meshusername} --pass ${MESHPASSWD} --email ${letsemail}
-sleep 1
-node node_modules/meshcentral --adminaccount ${meshusername}
-
-sudo systemctl start meshcentral
-sleep 5
-
-while ! [[ $CHECK_MESH_READY2 ]]; do
-  CHECK_MESH_READY2=$(sudo journalctl -u meshcentral.service -b --no-pager | grep "MeshCentral HTTP server running on port")
-  echo -ne "${GREEN}Mesh Central not ready yet...${NC}\n"
-  sleep 5
-done
-
-node node_modules/meshcentral/meshctrl.js --url wss://${meshdomain}:443 --loginuser ${meshusername} --loginpass ${MESHPASSWD} AddDeviceGroup --name TacticalRMM
-sleep 1
 
 sudo systemctl enable nats.service
 cd /rmm/api/tacticalrmm
 source /rmm/api/env/bin/activate
 python manage.py initial_db_setup
 python manage.py reload_nats
-python manage.py sync_mesh_with_trmm
 deactivate
 sudo systemctl start nats.service
 
@@ -1096,13 +875,11 @@ printf >&2 "${YELLOW}%0.s*${NC}" {1..80}
 printf >&2 "\n\n"
 printf >&2 "${YELLOW}Installation complete!${NC}\n\n"
 printf >&2 "${YELLOW}Access your rmm at: ${GREEN}https://${frontenddomain}${NC}\n\n"
-printf >&2 "${YELLOW}MeshCentral username: ${GREEN}${meshusername}${NC}\n"
-printf >&2 "${YELLOW}MeshCentral password: ${GREEN}${MESHPASSWD}${NC}\n\n"
 
 if [ "$BEHIND_NAT" = true ]; then
   echo -ne "${YELLOW}Read below if your router does NOT support Hairpin NAT${NC}\n\n"
   echo -ne "${GREEN}If you will be accessing the web interface of the RMM from the same LAN as this server,${NC}\n"
-  echo -ne "${GREEN}you'll need to make sure your 3 subdomains resolve to ${IPV4}${NC}\n"
+  echo -ne "${GREEN}you'll need to make sure your 2 subdomains resolve to ${IPV4}${NC}\n"
   echo -ne "${GREEN}This also applies to any agents that will be on the same local network as the rmm.${NC}\n"
   echo -ne "${GREEN}You'll also need to setup port forwarding in your router on port 443${NC}\n\n"
 fi

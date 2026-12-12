@@ -68,7 +68,7 @@ func TestBootstrapFreshDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema := "qdt_bootstrap_test_" + hex.EncodeToString(suffix[:])
-	for _, file := range []string{"000_initial.sql", "001_mesh_sync.sql", "002_script_note_completion.sql"} {
+	for _, file := range []string{"000_initial.sql", "002_script_note_completion.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

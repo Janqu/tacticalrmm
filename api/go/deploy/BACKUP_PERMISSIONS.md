@@ -8,7 +8,7 @@ es anschließend unabhängig von Standortverwaltung vergeben werden.
 
 Das Recht schützt Restore, Prüfung, Lesen gesicherter Dateien, Abbruch,
 Recovery-Agent-Auswahl und Schlüsselverwaltung. Kunden-/Standortgrenzen bleiben
-zusätzlich wirksam. Fernzugriff (`can_use_mesh`), Skripte (`can_run_scripts`) und
+zusätzlich wirksam. Fernzugriff (`can_use_mesh`, die allgemeine Fernzugriffs-Berechtigung), Skripte (`can_run_scripts`) und
 Agent-Updates (`can_update_agents`) behalten ihre bestehenden getrennten Rechte.
 Für die Navigation sind gegebenenfalls die bisherigen Leserechte nötig.
 

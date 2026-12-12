@@ -11,7 +11,7 @@ Stand: 16.10.2026. Plan aus drei unabhängigen, lesenden Audits; keine Produktio
 
 Serverbetrieb, Einrichtung, Updates, Wiederherstellung und Hintergrundjobs ohne Python.
 Agent-URLs, vorhandene Token, Kundendaten und ausdrücklich gewünschte Python-Skripte
-auf Endgeräten bleiben kompatibel. MeshCentral-Abschaltung ist ein separates Vorhaben.
+auf Endgeräten bleiben kompatibel. MeshCentral-Abschaltung war ein separates Vorhaben (abgeschlossen 13.12.2026).
 
 Repositories:
 - Backend: `/Users/jqueisser/Projekte/tacticalrmm` (Go derzeit `api/go`).

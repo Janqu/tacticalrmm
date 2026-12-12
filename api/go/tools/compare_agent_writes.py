@@ -1,13 +1,12 @@
-"""Agent edit/uninstall, agent-scoped note/mesh aliases and CodeSign writes.
+"""Agent edit/uninstall, agent-scoped note aliases and CodeSign writes.
 
-Django's NATS calls are captured and MeshCentral removal is patched to fail the
-way an unconfigured Go MeshCentral does; Go publishes to the isolated loopback
-broker. The code-signing service is a local stub. Never real agents or Mesh.
+Django's NATS calls are captured and its MeshCentral removal is patched to fail
+(Go has no MeshCentral); Go publishes to the isolated loopback broker. The
+code-signing service is a local stub. Never real agents.
 """
 import copy
 import hashlib
 import json
-import re
 import threading
 import time
 from contextlib import ExitStack
@@ -116,7 +115,6 @@ def run(seed, go_request, snapshot):
         if token:
             CodeSignToken.objects.create(token=token)
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM go_mesh_sync")
             for table in ("agents_agentcustomfield", "agents_agent_matrix_channels", "logs_debuglog"):
                 cursor.execute(f"SELECT setval(pg_get_serial_sequence('{table}','id'),1000,false)")
         Role.objects.filter(pk=1).update(can_edit_agent=perms, can_uninstall_agents=perms, can_manage_notes=perms,
@@ -146,9 +144,6 @@ def run(seed, go_request, snapshot):
         for row in policies:
             row.pop("id")
             row["modified_time"] = stamp(row["modified_time"])
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM go_mesh_sync")
-            mesh_sync = cursor.fetchone()[0]
         return {
             "base": base, "agents": agents, "policies": policies,
             "matrix": sorted(Agent.matrix_channels.through.objects.values_list("agent_id", "matrixchannel_id")),
@@ -157,7 +152,6 @@ def run(seed, go_request, snapshot):
             "dependents": [m.objects.count() for m in (Note, AgentHistory, Check, CheckResult, Alert, PendingAction, InstalledSoftware, WinUpdate)],
             "codesign": list(CodeSignToken.objects.values_list("token", flat=True)),
             "service": copy.deepcopy(_service["requests"]),
-            "mesh_sync": mesh_sync,
         }
 
     def django_call(method, path, data, user):
@@ -195,13 +189,6 @@ def run(seed, go_request, snapshot):
             time.sleep(0.1)  # catch unexpected extra publications
         return (status, None if status == 500 else content), [(s, m) for s, p in peers.items() for m in p.messages]
 
-    def mesh_urls(result):
-        status, body = result
-        if isinstance(body, dict) and "control" in body:
-            body = {k: re.sub(r"login=[^&]+", "login=<token>", v) if isinstance(v, str) else v for k, v in body.items()}
-            body["status"] = "<not compared: Go reports no status>"
-        return status, body
-
     def compare(method, path, data=None, *, user=1, scope="site", perms=True, dependents=False, token=None,
                 compare_state=True, normalize=lambda r: r, reply=None):
         nonlocal count
@@ -216,8 +203,6 @@ def run(seed, go_request, snapshot):
         assert normalize(actual) == normalize(expected), (method, path, data, user, expected, actual)
         assert sorted(published, key=repr) == sorted(sent, key=repr), ("publication mismatch", path, sent, published)
         if compare_state:
-            # Celery's sync_mesh_perms_task.delay() corresponds to the Go outbox row.
-            assert actual_state.pop("mesh_sync") == int(synced) and expected_state.pop("mesh_sync") == 0, ("mesh sync", path, data)
             assert actual_state == expected_state, ("state mismatch", method, path, data, diff(expected_state, actual_state))
         count += 1
 
@@ -280,10 +265,6 @@ def run(seed, go_request, snapshot):
         # Agent-scoped aliases.
         compare("POST", agent(WIN) + "notes/", {"note": "x"}, user=2, perms=False)
         compare("POST", agent(WIN) + "notes/", {"note": "x"}, user=2)
-        compare("POST", agent(WIN) + "meshcentral/", user=2, reply="ok")
-        compare("POST", agent(HID) + "meshcentral/", user=2)
-        compare("GET", agent(WIN) + "meshcentral/recover/", user=2, normalize=mesh_urls)
-        compare("GET", agent(WIN) + "meshcentral/recover/", user=2, perms=False)
 
         # CodeSign PATCH/POST against the stub token service.
         compare("PATCH", "/core/codesign/", {"token": "x"}, user=2, perms=False)

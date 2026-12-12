@@ -73,14 +73,12 @@ func (s *Server) recoverAgent(c fiber.Ctx) error {
 			// Django sends the Windows PowerShell installer to FreeBSD agents.
 			return fiber.NewError(501, "Agent recovery is not supported for "+agent.Plat+".")
 		}
-		return s.recoverAgentbus(c, id, "tacagent")
-	case "mesh":
-		return s.recoverAgentbus(c, id, "mesh")
+		return s.recoverAgentbus(c, id)
 	}
 	return c.JSON("Successfully completed recovery")
 }
 
-func (s *Server) recoverAgentbus(c fiber.Ctx, id, mode string) error {
+func (s *Server) recoverAgentbus(c fiber.Ctx, id string) error {
 	if s.NATS == nil {
 		return offlineRecoveryResponse(c)
 	}
@@ -91,10 +89,7 @@ func (s *Server) recoverAgentbus(c fiber.Ctx, id, mode string) error {
 	if err != nil {
 		return c.Status(502).JSON(fiber.Map{"status": "recovery_not_confirmed"})
 	}
-	if mode == "tacagent" {
-		return c.JSON("Recovery will be attempted shortly")
-	}
-	return c.JSON("Successfully completed recovery")
+	return c.JSON("Recovery will be attempted shortly")
 }
 
 func offlineRecoveryResponse(c fiber.Ctx) error {

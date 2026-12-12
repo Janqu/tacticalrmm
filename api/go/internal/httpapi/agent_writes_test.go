@@ -245,7 +245,7 @@ func TestAgentEditPostgres(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.call("PUT", path, "scoped-key", `{"site":12}`, 403) // Go-only destination scope check
-	if f.count("logs_auditlog", "true") != 0 || f.count("go_mesh_sync", "true") != 0 {
+	if f.count("logs_auditlog", "true") != 0 {
 		t.Fatal("rejected edits left side effects")
 	}
 
@@ -268,7 +268,7 @@ func TestAgentEditPostgres(t *testing.T) {
 		}
 	}
 	if f.count("agents_agent", "id=21 AND description='New' AND maintenance_mode AND time_zone='Europe/Berlin' AND modified_by='scoped' AND created_by='scoped' AND hostname='win-host'") != 1 ||
-		f.count("agents_agent_matrix_channels", "agent_id=21 AND matrixchannel_id=8") != 1 || f.count("go_mesh_sync", "true") != 0 {
+		f.count("agents_agent_matrix_channels", "agent_id=21 AND matrixchannel_id=8") != 1 {
 		t.Fatal("edit not stored")
 	}
 	// Only the M2M changed: the model save audits nothing.
@@ -398,7 +398,7 @@ func TestAgentUninstallPostgres(t *testing.T) {
 	if deleted["id"] != nil || fmt.Sprint(deleted["matrix_channels"]) != "[]" || deleted["agent_id"] != writeVisible {
 		t.Fatalf("delete audit %v", deleted)
 	}
-	if f.count("logs_debuglog", "true") != 0 || f.count("go_mesh_sync", "true") != 0 {
+	if f.count("logs_debuglog", "true") != 0 {
 		t.Fatal("uninstall retained MeshCentral side effects")
 	}
 
@@ -406,9 +406,6 @@ func TestAgentUninstallPostgres(t *testing.T) {
 	f.call("DELETE", "/agents/"+writeLinux+"/", "scoped-key", "", 200)
 	if msg := drain(received, 1, t)[0]; msg["code"] != linuxAgentScript {
 		t.Fatal("linux uninstall code")
-	}
-	if f.count("go_mesh_sync", "true") != 0 {
-		t.Fatal("uninstall queued MeshCentral synchronization")
 	}
 	f.call("DELETE", "/agents/"+writeLinux+"/", "scoped-key", "", 404)
 }
@@ -432,7 +429,7 @@ func TestAgentForcedOfflineDeletePostgres(t *testing.T) {
 	if got := f.call("DELETE", "/agents/"+writeLinux+"/?force=true", "scoped-key", "", 200); got != `"lin-host was forcibly removed without contacting the agent."` {
 		t.Fatal(got)
 	}
-	if f.count("agents_agent", "id=23") != 0 || f.count("go_mesh_sync", "true") != 0 {
+	if f.count("agents_agent", "id=23") != 0 {
 		t.Fatal("forced removal did not stay local")
 	}
 	entries := f.audits()
@@ -456,7 +453,8 @@ func TestAgentRouteAliasesPostgres(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 func TestRecoverTimeout(t *testing.T) {
-	if got := timeoutForRequest("POST", "/agents/"+writeVisible+"/recover/"); got != 65*time.Second {
+	// Recovery is two 10s agent requests and fits the default deadline.
+	if got := timeoutForRequest("POST", "/agents/"+writeVisible+"/recover/"); got != 30*time.Second {
 		t.Fatal(got)
 	}
 	if got := timeoutForRequest("PUT", "/agents/"+writeVisible+"/recover/"); got != 30*time.Second {

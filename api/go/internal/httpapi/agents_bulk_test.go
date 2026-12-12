@@ -420,8 +420,12 @@ func TestAgentRecoveryPostgres(t *testing.T) {
 	if got := f.call("POST", rec(bulkVisibleLinux), `{"mode":"other"}`, 200); got != `"Successfully completed recovery"` {
 		t.Fatal(got)
 	}
+	// MeshCentral recovery is gone; "mesh" is an unknown mode like any other.
+	if got := f.call("POST", rec(bulkVisibleLinux), `{"mode":"mesh"}`, 200); got != `"Successfully completed recovery"` {
+		t.Fatal(got)
+	}
 	f.s.NATS = &agentbus.Client{URL: "nats://127.0.0.1:1"}
-	if got := f.call("POST", rec(bulkVisibleLinux), `{"mode":"mesh"}`, 409); !strings.Contains(got, "offline_requires_reinstall") {
+	if got := f.call("POST", rec(bulkVisibleLinux), `{"mode":"tacagent"}`, 409); !strings.Contains(got, "offline_requires_reinstall") {
 		t.Fatal(got)
 	}
 	f.call("POST", rec(bulkHidden), `{"mode":"tacagent"}`, 403)

@@ -30,7 +30,6 @@ Source: [tacticalrmm/celery.py](../tacticalrmm/tacticalrmm/celery.py), `app.conf
 | sync-scheduled-tasks | core.tasks.sync_scheduled_tasks | `*/2 * * * *` |
 | snmp-prune-readings | qdt_snmp.tasks.prune_old_readings | `17 3 * * *` |
 | inventory-maintenance-digest | qdt_inventory.tasks.send_maintenance_due_digest | `30 6 * * *` |
-| sync-mesh-perms-task | core.tasks.sync_mesh_perms_task | `*/4 * * * *` |
 | resolve-pending-actions | core.tasks.resolve_pending_actions | every 100 seconds |
 | resolve-alerts-task | core.tasks.resolve_alerts_task | every 80 seconds |
 | trmm-scheduler | core.tasks.scheduled_task_runner | `* * * * *` |
@@ -38,7 +37,7 @@ Source: [tacticalrmm/celery.py](../tacticalrmm/tacticalrmm/celery.py), `app.conf
 
 ## Job families and dependencies
 
-Except for Mesh described below, no independent Go worker/periodic implementation of these families exists in the audited tree. Go read endpoints, CRUD, agent command transport and callbacks cover parts of their dependencies; they are not replacements for their schedulers.
+No independent Go worker/periodic implementation of these families exists in the audited tree. Go read endpoints, CRUD, agent command transport and callbacks cover parts of their dependencies; they are not replacements for their schedulers.
 
 | Family and decorated tasks | Source / dependencies and migration boundary |
 |---|---|
@@ -56,7 +55,7 @@ Except for Mesh described below, no independent Go worker/periodic implementatio
 | Script/command batches: `bulk_command_task`, `bulk_script_task`, `run_script_email_results_task` | [scripts/tasks.py](../tacticalrmm/scripts/tasks.py), [agents/tasks.py](../tacticalrmm/agents/tasks.py). Agent selection, NATS/history, script content/args, execution timeout, mail results, collector/note callbacks. Go single-agent raw command and bounded history callback are partial prerequisites only; scripts workstream owns remaining execution. |
 | Maintenance: `core_maintenance_tasks`, `prune_check_history`, `prune_agent_history`, `prune_debug_log`, `prune_audit_log`, `clear_faults_task` (+ report/alert pruners above) | [core/tasks.py](../tacticalrmm/core/tasks.py), [checks/tasks.py](../tacticalrmm/checks/tasks.py), [agents/tasks.py](../tacticalrmm/agents/tasks.py), [logs/tasks.py](../tacticalrmm/logs/tasks.py). Configured retention, expired AutomatedTask deletion/hooks, orphan check history and fault cleanup. Destructive data retention needs bounded transactions and counts; rollback cannot resurrect deleted data. |
 | Cache aggregation: `cache_db_fields_task` | [core/tasks.py](../tacticalrmm/core/tasks.py): inherited check/task state, agent/site/client failure aggregation and Redis lock/cache. Go explicit invalidation and fresh policy reads do not replace every cached aggregate producer or consumer. |
-| Mesh: `sync_mesh_perms_task` | [core/tasks.py](../tacticalrmm/core/tasks.py). Implemented Go reconciliation/queue is described below; mixed Django producers still require coordinated ownership. |
+| Mesh: `sync_mesh_perms_task` | Retired with MeshCentral on 2026-12-13; no replacement needed. |
 | Diagnostic: `debug_task` | [tacticalrmm/celery.py](../tacticalrmm/tacticalrmm/celery.py). Prints the Celery request. No production migration dependency unless operational callers depend on it. |
 
 ## Explicit enqueue producers
@@ -65,7 +64,7 @@ This compact map covers all 64 `.delay()` call sites; line numbers are audit-tim
 
 | Producer sources (relative to `api/tacticalrmm`) | Enqueued families |
 |---|---|
-| `accounts/views.py:283,304,314,395,401`; `agents/views.py:333,359`; `apiv3/views.py:90,575`; `core/views.py:105`; `ee/sso/adapter.py:32` | Mesh permission reconciliation |
+| `accounts/views.py:283,304,314,395,401`; `agents/views.py:333,359`; `apiv3/views.py:90,575`; `core/views.py:105`; `ee/sso/adapter.py:32` | Mesh permission reconciliation (retired 2026-12-13) |
 | `alerts/views.py:221,254,262`; `automation/models.py:55,57`; `clients/models.py:60,138`; `core/models.py:213`; `apiv3/views.py:577` | Effective alert-template cache rebuild |
 | `alerts/models.py:480,502,724,739` | Dynamic email/SMS failure/recovery tasks for availability, checks and automated tasks |
 | `alerts/matrix.py:41`; `alerts/tasks.py:56` | Matrix after-commit delivery and recovery sweep |
@@ -85,11 +84,9 @@ This compact map covers all 64 `.delay()` call sites; line numbers are audit-tim
 
 ## Existing Go worker and migration gap
 
-[cmd/mesh-sync](cmd/mesh-sync/main.go), [internal/mesh/jobs.go](internal/mesh/jobs.go), [sync.go](internal/mesh/sync.go) and [001_mesh_sync.sql](migrations/001_mesh_sync.sql) implement full reconciliation plus durable, coalesced generations. Mutations enqueue in their DB transaction; the worker polls every five seconds, acknowledges only the observed generation, retains failed work and delays retry 30 seconds. `--worker --once` and `--dry-run` exist. Reconciliation is at least once, bounded by context, with PostgreSQL advisory locking.
+The former Go MeshCentral worker (`cmd/mesh-sync`, `internal/mesh`, `go_mesh_sync`) was removed on 2026-12-13 together with MeshCentral.
 
-That lock **does not coordinate with Django's Redis Mesh lock**. `TRMM_DISABLE_MESH_SYNC_TASK` gates each implementation and `sync_mesh_with_trmm=false` means removal of managed remote accounts, not harmless pausing. Deployment must leave exactly one synchronizer active while accounting for all old event producers and periodic reconciliation. The Go durable queue alone does not observe Django-only mutations; the existing periodic Mesh trigger cannot simply disappear until those producers are migrated or explicitly bridged.
-
-The audited Go commands are `api` and `mesh-sync`; no generic scheduler, Celery-compatible consumer, Matrix/report worker or maintenance timer is present. Existing agent command handlers/callbacks are request-driven and do not drain Celery messages. Source files are implementation evidence, not proof of production cutover.
+The audited Go command is `api`; no generic scheduler, Celery-compatible consumer, Matrix/report worker or maintenance timer is present. Existing agent command handlers/callbacks are request-driven and do not drain Celery messages. Source files are implementation evidence, not proof of production cutover.
 
 ## Smallest next implementation: resolve_pending_actions
 

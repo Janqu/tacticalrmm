@@ -48,7 +48,7 @@ Celery ownership guards: each oneshot refuses to start unless both
 | `resolve-alerts` | every 80s | |
 | `legacy-reports` | every minute | only if binary present |
 
-Existing Mesh, Matrix outbox, policy-sync and backup timers must keep a single owner.
+Existing Matrix outbox, policy-sync and backup timers must keep a single owner.
 
 Not scheduled here (run manually or via Compose `jobs` profile when needed):
 `prune-backup-retention`, `run-backup-profiles`,

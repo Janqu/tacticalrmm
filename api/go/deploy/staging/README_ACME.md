@@ -1,7 +1,7 @@
 # Local staging DNS-01 hooks
 
 Preparation only: adding these files changes no DNS records. The hook permits
-only `api2.q-dt.de`, `rmm2.q-dt.de`, and `mesh2.q-dt.de`, in Hetzner zone
+only `api2.q-dt.de`, `rmm2.q-dt.de`, and the retired `mesh2.q-dt.de` (MeshCentral removed 2026-12-13; no longer requested), in Hetzner zone
 `1278188` (`q-dt.de`). It loads the existing DNS project's provider and `.env`.
 Run from `/Users/jqueisser/Projekte/dns`; never copy tokens into command arguments.
 
@@ -24,7 +24,7 @@ uv tool run --from certbot certbot certonly --manual --preferred-challenges dns 
   --work-dir /private/tmp/trmm-staging-acme/work \
   --logs-dir /private/tmp/trmm-staging-acme/logs \
   --cert-name api2.q-dt.de \
-  -d api2.q-dt.de -d rmm2.q-dt.de -d mesh2.q-dt.de
+  -d api2.q-dt.de -d rmm2.q-dt.de
 ```
 
 Certbot prompts for account registration/email and terms if needed. Use

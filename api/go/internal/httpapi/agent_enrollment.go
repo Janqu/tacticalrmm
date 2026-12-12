@@ -65,7 +65,6 @@ type agentEnrollment struct {
 	Site           int64
 	MonitoringType string
 	Description    string
-	MeshNodeID     string
 	GoArch         string
 	Platform       string
 }
@@ -80,7 +79,7 @@ func parseAgentEnrollment(input map[string]json.RawMessage) (agentEnrollment, er
 	}{
 		{"agent_id", &result.AgentID, true, 150}, {"hostname", &result.Hostname, true, 255},
 		{"monitoring_type", &result.MonitoringType, true, 30}, {"description", &result.Description, false, 255},
-		{"mesh_node_id", &result.MeshNodeID, false, 255}, {"goarch", &result.GoArch, true, 255}, {"plat", &result.Platform, true, 255},
+		{"goarch", &result.GoArch, true, 255}, {"plat", &result.Platform, true, 255},
 	} {
 		raw, present := input[field.name]
 		if !present && !field.required {
@@ -155,12 +154,12 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 		}
 		now, actor := time.Now().UTC(), principal(c).User.Username
 		if err := tx.Raw(`INSERT INTO agents_agent
-   (agent_id,hostname,site_id,monitoring_type,description,mesh_node_id,goarch,plat,version,last_seen,
+   (agent_id,hostname,site_id,monitoring_type,description,goarch,plat,version,last_seen,
    overdue_email_alert,overdue_text_alert,overdue_dashboard_alert,offline_time,overdue_time,check_interval,
    needs_reboot,choco_installed,maintenance_mode,block_policy_inheritance,default_shell,default_shell_custom,
    created_by,modified_by,created_time,modified_time)
-   VALUES (?,?,?,?,?,?,?,?, '0.1.0', ?, false,false,false,4,30,120,false,false,false,false,'use_global','',?,?,?,?) RETURNING id`,
-			agent.AgentID, agent.Hostname, agent.Site, agent.MonitoringType, agent.Description, "", agent.GoArch, agent.Platform, now, actor, actor, now, now).Scan(&pk).Error; err != nil {
+   VALUES (?,?,?,?,?,?,?, '0.1.0', ?, false,false,false,4,30,120,false,false,false,false,'use_global','',?,?,?,?) RETURNING id`,
+			agent.AgentID, agent.Hostname, agent.Site, agent.MonitoringType, agent.Description, agent.GoArch, agent.Platform, now, actor, actor, now, now).Scan(&pk).Error; err != nil {
 			return err
 		}
 		// Unusable password: agent credentials cannot authenticate a dashboard account.
@@ -204,7 +203,6 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 		}
 		return err
 	}
-	// Native enrollment intentionally creates no Mesh identity. NATS credentials are
-	// published by the native authorization reconciler.
+	// NATS credentials are published by the native authorization reconciler.
 	return c.JSON(fiber.Map{"pk": pk, "token": token})
 }

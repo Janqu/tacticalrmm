@@ -60,23 +60,10 @@ if [ ! -d /rmmbackups ]; then
 	sudo chown ${USER}:${USER} /rmmbackups
 fi
 
-if [ -d /meshcentral/meshcentral-backup ]; then
-	rm -rf /meshcentral/meshcentral-backup/*
-fi
-
-if [ -d /meshcentral/meshcentral-backups ]; then
-	rm -rf /meshcentral/meshcentral-backups/*
-fi
-
-if [ -d /meshcentral/meshcentral-coredumps ]; then
-	rm -f /meshcentral/meshcentral-coredumps/*
-fi
-
 dt_now=$(date '+%Y_%m_%d__%H_%M_%S')
 tmp_dir=$(mktemp -d -t tacticalrmm-XXXXXXXXXXXXXXXXXXXXX)
 sysd="/etc/systemd/system"
 
-mkdir -p ${tmp_dir}/meshcentral/mongo
 mkdir ${tmp_dir}/postgres
 mkdir ${tmp_dir}/certs
 mkdir ${tmp_dir}/nginx
@@ -89,21 +76,6 @@ POSTGRES_USER=$(/rmm/api/env/bin/python /rmm/api/tacticalrmm/manage.py get_confi
 POSTGRES_PW=$(/rmm/api/env/bin/python /rmm/api/tacticalrmm/manage.py get_config dbpw)
 
 pg_dump --no-privileges --no-owner --dbname=postgresql://"${POSTGRES_USER}":"${POSTGRES_PW}"@localhost:5432/tacticalrmm | gzip -9 >${tmp_dir}/postgres/db-${dt_now}.psql.gz
-
-node /meshcentral/node_modules/meshcentral --dbexport # for import to postgres
-
-if grep -q postgres "/meshcentral/meshcentral-data/config.json"; then
-	if ! which jq >/dev/null; then
-		sudo apt-get install -y jq >/dev/null
-	fi
-	MESH_POSTGRES_USER=$(jq '.settings.postgres.user' /meshcentral/meshcentral-data/config.json -r)
-	MESH_POSTGRES_PW=$(jq '.settings.postgres.password' /meshcentral/meshcentral-data/config.json -r)
-	pg_dump --no-privileges --no-owner --dbname=postgresql://"${MESH_POSTGRES_USER}":"${MESH_POSTGRES_PW}"@localhost:5432/meshcentral | gzip -9 >${tmp_dir}/postgres/mesh-db-${dt_now}.psql.gz
-else
-	mongodump --gzip --out=${tmp_dir}/meshcentral/mongo
-fi
-
-tar -czvf ${tmp_dir}/meshcentral/mesh.tar.gz --exclude=/meshcentral/node_modules --exclude=/meshcentral/meshcentral-recordings /meshcentral
 
 if [ -d /etc/letsencrypt ]; then
 	sudo tar -czvf ${tmp_dir}/certs/etc-letsencrypt.tar.gz -C /etc/letsencrypt .
@@ -128,13 +100,13 @@ elif grep -q TRMM_INSECURE "$local_settings"; then
 	cp -p ${certdir}/cert.pem ${tmp_dir}/certs/selfsigned/
 fi
 
-for i in rmm frontend meshcentral; do
+for i in rmm frontend; do
 	sudo cp /etc/nginx/sites-enabled/${i}.conf ${tmp_dir}/nginx/
 done
 
 sudo tar -czvf ${tmp_dir}/confd/etc-confd.tar.gz -C /etc/conf.d .
 
-sudo cp ${sysd}/rmm.service ${sysd}/celery.service ${sysd}/celerybeat.service ${sysd}/meshcentral.service ${sysd}/nats.service ${sysd}/daphne.service ${sysd}/nats-api.service ${tmp_dir}/systemd/
+sudo cp ${sysd}/rmm.service ${sysd}/celery.service ${sysd}/celerybeat.service ${sysd}/nats.service ${sysd}/daphne.service ${sysd}/nats-api.service ${tmp_dir}/systemd/
 
 cp $local_settings ${tmp_dir}/rmm/
 

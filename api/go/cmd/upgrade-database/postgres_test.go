@@ -53,10 +53,10 @@ func TestPostgresUpgrade(t *testing.T) {
 				psql("postgres", "DROP ROLE IF EXISTS "+role+";", false, true)
 			})
 			psql("postgres", "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;", false, true)
-			for _, name := range []string{"000_initial.sql", "001_mesh_sync.sql", "002_script_note_completion.sql", "004_matrix_delivery_queue.sql", "005_task_dispatch.sql"} {
+			for _, name := range []string{"000_initial.sql", "002_script_note_completion.sql", "004_matrix_delivery_queue.sql", "005_task_dispatch.sql"} {
 				psql(db, read(t, filepath.Join(root, "api/go/migrations", name)), false, true)
 			}
-			psql(db, "INSERT INTO clients_client(name,block_policy_inheritance,failing_checks) VALUES('existing customer',false,'{}'); INSERT INTO go_mesh_sync(id,generation,completed_generation) VALUES(1,7,3);", false, true)
+			psql(db, "INSERT INTO clients_client(name,block_policy_inheritance,failing_checks) VALUES('existing customer',false,'{}');", false, true)
 			sql := strings.ReplaceAll(original, "ON DATABASE qdt_rmm TO qdt_rmm", "ON DATABASE "+db+" TO "+role)
 			sql = strings.ReplaceAll(sql, "TO qdt_rmm;", "TO "+role+";")
 			check := func(query, want string) {
@@ -67,19 +67,20 @@ func TestPostgresUpgrade(t *testing.T) {
 			}
 			switch scenario {
 			case "repeat_and_grants":
+				psql(db, "CREATE TABLE go_mesh_sync(id smallint);", false, true)
 				psql(db, sql, true, true)
 				psql(db, sql, true, true)
+				check("SELECT to_regclass('go_mesh_sync') IS NULL;", "t")
 				check("SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication FROM pg_roles WHERE rolname='"+role+"';", "f")
 				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
 					for _, table := range existingColumns {
 						check("SELECT has_table_privilege('"+role+"','"+table[0]+"','"+privilege+"');", "t")
 					}
 				}
-				psql(db, "SET ROLE "+role+"; INSERT INTO clients_client(name,block_policy_inheritance,failing_checks) VALUES('application write',false,'{}'); UPDATE go_mesh_sync SET generation=8 WHERE id=1;", false, true)
+				psql(db, "SET ROLE "+role+"; INSERT INTO clients_client(name,block_policy_inheritance,failing_checks) VALUES('application write',false,'{}');", false, true)
 				psql(db, "CREATE TABLE upgrade_future_grant(id bigserial PRIMARY KEY);", false, true)
 				psql(db, "SET ROLE "+role+"; INSERT INTO upgrade_future_grant DEFAULT VALUES;", false, true)
 				check("SELECT name FROM clients_client ORDER BY id LIMIT 1;", "existing customer")
-				check("SELECT generation||':'||completed_generation FROM go_mesh_sync;", "8:3")
 				// Migration 109 survived the double apply: one boolean column, false by default, writable by the app role.
 				check("SELECT data_type||':'||is_nullable||':'||column_default FROM information_schema.columns WHERE table_name='accounts_role' AND column_name='can_send_device_messages';", "boolean:NO:false")
 				check("SELECT has_column_privilege('"+role+"','accounts_role','can_send_device_messages','UPDATE');", "t")
@@ -98,7 +99,7 @@ func TestPostgresUpgrade(t *testing.T) {
 				check("SELECT count(*) FROM information_schema.columns WHERE table_name='checks_check' AND column_name='hardware_config';", "0")
 				check("SELECT has_table_privilege('"+role+"','clients_client','SELECT');", "f")
 			case "missing_baseline":
-				psql(db, "DROP TABLE go_mesh_sync;", false, true)
+				psql(db, "DROP TABLE qdt_task_dispatch;", false, true)
 				psql(db, sql, true, false)
 				check("SELECT to_regclass('qdt_email_delivery_queue') IS NULL;", "t")
 			case "schema_drift":
@@ -109,9 +110,6 @@ func TestPostgresUpgrade(t *testing.T) {
 			}
 			if scenario != "repeat_and_grants" {
 				check("SELECT name FROM clients_client;", "existing customer")
-				if scenario != "missing_baseline" {
-					check("SELECT generation||':'||completed_generation FROM go_mesh_sync;", "7:3")
-				}
 			}
 		})
 	}

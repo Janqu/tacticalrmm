@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
@@ -79,6 +80,23 @@ func (s *Server) remoteProxySession(w *wsConn, ticket remoteSessionTicket, usern
 		s.Logger.Error("remote proxy audit failed", "error_type", fmt.Sprintf("%T", err))
 		return
 	}
+	opened := time.Now()
+	var endReason atomic.Value
+	endReason.Store("connection_closed")
+	defer func() {
+		reason := endReason.Load().(string)
+		if ctx.Err() == context.DeadlineExceeded {
+			reason = "session_expired"
+		}
+		endCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := audit.Write(s.DB.WithContext(endCtx), audit.Entry{Username: username, Agent: &ticket.Hostname, AgentID: &ticket.AgentID,
+			Action: "remote_session_action", ObjectType: "agent", Message: username + " used session_ended during a " + ticket.Protocol + " session to " + ticket.Hostname + ".",
+			AfterValue: map[string]any{"reason": reason, "duration_seconds": int64(time.Since(opened).Seconds())},
+			DebugInfo:  map[string]any{"ip": ip, "transport": "go_agent", "protocol": ticket.Protocol, "port": ticket.Port, "session_id": ticket.ID}}); err != nil {
+			s.Logger.Error("remote proxy end audit failed", "error_type", fmt.Sprintf("%T", err))
+		}
+	}()
 	if ticket.Protocol == "rdp" {
 		s.remoteRDPSession(ctx, w, ticket)
 		return
@@ -102,6 +120,7 @@ func (s *Server) remoteProxySession(w *wsConn, ticket remoteSessionTicket, usern
 	if err := stream.Subscribe(ticket.AgentID+".remote."+ticket.ID, func(value any) {
 		frame, ok := value.(map[string]any)
 		if ok && frame["action"] == "tcp_closed" && frame["capability"] == ticket.Capability {
+			endReason.Store("agent_closed")
 			cancel()
 			w.ws.Close()
 			return
@@ -140,6 +159,7 @@ func (s *Server) remoteProxySession(w *wsConn, ticket remoteSessionTicket, usern
 				err := func() error { _, err := s.remoteSessionPrincipal(check, ticket, time.Now()); return err }()
 				done()
 				if err != nil {
+					endReason.Store("access_revoked")
 					cancel()
 					w.ws.Close()
 					return

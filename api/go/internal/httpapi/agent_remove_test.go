@@ -67,19 +67,6 @@ func TestAgentRemovalQueuePostgres(t *testing.T) {
 		t.Fatal("finish did not delete agent")
 	}
 
-	// Rows left by the previous MeshCentral stage are completed locally and
-	// repeated completion remains harmless.
-	f.exec("UPDATE go_agent_removal SET stage='mesh' WHERE id=?", jobID)
-	if err := completeLegacyAgentRemoval(f.tx, jobID); err != nil {
-		t.Fatal(err)
-	}
-	if err := completeLegacyAgentRemoval(f.tx, jobID); err != nil {
-		t.Fatal(err)
-	}
-	if f.count("go_agent_removal", "id=? AND stage='done'", jobID) != 1 || f.count("go_mesh_sync", "true") != 0 {
-		t.Fatal("legacy mesh stage was not completed locally")
-	}
-
 	f.exec(`INSERT INTO qdt_snmp_snmpdevice (id, site_id, probe_agent_id, name) VALUES (1, 11, 23, 'switch')`)
 	f.call("DELETE", "/agents/"+writeLinux+"/", "scoped-key", "", 409)
 }

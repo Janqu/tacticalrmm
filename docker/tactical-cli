@@ -21,30 +21,24 @@ function ask_questions {
   done
   echo "APP_HOST is set to ${APP_HOST}"
 
-  while [[ -z "$MESH_HOST" ]] && [[ "$MESH_HOST" != *[.]*[.]* ]]
-  do
-  echo -ne "Enter the subdomain for meshcentral (e.g. mesh.example.com): "
-  read MESH_HOST
-  done
-  echo "MESH_HOST is set to ${MESH_HOST}"
 
   while [[ -z "$EMAIL" ]] && [[ "$EMAIL" != *[@]*[.]* ]]
   do
-  echo -ne "Enter a valid email address for django and meshcentral: "
+  echo -ne "Enter a valid email address for django: "
   read EMAIL
   done
   echo "EMAIL is set to ${EMAIL}"
 
   while [[ -z "$USERNAME" ]]
   do
-  echo -ne "Set username for mesh and tactical login: "
+  echo -ne "Set username for tactical login: "
   read USERNAME
   done
   echo "USERNAME is set to ${USERNAME}"
 
   while [[ -z "$PASSWORD" ]]
   do
-  echo -ne "Set password for mesh and tactical password: "
+  echo -ne "Set password for tactical login: "
   read PASSWORD
   done
   echo "PASSWORD is set"
@@ -92,8 +86,6 @@ function encode_certificates {
 function generate_env {
   [[ -f "$ENV_FILE" ]] && echo "Env file already exists"; return 0;
 
-  local mongodb_user=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
-  local mongodb_pass=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
   local postgres_user=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
   local postgres_pass=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
 
@@ -105,11 +97,6 @@ TRMM_USER=${USERNAME}
 TRMM_PASS=${PASSWORD}
 APP_HOST=${APP_HOST}
 API_HOST=${API_HOST}
-MESH_HOST=${MESH_HOST}
-MESH_USER=${USERNAME}
-MESH_PASS=${PASSWORD}
-MONGODB_USER=${mongogb_user}
-MONGODB_PASSWORD=${mongodb_pass}
 POSTGRES_USER=${postgres_user}
 POSTGRES_PASS=${postgres_pass}
 EOF
@@ -312,16 +299,6 @@ key="$1"
     shift # past value
     ;;
 
-    # mesh host arg
-    --mesh-host)
-    [[ -z "$MODE" ]] && echo >&2 "Missing install first argument. Exiting..."; exit 1; 
-    [[ "$MODE" != "install" ]] && echo >&2 "--mesh-host option only valid for install. Exiting..."; exit 1;
-
-    shift # past argument
-    MESH_HOST="$key"
-    shift # past value
-    ;;
-
     # tactical user arg
     --tactical-user)
     [[ -z "$MODE" ]] && echo >&2 "Missing install first argument. Exiting..."; exit 1; 
@@ -387,7 +364,6 @@ if [[ "$MODE" == "install" ]]; then
     # check for required noninteractive arguments
     [[ -z "$API_HOST" ]] || \
     [[ -z "$APP_HOST" ]] || \
-    [[ -z "$MESH_HOST" ]] || \
     [[ -z "$EMAIL" ]] || \
     [[ -z "$USERNAME" ]] || \
     [[ -z "$PASSWORD" ]] && \

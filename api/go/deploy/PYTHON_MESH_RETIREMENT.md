@@ -5,8 +5,16 @@ An agent-callback rollback had re-enabled uWSGI after the earlier cutover. That
 remaining dependency is now removed with legacy-agent ticker compatibility,
 native backup/restore verification, archived Celery work and masked Python units.
 
-Status: Python production cutover completed on `rmm.q-dt.de` on 2026-10-14;
-MeshCentral retirement remains in progress. This file consolidates the
+**Status (2026-12-13): completed.** Python was retired in production on
+2026-10-14 (final state 2026-10-28). MeshCentral was fully removed on 2026-12-13:
+server, database, vhost and mesh-sync worker are gone, all stages are done. The
+plan below is kept as a historical record; open items and blockers in it are
+obsolete. Current behaviour: VNC uses the Go remote proxy (guacd only for RDP),
+the Linux installer never installs MeshAgent (`-nomesh`), `can_use_mesh` is the
+generic remote-access permission, and `checkin_syncmesh` is still sent for older agents.
+
+Original status: Python production cutover completed on `rmm.q-dt.de` on 2026-10-14;
+MeshCentral retirement was in progress. This file consolidates the
 Python-retirement notes with the MeshCentral-to-Go-agent migration.
 
 Production now serves the application through `rmm-go-trial.service`. The

@@ -92,8 +92,7 @@ func TestAgentStatusPostgres(t *testing.T) {
 		input := enrollmentInput()
 		input["agent_id"], _ = json.Marshal(id)
 		if i == 0 {
-			// Legacy installers may still send this field; native enrollment
-			// accepts the payload but never creates a Mesh identity.
+			// Legacy installers may still send this field; enrollment ignores it.
 			input["mesh_node_id"] = json.RawMessage(`"legacy-node"`)
 		}
 		body, _ := json.Marshal(input)
@@ -104,9 +103,9 @@ func TestAgentStatusPostgres(t *testing.T) {
 			t.Fatal("enrollment credentials missing")
 		}
 	}
-	var meshNode string
-	if err := tx.Table("agents_agent").Select("mesh_node_id").Where("id=?", agents[0].PK).Scan(&meshNode).Error; err != nil || meshNode != "" {
-		t.Fatalf("native enrollment retained mesh identity %q: %v", meshNode, err)
+	var stored int64
+	if err := tx.Table("agents_agent").Where("id=? AND mesh_node_id IS NOT NULL", agents[0].PK).Count(&stored).Error; err != nil || stored != 0 {
+		t.Fatalf("enrollment stored a mesh node id: %d %v", stored, err)
 	}
 	path := "/api/v3/" + ids[0] + "/config/"
 	var config map[string]any

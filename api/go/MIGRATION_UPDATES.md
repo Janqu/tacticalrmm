@@ -26,7 +26,7 @@ Root übernimmt Integration und Routing. Dieses Arbeitspaket liefert Transport u
 | `agent_policies.go:resolveAgentPolicies` | Aktive/vererbte Policies mit Ausschlüssen und Blockierung frisch aus der DB bestimmen. Reihenfolge für Patch-Policy mit Django abgleichen. Keine Python-Pickle-Caches portieren. |
 | `agent_callbacks.go:authenticateAgentCallback` | DRF-Agent-Token statt Knox-/API-Schlüssel; an gebundenen Agenten knüpfen. Update-Callbacks haben keine Agent-ID im URL: Eigentümer ausschließlich aus dem Token bestimmen. |
 | `patchpolicy_writes.go:hasPermOnAgentPK` und vorhandene Agent-Berechtigungshelfer | Verwaltungsrouten benötigen `can_manage_winupdates` und Agent-Scope. Nicht mit Callback-Authentifizierung vermischen. |
-| `go/internal/mesh/jobs.go`, `go/migrations/001_mesh_sync.sql` | Transaktionales Enqueue und generationssichere Quittierung als Beispiel für abgleichbare Zustände. Singleton und automatische Wiederholungen **nicht** für einzelne Installationen/Reboots verwenden. |
+| Früherer Mesh-Outbox (2026-12-13 entfernt) | Transaktionales Enqueue und generationssichere Quittierung waren das Beispiel für abgleichbare Zustände. Singleton und automatische Wiederholungen **nicht** für einzelne Installationen/Reboots verwenden. |
 
 ## 1. Publish als begrenzte Transportfunktion
 

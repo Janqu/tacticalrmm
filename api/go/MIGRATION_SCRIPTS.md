@@ -75,7 +75,7 @@ Quellen: [run_script](../tacticalrmm/agents/views.py), [Agent.run_script/nats_cm
 | Offenes Folgepaket | Exakte Quellen / Abgrenzung | Zuständigkeit |
 |---|---|---|
 | S8 Testskript | `scripts.views.TestScript.post`, `/scripts/<agent>/test/`: ungespeicherter Code, `runscriptfull`, keine History-ID, kein +3-Offset, Audit nach Reply mit Request/Ergebnis. Keine reine Preview; führt Code aus. | Skript-Workstream nach S1/S2; Audit-Datenprojektion/Größenlimits separat testen. |
-| S9 Bulk-Skript | `agents.views.bulk`, `scripts.tasks.bulk_script_task`, `tacticalrmm.nats_utils.abulk_nats_command`: Zielauswahl/Scope, eine History je Agent, `runscriptfull`, individuelle Expansion, Collector-/Note-Flags, Bulk-Audit und Celery-Produzent. | Skript-Workstream; Publish und S5 sowie dauerhaft unterscheidbare Ausführungsidentitäten erforderlich. Keine Mesh-Singleton-Coalescing-Queue. |
+| S9 Bulk-Skript | `agents.views.bulk`, `scripts.tasks.bulk_script_task`, `tacticalrmm.nats_utils.abulk_nats_command`: Zielauswahl/Scope, eine History je Agent, `runscriptfull`, individuelle Expansion, Collector-/Note-Flags, Bulk-Audit und Celery-Produzent. | Skript-Workstream; Publish und S5 sowie dauerhaft unterscheidbare Ausführungsidentitäten erforderlich. Keine Singleton-Coalescing-Queue. |
 | S10 Check-/Task-Ausführung | `checks.serializers.CheckRunnerGetSerializer`, `scripts.serializers.ScriptCheckSerializer`, `autotasks.serializers.TaskGOGetSerializer`: liefern expandierten Code/Args/Env. Task-Serialisierung entfernt gelöschte Script-Actions und speichert das Task-Modell einschließlich Hooks. | Skript-Workstream liefert Resolver/Payload-Bausteine; Scheduler-Workstream besitzt Claim/Timing/TaskResult; Check-/Task-Mutationspaket besitzt Modellhooks. Read-CRUD deckt das nicht ab. |
 | S11 Alert-Skripte | `Alert.handle_alert_failure`, `handle_alert_resolve`, `parse_script_args`; abweichender Regex-/Quote-Parser, `run_on_any=True`, Ping-Fallback auf andere Online-Agenten, `full=True`, Aktions-History/Flags, Server-/REST-Zweig. Failure- und Resolve-Env-Expansion unterscheiden sich. | Skript-/späteres Alert-Mutationspaket gemeinsam mit Scheduler/Alert-Produzenten. Agent-Fallback ist neue Ausführungsautorisierung; kein Nebenprodukt von Einzelagent-Support. |
 | S12 Resultat-Lebenszyklus | `agents.views.ScriptRunHistory`, `agents.tasks.prune_agent_history`, gelöschte Script-/CustomField-FK, bereits eingeplante Celery-Ausführungen und noch verspätete Callbacks. | Scheduler besitzt Pruning/Produktionsumschaltung; Skript-Workstream dokumentiert zulässige verspätete Resultate und Tombstone/Replay-Entscheidungen. |
@@ -87,7 +87,7 @@ Der oben ausgewiesene S1/S2-Teilumfang ist lokal getestet; produktiver Cutover b
 1. Template-Expansion kann Geheimnisse auflösen und Source-Properties mit Nebenwirkungen erreichen. Ein vereinfachter Resolver kann falsche Befehle ausführen; ein zu allgemeiner Resolver kann Berechtigungen überschreiten.
 2. Timeout/Flush-Fehler beweisen keine Nichtausführung. History/Audit vor Versand, keine unkontrollierten Wiederholungen; DB-Rollback kann eine Remote-Ausführung nicht rückgängig machen.
 3. Skript-Callback ist mehr als JSON-Ablage: Größenlimit, frei beschreibbare Source-FKs, Collector-Typkonvertierung und doppelte Notes müssen vor Routing entschieden werden.
-4. E-Mail und Serverprozesse benötigen eigene Lebenszyklen. Der bestehende Mesh-Outbox-Retry ist hierfür ungeeignet; keine Zusage „genau einmal“ ohne passende Agent-/Job-Identität.
+4. E-Mail und Serverprozesse benötigen eigene Lebenszyklen. Ein automatischer At-least-once-Outbox-Retry (wie früher bei Mesh) ist hierfür ungeeignet; keine Zusage „genau einmal“ ohne passende Agent-/Job-Identität.
 
 Zusätzliche spätere Zuständigkeit dieses Workstreams laut Root: **Accounts/SSO, übrige Core-API, Check-/Task-/Automation- und Alert-Template-Mutationen**. Sie werden im zentralen Board geführt; dieser Analyseauftrag implementiert und plant deren vollständige Migration nicht zusätzlich. Bei S7/S10/S11 sind nur die konkreten Skript-Schnittstellen zu diesen Paketen zugeordnet.
 
@@ -109,7 +109,7 @@ Bestehende Duplikate werden deshalb vor dem Versand abgewiesen.
 ### Notiz-Callbacks: implementierter Ablauf
 
 Go startet ohne automatische Schemaänderungen. Eine explizite SQL-Migration
-analog `migrations/001_mesh_sync.sql` muss vor Aktivierung eine kleine
+als Go-eigene Migration muss vor Aktivierung eine kleine
 Abschlusstabelle bereitstellen: History-ID als Primärschlüssel/Fremdschlüssel
 mit ON DELETE CASCADE, ursprüngliche Agent-ID, nullable JSONB-Payloadidentität
 und nullable Notiz-ID mit ON DELETE SET NULL. Gelöschte Notizen dürfen die

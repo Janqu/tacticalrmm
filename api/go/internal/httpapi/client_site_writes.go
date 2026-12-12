@@ -614,11 +614,10 @@ func initialSetupValues(input map[string]json.RawMessage) (map[string]any, error
 	} else {
 		values["default_time_zone"] = zone
 	}
-	company, messages := charField(input["companyname"], 255, true, true)
-	if len(messages) > 0 {
+	// The first-run frontend still sends companyname. It only named the
+	// MeshCentral company and is validated for compatibility, not stored.
+	if _, messages := charField(input["companyname"], 255, true, true); len(messages) > 0 {
 		problems["companyname"] = messages
-	} else {
-		values["mesh_company_name"] = company
 	}
 	if len(problems) > 0 {
 		return nil, problems
@@ -644,10 +643,10 @@ func saveInitialSetup(tx *gorm.DB, c fiber.Ctx, values map[string]any) error {
 		}
 	}
 	// Go reads these settings directly from PostgreSQL; no cached core snapshot
-	// or policy/agent dispatch needs invalidation for these two scalar settings.
+	// or policy/agent dispatch needs invalidation for this scalar setting.
 	return tx.Table(coreSettingsTable).Where("id = ?", before["id"]).Updates(map[string]any{
-		"default_time_zone": values["default_time_zone"], "mesh_company_name": values["mesh_company_name"],
-		"modified_by": principal(c).User.Username, "modified_time": time.Now().UTC(),
+		"default_time_zone": values["default_time_zone"],
+		"modified_by":       principal(c).User.Username, "modified_time": time.Now().UTC(),
 	}).Error
 }
 
