@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -25,8 +26,19 @@ type agentCallbackPrincipalKey struct{}
 
 func (s *Server) authenticateAgentCallback(c fiber.Ctx) error {
 	user, err := accounts.AuthenticateAgentToken(c.Context(), s.DB, c.Get("Authorization"))
+	var expired *accounts.ExpiredAgentTokenError
+	if errors.As(err, &expired) && s.Logger != nil {
+		s.Logger.Warn("agent used its replaced token after the grace window; the token may have been copied, check the agent and rotate it",
+			"user_id", expired.UserID, "ip", c.IP())
+	}
 	if err != nil {
 		return err
+	}
+	if user.Promoted {
+		// Die Übernahme ist schon gespeichert; ein fehlender Audit-Eintrag soll den Agenten nicht aussperren.
+		if err := s.auditAgentToken(s.DB.WithContext(c.Context()), user.UserID, "Rotated agent token promoted at first use"); err != nil && s.Logger != nil {
+			s.Logger.Warn("agent token promotion not audited", "user_id", user.UserID)
+		}
 	}
 	c.Locals(agentCallbackPrincipalKey{}, user)
 	if agentTokenRotationDue(user, s.AgentTokenRotation, time.Now()) {

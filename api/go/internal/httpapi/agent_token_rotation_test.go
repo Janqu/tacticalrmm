@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -68,12 +69,12 @@ func TestAgentTokenRotationPostgres(t *testing.T) {
 	tx := db.WithContext(ctx).Begin()
 	defer tx.Rollback()
 	if err := tx.Exec(`CREATE TEMP TABLE accounts_user (id integer PRIMARY KEY, agent_id integer, is_active boolean, username text);
- CREATE TEMP TABLE agents_agent (id integer PRIMARY KEY, version text, plat text);
+ CREATE TEMP TABLE agents_agent (id integer PRIMARY KEY, version text, plat text, hostname text, agent_id text);
  CREATE TEMP TABLE authtoken_token (key varchar(40) PRIMARY KEY, user_id integer UNIQUE, created timestamptz NOT NULL, key_hash text UNIQUE, nats_password_hash text,
   pending_key_hash text UNIQUE, pending_nats_password_hash text, pending_created timestamptz, previous_key_hash text, previous_valid_until timestamptz,
   rotation_required boolean NOT NULL DEFAULT false, rotated_version text);
  CREATE TEMP TABLE logs_auditlog (id serial PRIMARY KEY,username text,agent text,agent_id text,entry_time timestamptz,action text,object_type text,before_value jsonb,after_value jsonb,message text,debug_info jsonb);
- INSERT INTO agents_agent VALUES (1,'2.11.0','windows'),(2,'2.11.0','linux');
+ INSERT INTO agents_agent VALUES (1,'2.11.0','windows','pc-1','agent-id-1'),(2,'2.11.0','linux','pc-2','agent-id-2');
  INSERT INTO accounts_user VALUES (10,1,true,'agent-1'),(20,2,true,'agent-2');`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,13 @@ func TestAgentTokenRotationPostgres(t *testing.T) {
 		accounts.HashAPIKey("legacy-plaintext-token"), accounts.HashAPIKey("other")).Error; err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), AgentTokenRotation: 30 * 24 * time.Hour}
+	var logs bytes.Buffer
+	s := &Server{DB: tx, Logger: slog.New(slog.NewTextHandler(&logs, nil)), AgentTokenRotation: 30 * 24 * time.Hour}
+	audited := func(message string) int64 {
+		var count int64
+		tx.Raw("SELECT count(*) FROM logs_auditlog WHERE action='agent_token_rotation' AND username='agent-1' AND agent='pc-1' AND agent_id='agent-id-1' AND message=?", message).Scan(&count)
+		return count
+	}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("principal", &accounts.Principal{User: accounts.User{ID: 1, Username: "admin", IsSuperuser: true}})
@@ -120,12 +127,22 @@ func TestAgentTokenRotationPostgres(t *testing.T) {
 	if json.Unmarshal([]byte(body), &issued) != nil || len(issued.Token) != 40 {
 		t.Fatalf("issued %s", body)
 	}
+	if audited("Rotated agent token issued (pending until first use)") != 1 {
+		t.Fatal("token issue not audited")
+	}
 	// Until the new token is used the old one stays current and no new rotation is offered.
 	if status, _, rotate := call("/api/v3/token/rotate/confirm/", "legacy-plaintext-token", ""); status != 200 || rotate != "" {
 		t.Fatalf("old token before promotion: %d rotate=%q", status, rotate)
 	}
 	if status, _, _ := call("/api/v3/token/rotate/confirm/", issued.Token, ""); status != 200 {
 		t.Fatalf("confirm new: %d", status)
+	}
+	if audited("Rotated agent token promoted at first use") != 1 {
+		t.Fatal("token promotion not audited")
+	}
+	call("/api/v3/token/rotate/confirm/", issued.Token, "")
+	if audited("Rotated agent token promoted at first use") != 1 {
+		t.Fatal("ordinary use of the current token audited as promotion")
 	}
 	var row struct {
 		Key, KeyHash, NATSPasswordHash string
@@ -143,9 +160,23 @@ func TestAgentTokenRotationPostgres(t *testing.T) {
 	if status, _, _ := call("/api/v3/token/rotate/confirm/", "legacy-plaintext-token", ""); status != 409 {
 		t.Fatalf("old token confirm: %d", status)
 	}
+	if strings.Contains(logs.String(), "replaced token after the grace window") {
+		t.Fatal("warned inside the grace window")
+	}
 	tx.Exec("UPDATE authtoken_token SET previous_valid_until=now()-interval '1 second' WHERE user_id=10")
 	if status, _, _ := call("/api/v3/token/rotate/confirm/", "legacy-plaintext-token", ""); status != 401 && status != 403 {
 		t.Fatalf("expired old token: %d", status)
+	}
+	// Das alte Token nach Ablauf der Schonfrist: möglicherweise kopiert, eigene Warnung.
+	if !strings.Contains(logs.String(), "replaced token after the grace window") || !strings.Contains(logs.String(), "user_id=10") {
+		t.Fatalf("expired previous token not reported: %s", logs.String())
+	}
+	logs.Reset()
+	if status, _, _ := call("/api/v3/token/rotate/confirm/", "never-issued", ""); status != 401 && status != 403 {
+		t.Fatalf("unknown token: %d", status)
+	}
+	if strings.Contains(logs.String(), "grace window") {
+		t.Fatal("unknown token reported as replaced token")
 	}
 	// Version change asks for rotation again.
 	tx.Exec("UPDATE agents_agent SET version='2.12.0' WHERE id=1")

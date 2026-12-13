@@ -78,6 +78,11 @@ The agent then does three things:
 A pending token that is never used changes nothing: the old token stays current, and after
 10 minutes the agent is asked again. Agents without rotation support ignore the header.
 
+Issue and promotion are written to the audit log (action `agent_token_rotation`, never the
+token). A request with the old token after the grace window is rejected (401) and logged as
+`agent used its replaced token after the grace window` with the `user_id`: the agent itself
+has switched, so the old token was probably copied. Check that agent and rotate it again.
+
 Admin action, for example after the registry ACL fix (superusers only):
 
 ```

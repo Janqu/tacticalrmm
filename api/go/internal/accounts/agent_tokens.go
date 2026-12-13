@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,7 +28,17 @@ type AgentTokenPrincipal struct {
 	PendingCreated   *time.Time `gorm:"column:pending_created"`
 	RotationRequired bool       `gorm:"column:rotation_required"`
 	VersionChanged   bool       `gorm:"column:version_changed"`
+	// Promoted: this request made a pending token current (first use after rotation).
+	Promoted bool `gorm:"-"`
 }
+
+// ExpiredAgentTokenError: the token matches previous_key_hash, but the grace window is over.
+// The agent itself has switched to the new token, so a later use of the old one points to a
+// copied token. The response stays a plain "Invalid token." (401).
+type ExpiredAgentTokenError struct{ UserID int64 }
+
+func (e *ExpiredAgentTokenError) Error() string { return "Invalid token." }
+func (e *ExpiredAgentTokenError) Unwrap() error { return &AuthError{"Invalid token."} }
 
 // AgentTokenGrace keeps the old token valid after the new one was first used, so requests
 // already in flight with the old token still succeed.
@@ -65,6 +76,13 @@ func AuthenticateAgentToken(ctx context.Context, db *gorm.DB, authorization stri
  (a.version IS NOT NULL AND a.version<>'' AND t.rotated_version IS DISTINCT FROM a.version) AS version_changed,
  CASE WHEN t.key_hash=@h THEN 'current' WHEN t.pending_key_hash=@h THEN 'pending' ELSE 'previous' END AS token_match`, sql.Named("h", hash)).
 		Where("t.key_hash=@h OR t.pending_key_hash=@h OR (t.previous_key_hash=@h AND t.previous_valid_until>now())", sql.Named("h", hash)).Take(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		var stale struct{ UserID int64 }
+		if db.WithContext(ctx).Table("authtoken_token").Select("user_id").
+			Where("previous_key_hash=? AND previous_valid_until<=now()", hash).Take(&stale).Error == nil {
+			return nil, &ExpiredAgentTokenError{UserID: stale.UserID}
+		}
+	}
 	if err != nil {
 		return nil, authLookupError(err)
 	}
@@ -76,6 +94,7 @@ func AuthenticateAgentToken(ctx context.Context, db *gorm.DB, authorization stri
 			return nil, err
 		}
 		user.TokenCreated, user.PendingCreated, user.RotationRequired, user.VersionChanged = time.Now(), nil, false, false
+		user.Promoted = true
 	}
 	return &user, nil
 }

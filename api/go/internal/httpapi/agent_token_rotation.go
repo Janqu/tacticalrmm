@@ -63,15 +63,35 @@ func (s *Server) rotateAgentToken(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	result := s.DB.WithContext(c.Context()).Exec(`UPDATE authtoken_token SET pending_key_hash=?, pending_nats_password_hash=?, pending_created=now() WHERE user_id=?`, hash, natsHash, user.UserID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return fiber.NewError(409, "Token changed concurrently.")
+	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE authtoken_token SET pending_key_hash=?, pending_nats_password_hash=?, pending_created=now() WHERE user_id=?`, hash, natsHash, user.UserID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fiber.NewError(409, "Token changed concurrently.")
+		}
+		return s.auditAgentToken(tx, user.UserID, "Rotated agent token issued (pending until first use)")
+	})
+	if err != nil {
+		return err
 	}
 	c.Set("Cache-Control", "no-store")
 	return c.JSON(fiber.Map{"token": token})
+}
+
+// auditAgentToken records issue and promotion of an agent token, never the token itself.
+func (s *Server) auditAgentToken(db *gorm.DB, userID int64, message string) error {
+	var who struct {
+		Username          string
+		Hostname, AgentID *string
+	}
+	if err := db.Table("accounts_user u").Joins("LEFT JOIN agents_agent a ON a.id=u.agent_id").
+		Select("u.username,a.hostname,a.agent_id").Where("u.id=?", userID).Take(&who).Error; err != nil {
+		return err
+	}
+	return audit.Write(db, audit.Entry{Username: who.Username, Agent: who.Hostname, AgentID: who.AgentID, Action: "agent_token_rotation",
+		ObjectType: "agent", Message: message, EntryTime: time.Now().UTC()})
 }
 
 // confirmAgentToken lets the agent verify its new token right after storing it; the
