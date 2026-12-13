@@ -117,6 +117,7 @@ var migrations = []string{
 	"128_alerts_open_index.sql",
 	"129_history_log_indexes.sql",
 	"130_drop_mesh_sync.sql",
+	"131_backup_profile_follows_site.sql",
 	"135_installer_tokens.sql",
 }
 

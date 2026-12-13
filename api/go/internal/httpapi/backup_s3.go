@@ -10,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -28,6 +31,49 @@ type BackupS3Config struct {
 	AccessKey string
 	SecretKey string
 	Prefix    string
+	// trusted marks the operator's environment config; only it may name this host.
+	trusted bool
+}
+
+// Endpoints entered in the UI may sit on the LAN (MinIO), never on this host or a cloud metadata address.
+var (
+	backupS3Client        = backupS3HTTPClient(false)
+	backupS3TrustedClient = backupS3HTTPClient(true)
+)
+
+func backupS3HTTPClient(trusted bool) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if !trusted {
+		transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: backupS3DialControl}).DialContext
+	}
+	// One object is at most 10 MiB.
+	return &http.Client{Transport: transport, Timeout: 5 * time.Minute}
+}
+
+var backupS3MetadataV6 = netip.MustParseAddr("fd00:ec2::254")
+
+// backupS3BlockedAddr is swapped in tests that target httptest servers.
+var backupS3BlockedAddr = func(addr netip.Addr) bool {
+	return addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || addr == backupS3MetadataV6
+}
+
+func backupS3DialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if addr, err := netip.ParseAddr(host); err != nil || backupS3BlockedAddr(addr.Unmap().WithZone("")) {
+		return fmt.Errorf("backup S3 endpoint address %s is not allowed", host)
+	}
+	return nil
+}
+
+// backupS3Failed keeps S3 and network details in the log, out of the browser.
+func (s *Server) backupS3Failed(err error) error {
+	if s.Logger != nil {
+		s.Logger.Warn("Backup S3 test failed", "error", err)
+	}
+	return fiber.NewError(502, "S3-Speicher nicht erreichbar oder Zugangsdaten abgelehnt; Details im Server-Protokoll.")
 }
 
 type backupStorage struct {
@@ -72,6 +118,19 @@ func (s *Server) backupS3Put(ctx context.Context, key string, body []byte) error
 		return nil
 	}
 	return cfg.put(ctx, cfg.objectKey(key), body)
+}
+
+// backupS3PutNew writes key unless an object already exists there; an existing one stays untouched.
+// Without S3 the database alone holds objects, so the write counts as new.
+func (s *Server) backupS3PutNew(ctx context.Context, key string, body []byte) (bool, error) {
+	cfg, err := s.backupS3ConfigForKey(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if cfg == nil || !cfg.Valid() {
+		return true, nil
+	}
+	return cfg.putNew(ctx, cfg.objectKey(key), body)
 }
 
 func (s *Server) backupS3Delete(ctx context.Context, key string) error {
@@ -177,6 +236,41 @@ func (c BackupS3Config) put(ctx context.Context, key string, body []byte) error 
 	return c.do(ctx, http.MethodPut, key, body)
 }
 
+func (c BackupS3Config) putNew(ctx context.Context, key string, body []byte) (bool, error) {
+	req, err := c.signedRequest(ctx, http.MethodPut, key, body, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("If-None-Match", "*")
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return false, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	switch {
+	case resp.StatusCode/100 == 2:
+		return true, nil
+	case resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusConflict:
+		return false, nil
+	case resp.StatusCode == http.StatusNotImplemented:
+		// Storage without conditional writes: check first. A race needs two writers of one new key.
+		exists, err := c.exists(ctx, key)
+		if err != nil || exists {
+			return false, err
+		}
+		return true, c.put(ctx, key, body)
+	}
+	return false, fmt.Errorf("backup S3 PUT failed: %s", resp.Status)
+}
+
+func (c BackupS3Config) client() *http.Client {
+	if c.trusted {
+		return backupS3TrustedClient
+	}
+	return backupS3Client
+}
+
 func (c BackupS3Config) delete(ctx context.Context, key string) error {
 	return c.do(ctx, http.MethodDelete, key, nil)
 }
@@ -236,6 +330,14 @@ func (c BackupS3Config) request(ctx context.Context, method, key string, body []
 }
 
 func (c BackupS3Config) requestQuery(ctx context.Context, method, key string, body []byte, query url.Values) (*http.Response, error) {
+	req, err := c.signedRequest(ctx, method, key, body, query)
+	if err != nil {
+		return nil, err
+	}
+	return c.client().Do(req)
+}
+
+func (c BackupS3Config) signedRequest(ctx context.Context, method, key string, body []byte, query url.Values) (*http.Request, error) {
 	endpoint, err := url.Parse(strings.TrimRight(c.Endpoint, "/"))
 	if err != nil || endpoint.Scheme == "" || endpoint.Host == "" {
 		return nil, errors.New("invalid backup S3 endpoint")
@@ -258,7 +360,7 @@ func (c BackupS3Config) requestQuery(ctx context.Context, method, key string, bo
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
 	req.Header.Set("X-Amz-Date", now.Format("20060102T150405Z"))
 	req.Header.Set("Authorization", c.authorization(req, now, payloadHash))
-	return http.DefaultClient.Do(req)
+	return req, nil
 }
 
 func (c BackupS3Config) authorization(req *http.Request, now time.Time, payloadHash string) string {
@@ -323,7 +425,12 @@ func (s *Server) backupS3Config(ctx context.Context) (*BackupS3Config, error) {
 	if managed {
 		return cfg, nil
 	}
-	return s.BackupS3, nil
+	if s.BackupS3 == nil {
+		return nil, nil
+	}
+	trusted := *s.BackupS3
+	trusted.trusted = true
+	return &trusted, nil
 }
 
 func (s *Server) backupS3StoredConfig(ctx context.Context) (*BackupS3Config, bool, error) {
@@ -460,8 +567,8 @@ func (s *Server) backupS3SettingsTest(c fiber.Ctx) error {
 		if cfg != nil {
 			draft = *cfg
 		}
-		if value, ok := values["endpoint"]; ok {
-			draft.Endpoint = value
+		if value, ok := values["endpoint"]; ok && value != draft.Endpoint {
+			draft.Endpoint, draft.trusted = value, false
 		}
 		if value, ok := values["region"]; ok {
 			draft.Region = value
@@ -484,8 +591,10 @@ func (s *Server) backupS3SettingsTest(c fiber.Ctx) error {
 		return fiber.NewError(400, "Backup S3 ist nicht vollständig konfiguriert.")
 	}
 	key := cfg.objectKey("_health", "test-"+time.Now().UTC().Format("20060102T150405Z")+".txt")
-	if err := cfg.put(c.Context(), key, []byte("qdt-backup-s3-test\n")); err != nil {
-		return fiber.NewError(502, err.Error())
+	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
+	defer cancel()
+	if err := cfg.put(ctx, key, []byte("qdt-backup-s3-test\n")); err != nil {
+		return s.backupS3Failed(err)
 	}
 	_ = cfg.delete(context.WithoutCancel(c.Context()), key)
 	return c.JSON(map[string]any{"ok": true})
@@ -656,8 +765,10 @@ func (s *Server) backupStorageTest(c fiber.Ctx) error {
 		cfg.Prefix = prefix
 	}
 	key := cfg.objectKey("_health", "test-"+time.Now().UTC().Format("20060102T150405Z")+".txt")
-	if err := cfg.put(c.Context(), key, []byte("qdt-backup-s3-test\n")); err != nil {
-		return fiber.NewError(502, err.Error())
+	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
+	defer cancel()
+	if err := cfg.put(ctx, key, []byte("qdt-backup-s3-test\n")); err != nil {
+		return s.backupS3Failed(err)
 	}
 	_ = cfg.delete(context.WithoutCancel(c.Context()), key)
 	return c.JSON(map[string]any{"ok": true})

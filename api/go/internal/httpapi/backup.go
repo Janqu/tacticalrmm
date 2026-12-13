@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -854,8 +855,28 @@ func (s *Server) backupAgentBlob(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", repoID.String(), "blobs", blobID), body); err != nil {
+	// A stored blob is never replaced, so a device cannot rewrite its finished backups.
+	// Retries of a blob that is already there succeed without a write.
+	var stored int64
+	if err := s.DB.WithContext(c.Context()).Table("qdt_backup_blob").Where("repo_id = ? AND blob_id = ? AND size > 0 AND octet_length(content) = size", repoID, blobID).Count(&stored).Error; err != nil {
+		return err
+	}
+	if stored > 0 {
+		return c.Status(201).JSON("ok")
+	}
+	key := s.backupS3Key("repos", repoID.String(), "blobs", blobID)
+	created, err := s.backupS3PutNew(c.Context(), key, body)
+	if err != nil {
 		return fiber.NewError(502, err.Error())
+	}
+	if !created {
+		// S3 keeps its first copy; index that one, not this upload.
+		if body, err = s.backupS3Get(c.Context(), key); err != nil {
+			return fiber.NewError(502, err.Error())
+		}
+		if len(body) == 0 || len(body) > backupMaxObjectBytes {
+			return fiber.NewError(502, "Invalid backup object size.")
+		}
 	}
 	err = s.DB.WithContext(c.Context()).Exec(
 		`INSERT INTO qdt_backup_blob(repo_id, blob_id, size, content)
@@ -882,12 +903,16 @@ func (s *Server) backupAgentManifest(c fiber.Ctx) error {
 		return agentNotFound()
 	}
 	var run struct {
-		ID     int64
-		RepoID uuid.UUID
+		ID       int64
+		RepoID   uuid.UUID
+		Status   string
+		Manifest []byte
+		Stored   bool
 	}
 	err = s.DB.WithContext(c.Context()).Table("qdt_backup_run r").
-		Select("r.id, p.repo_id").
+		Select("r.id, p.repo_id, r.status, m.content AS manifest, m.run_id IS NOT NULL AS stored").
 		Joins("JOIN qdt_backup_profile p ON p.id = r.profile_id").
+		Joins("LEFT JOIN qdt_backup_manifest m ON m.run_id = r.id").
 		Where("r.id = ? AND r.agent_id = ?", runID, *user.AgentID).
 		Take(&run).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -896,19 +921,44 @@ func (s *Server) backupAgentManifest(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := s.backupS3Put(c.Context(), s.backupS3Key("repos", run.RepoID.String(), "runs", strconv.FormatInt(run.ID, 10), "manifest"), body); err != nil {
+	// The manifest is written once, while its run is active. A lost response may be retried.
+	if run.Stored && bytes.Equal(run.Manifest, body) {
+		return c.Status(201).JSON("ok")
+	}
+	if run.Stored || (run.Status != "queued" && run.Status != "running") {
+		return backupManifestFinal()
+	}
+	key := s.backupS3Key("repos", run.RepoID.String(), "runs", strconv.FormatInt(run.ID, 10), "manifest")
+	created, err := s.backupS3PutNew(c.Context(), key, body)
+	if err != nil {
 		return fiber.NewError(502, err.Error())
 	}
-	err = s.DB.WithContext(c.Context()).Exec(
+	if !created {
+		existing, err := s.backupS3Get(c.Context(), key)
+		if err != nil {
+			return fiber.NewError(502, err.Error())
+		}
+		if !bytes.Equal(existing, body) {
+			return backupManifestFinal()
+		}
+	}
+	result := s.DB.WithContext(c.Context()).Exec(
 		`INSERT INTO qdt_backup_manifest(run_id, repo_id, size, content)
 		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT (run_id) DO UPDATE SET size = EXCLUDED.size, content = EXCLUDED.content, created_at = now()`,
+		 ON CONFLICT (run_id) DO NOTHING`,
 		run.ID, run.RepoID, len(body), body,
-	).Error
-	if err != nil {
-		return err
+	)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return backupManifestFinal()
 	}
 	return c.Status(201).JSON("ok")
+}
+
+func backupManifestFinal() error {
+	return fiber.NewError(409, "Backup-Manifest ist bereits gespeichert oder der Lauf ist beendet.")
 }
 
 func (s *Server) backupAgentManifestDownload(c fiber.Ctx) error {
@@ -996,12 +1046,21 @@ func (s *Server) backupAgentUpdate(c fiber.Ctx) error {
 		}
 	}
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-		result := tx.Table("qdt_backup_run").Where("id = ? AND agent_id = ?", runID, *user.AgentID).Updates(values)
+		// A finished run is final: its status and figures no longer change.
+		result := tx.Table("qdt_backup_run").Where("id = ? AND agent_id = ? AND status IN ('queued','running')", runID, *user.AgentID).Updates(values)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return lookupError(gorm.ErrRecordNotFound, "BackupRun")
+			var current string
+			err := tx.Table("qdt_backup_run").Select("status").Where("id = ? AND agent_id = ?", runID, *user.AgentID).Take(&current).Error
+			if err != nil {
+				return lookupError(err, "BackupRun")
+			}
+			if values["status"] == current {
+				return nil // a retried final report changes nothing
+			}
+			return fiber.NewError(409, "Backup-Lauf ist bereits beendet.")
 		}
 		if values["status"] == "success" {
 			var manifests int64
@@ -1219,6 +1278,9 @@ func (s *Server) backupStartRestore(c fiber.Ctx, verify bool) error {
 	}
 	if len(request.Target) > 200 || len(request.Paths) > 1000 || len(request.Destination) > 1000 || strings.ContainsRune(request.Destination, 0) {
 		return fiber.NewError(400, "Invalid restore selection.")
+	}
+	if backupNetworkPath(request.Destination) {
+		return backupNetworkPathError()
 	}
 	for _, path := range request.Paths {
 		if path == "" || len(path) > 32768 || strings.ContainsRune(path, 0) {
