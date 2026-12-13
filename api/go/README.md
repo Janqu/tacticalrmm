@@ -298,6 +298,13 @@ variables accept positive counts up to 10,000. Custom Django cookie settings,
 `SECRET_KEY_FALLBACKS`, authentication backends, and DEBUG/DEMO TOTP bypasses are
 not implemented; verify deployment overrides before cutover.
 
+The dashboard authenticates with the HttpOnly session cookie and an `X-QDT-CSRF`
+header derived from `API_SECRET_KEY` (fallback `DJANGO_SECRET_KEY`). nginx routes
+some dashboard paths to separate processes (`dashboard-live` for `/ws/dashinfo/`,
+`service-desk` on 18085, `remote-desktop` on 18088). Each of them accepts the cookie
+and needs the **same** `API_SECRET_KEY` as the API in its environment; without it,
+writes there fail the CSRF check and they log a warning at start.
+
 ## Checks
 
 ```sh

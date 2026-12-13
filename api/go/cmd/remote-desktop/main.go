@@ -71,7 +71,8 @@ func run(logger *slog.Logger) error {
 	if len(origins) == 0 {
 		return errors.New("remote desktop requires allowed origins")
 	}
-	app := httpapi.NewRemoteDesktop(db, logger, httpapi.Config{Origins: origins, NATS: bus, RootUser: os.Getenv("ROOT_USER")})
+	app := httpapi.NewRemoteDesktop(db, logger, httpapi.Config{Origins: origins, NATS: bus, RootUser: os.Getenv("ROOT_USER"),
+		Login: httpapi.LoginConfig{SecretKey: httpapi.SessionSecretKey(os.Getenv)}})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); _ = app.ShutdownWithTimeout(10 * time.Second) }()

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -12,8 +13,9 @@ import (
 
 // NewDashboardLive serves the dashboard stream without starting other API workers.
 func NewDashboardLive(db *gorm.DB, logger *slog.Logger, origins []string) *fiber.App {
-	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}}
+	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: LoginConfig{SecretKey: SessionSecretKey(os.Getenv)}}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Use(securityHeaders)
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Use(func(c fiber.Ctx) error {
 		if c.Path() != "/ws/dashinfo/" {
@@ -21,6 +23,7 @@ func NewDashboardLive(db *gorm.DB, logger *slog.Logger, origins []string) *fiber
 		}
 		return c.Next()
 	})
+	s.useDashboardSession(app)
 	s.registerDashboard(app, origins)
 	return app
 }

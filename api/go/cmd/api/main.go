@@ -63,11 +63,7 @@ func run(logger *slog.Logger) error {
 			origins = append(origins, origin)
 		}
 	}
-	secretKey := os.Getenv("API_SECRET_KEY")
-	if secretKey == "" {
-		secretKey = os.Getenv("DJANGO_SECRET_KEY") // Existing installations retain their signing key.
-	}
-	login := httpapi.LoginConfig{SecretKey: secretKey, CookieDomain: os.Getenv("SESSION_COOKIE_DOMAIN"), ThrottlePrefix: os.Getenv("LOGIN_THROTTLE_PREFIX")}
+	login := httpapi.LoginConfig{SecretKey: httpapi.SessionSecretKey(os.Getenv), CookieDomain: os.Getenv("SESSION_COOKIE_DOMAIN"), ThrottlePrefix: os.Getenv("LOGIN_THROTTLE_PREFIX")}
 	redisURL := os.Getenv("REDIS_URL")
 	if (login.SecretKey == "") != (redisURL == "") {
 		return errConfiguration
@@ -122,7 +118,7 @@ func run(logger *slog.Logger) error {
 		if password == "" {
 			// Legacy installs share the Django SECRET_KEY with NATS; keep them running.
 			logger.Warn("NATS_PASSWORD is not set; falling back to the session signing key as NATS password. Set a separate NATS_PASSWORD (also in the NATS server config): a leak of one secret currently exposes both.")
-			password = secretKey
+			password = login.SecretKey
 		}
 		if password == "" {
 			return errConfiguration

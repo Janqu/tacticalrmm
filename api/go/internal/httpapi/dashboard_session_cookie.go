@@ -32,6 +32,25 @@ var dashboardCookieExcludedPrefixes = []string{
 	"/api/v3/", "/api/v4/",
 }
 
+// SessionSecretKey liest den Schlüssel, mit dem die API das CSRF-Token der Dashboard-Sitzung
+// bildet. Alle Prozesse, die das Sitzungscookie annehmen (API, Live-Status, Service-Desk,
+// Fernsteuerung), brauchen denselben Wert, sonst passt das CSRF-Token nicht.
+func SessionSecretKey(getenv func(string) string) string {
+	if key := getenv("API_SECRET_KEY"); key != "" {
+		return key
+	}
+	return getenv("DJANGO_SECRET_KEY") // Existing installations retain their signing key.
+}
+
+// useDashboardSession hängt Sicherheitsheader und die Cookie-Anmeldung an einen eigenen
+// Prozess; nginx leitet dorthin dieselben Dashboard-Anfragen wie an die API.
+func (s *Server) useDashboardSession(app *fiber.App) {
+	if s.Login.SecretKey == "" && s.Logger != nil {
+		s.Logger.Warn("API_SECRET_KEY is not set; dashboard writes over the session cookie fail the CSRF check")
+	}
+	app.Use(s.dashboardCookieMiddleware)
+}
+
 func (s *Server) registerDashboardSession(app *fiber.App) {
 	app.Post("/v2/session/cookie/", s.tokenAuthentication, s.dashboardSessionCookie)
 	app.Get("/v2/session/", s.tokenAuthentication, s.dashboardSessionInfo)
