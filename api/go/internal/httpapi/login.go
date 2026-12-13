@@ -170,7 +170,11 @@ func (s *Server) login(c fiber.Ctx) error {
 			} else {
 				code = string(raw)
 			}
-			if !accounts.VerifyTOTP(secret, code, time.Now()) {
+			ok, err := accounts.ConsumeTOTP(tx, user.ID, secret, code, time.Now())
+			if err != nil {
+				return err
+			}
+			if !ok {
 				return loginAudit(tx, c, auditUsername, "Two Factor token rejected")
 			}
 		}

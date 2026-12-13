@@ -222,7 +222,14 @@ func requireAccountReauthentication(tx *gorm.DB, c fiber.Ctx) error {
 	if user.TOTPKey != nil {
 		secret = *user.TOTPKey
 	}
-	if !user.IsActive || !valid || !accounts.VerifyTOTP(secret, input.TOTP, time.Now()) {
+	if !user.IsActive || !valid {
+		return fiber.NewError(403, "Current password and two-factor code are required.")
+	}
+	ok, err := accounts.ConsumeTOTP(tx, user.ID, secret, input.TOTP, time.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return fiber.NewError(403, "Current password and two-factor code are required.")
 	}
 	return nil

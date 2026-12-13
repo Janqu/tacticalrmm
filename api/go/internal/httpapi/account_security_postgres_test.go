@@ -62,7 +62,7 @@ func accountSecurityDB(t *testing.T) *gorm.DB {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"046_mcp_oauth.sql", "091_rustdesk_oidc.sql"} {
+	for _, file := range []string{"046_mcp_oauth.sql", "091_rustdesk_oidc.sql", "152_totp_last_counter.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -131,10 +131,13 @@ func securityCall(t *testing.T, app *fiber.App, method, path, token, key string,
 	return string(body), nil
 }
 
-func securityCode(secret string) string {
+func securityCode(secret string) string { return securityCodeAt(secret, 0) }
+
+// securityCodeAt returns the code steps 30-second steps away from now.
+func securityCodeAt(secret string, steps int64) string {
 	key, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
 	var counter [8]byte
-	binary.BigEndian.PutUint64(counter[:], uint64(time.Now().Unix()/30))
+	binary.BigEndian.PutUint64(counter[:], uint64(time.Now().Unix()/30+steps))
 	mac := hmac.New(sha1.New, key)
 	mac.Write(counter[:])
 	sum := mac.Sum(nil)
@@ -470,6 +473,10 @@ func TestMobileSessionLifetimePostgres(t *testing.T) {
 		{"invalid flag", "true", accounts.TokenTTL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Every TOTP code works once; allow the same code for each case.
+			if err := db.Exec("UPDATE accounts_user SET totp_last_counter = NULL").Error; err != nil {
+				t.Fatal(err)
+			}
 			body, _ := securityCall(t, app, "POST", "/v2/login/", "", "", map[string]any{"username": "owner", "password": securityPassword, "twofactor": securityCode(securityTOTP), "mobile": tc.mobile}, 200)
 			var response struct {
 				Token string `json:"token"`
@@ -512,4 +519,22 @@ func TestMobileSessionLifetimePostgres(t *testing.T) {
 		t.Fatal("mobile flag extended setup token")
 	}
 	securityCall(t, app, "GET", "/protected", setup.Token, "", nil, 401)
+}
+
+// N5: a TOTP code is accepted once, only within +/-1 step, and never for an
+// older step than the last accepted one.
+func TestTOTPReplayRejectedPostgres(t *testing.T) {
+	db := accountSecurityDB(t)
+	s := securityServer(db)
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Post("/v2/login/", s.login)
+	login := func(code string, status int) {
+		t.Helper()
+		securityCall(t, app, "POST", "/v2/login/", "", "", map[string]any{"username": "owner", "password": securityPassword, "twofactor": code}, status)
+	}
+	login(securityCodeAt(securityTOTP, -2), 400) // outside the window
+	login(securityCodeAt(securityTOTP, 0), 200)
+	login(securityCodeAt(securityTOTP, 0), 400) // replay
+	login(securityCodeAt(securityTOTP, -1), 400) // older step than the last one
+	login(securityCodeAt(securityTOTP, 1), 200)
 }

@@ -162,8 +162,11 @@ func TestAccountManagerLimitedToOwnRolePostgres(t *testing.T) {
 	app.Add([]string{"PUT", "DELETE"}, "/accounts/roles/:pk/", s.authenticate, s.mutateRole)
 	s.registerSSO(app)
 	manager := securitySession(t, db, 4, false)
+	// Each TOTP code is accepted once: hand out increasing steps.
+	step := int64(-1)
 	reauth := func(id int) map[string]any {
-		return map[string]any{"id": id, "password": "Another-test-password", "current_password": securityPassword, "twofactor": securityCode(securityTOTP)}
+		step++
+		return map[string]any{"id": id, "password": "Another-test-password", "current_password": securityPassword, "twofactor": securityCodeAt(securityTOTP, step-1)}
 	}
 	for _, step := range []struct {
 		name, method, path string
@@ -186,6 +189,7 @@ func TestAccountManagerLimitedToOwnRolePostgres(t *testing.T) {
 		{"create sso provider", "POST", "/accounts/ssoproviders/", map[string]any{"name": "x", "client_id": "c", "server_url": "https://x", "role": 4}, 403},
 		{"assign subset role", "PUT", "/accounts/5/users/", map[string]any{"role": 4}, 200},
 		{"create subset role", "POST", "/accounts/roles/", map[string]any{"name": "r2", "can_list_agents": true, "can_view_sites": []int{10}}, 200},
+		{"reset subset user password", "POST", "/accounts/users/reset/", reauth(5), 200},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			securityCall(t, app, step.method, step.path, manager, "", step.input, step.status)
