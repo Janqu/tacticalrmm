@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -222,6 +223,8 @@ func (s *Server) mcpRemoteOpen(ctx context.Context, p *accounts.Principal, agent
 	live.consent, live.ownerName = policy.Mode, p.User.Username
 	session := newMCPRemoteSession(id, agentID, hostname, mode, p.User.ID, p.User.Username, live, time.Now)
 	session.audit = auditor
+	allowPrivateDesktop := p.Can("can_use_terminal")
+	var privateDenied atomic.Bool
 	var stopOnce sync.Once
 	session.shutdown = func() {
 		stopOnce.Do(func() {
@@ -244,6 +247,12 @@ func (s *Server) mcpRemoteOpen(ctx context.Context, p *accounts.Principal, agent
 		select {
 		case <-released:
 		case <-sessionCtx.Done():
+			return
+		}
+		if remotePrivateDesktop(frame) && !allowPrivateDesktop {
+			// Mode auto may fall back to the private root desktop on the agent.
+			privateDenied.Store(true)
+			go session.close("terminal_permission_required") // closes this stream; not from its own callback
 			return
 		}
 		session.handleFrame(frame)
@@ -297,6 +306,11 @@ func (s *Server) mcpRemoteOpen(ctx context.Context, p *accounts.Principal, agent
 		_ = live.send("remote_session_display", map[string]string{"session_id": id, "monitor_id": strconv.FormatInt(monitor, 10)})
 	}
 	frameReady := session.waitFrame(ctx, 10*time.Second)
+	if privateDenied.Load() {
+		session.close("terminal_permission_required")
+		manager.remove(session)
+		return nil, mcpRemoteFail("TERMINAL_PERMISSION_REQUIRED", remoteTerminalRequiredMessage)
+	}
 	session.mu.Lock()
 	result := fiber.Map{"session_id": id, "agent_id": agentID, "hostname": hostname, "mode": mode, "control_state": live.controlState(),
 		"frame_ready": frameReady, "consent": policy.Mode, "stream_caps": session.caps, "monitors": session.monitors}

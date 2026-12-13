@@ -177,6 +177,12 @@ func (s *Server) remoteLiveSessions(agentID string, userID int64) []fiber.Map {
 	return out
 }
 
+func (l *remoteLive) privateDesktop() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return remotePrivateDesktop(l.ready)
+}
+
 func (l *remoteLive) join(viewer *remoteViewer) (fiber.Map, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

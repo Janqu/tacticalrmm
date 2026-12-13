@@ -69,6 +69,15 @@ func remoteProxyPermissions(p *accounts.Principal, protocol string) bool {
 	return p != nil && p.Can("can_use_mesh") && p.Can("can_remote_input") && (protocol == "rdp" || p.Can("can_remote_clipboard"))
 }
 
+// remotePrivateDesktop reports whether an agent "ready" frame belongs to the
+// private maintenance desktop, which runs a root terminal (Linux x11_private,
+// also as fallback of mode auto) and therefore needs can_use_terminal.
+func remotePrivateDesktop(frame fiber.Map) bool {
+	return frame != nil && frame["action"] == "ready" && (frame["desktop_mode"] == "private" || frame["desktop_backend"] == "x11_private")
+}
+
+const remoteTerminalRequiredMessage = "The private desktop includes a root terminal and requires terminal permission."
+
 func validRemoteDesktopMode(mode string) bool {
 	return mode == "auto" || mode == "user" || mode == "private"
 }
