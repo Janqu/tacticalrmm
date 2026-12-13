@@ -26,6 +26,9 @@ func (s *Server) addRole(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		if role.IsSuperuser && !principalSuperuser(principal(c)) {
+			return fiber.NewError(403, superuserOnly)
+		}
 		// BaseAuditModel serializes the unsaved role before setting audit fields
 		// and before ModelSerializer writes either many-to-many relationship.
 		raw, err := json.Marshal(role)

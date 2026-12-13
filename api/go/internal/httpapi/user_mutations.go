@@ -34,12 +34,18 @@ func (s *Server) updateAccount(c fiber.Ctx) error {
 			rootProtected = true
 			return nil
 		}
+		if err := guardSuperuserAccount(tx, principal(c), before); err != nil {
+			return err
+		}
 		input, err := jsonObject(c)
 		if err != nil {
 			return err
 		}
 		values, err := validateAccount(tx, input, id)
 		if err != nil {
+			return err
+		}
+		if err := guardRoleAssignment(tx, principal(c), before, values); err != nil {
 			return err
 		}
 		return updateUser(tx, c, before, "GetUpdateDeleteUser", values)
@@ -143,6 +149,9 @@ func (s *Server) addAccount(c fiber.Ctx) error {
 			var role accounts.Role
 			if err := tx.First(&role, id).Error; err != nil {
 				return lookupError(err, "Role")
+			}
+			if role.IsSuperuser && !principalSuperuser(principal(c)) {
+				return fiber.NewError(403, superuserOnly)
 			}
 			values["role_id"] = id
 		}

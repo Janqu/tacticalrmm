@@ -16,10 +16,28 @@ func (s *Server) logout(c fiber.Ctx) error {
 }
 
 func (s *Server) logoutAll(c fiber.Ctx) error {
-	if err := s.DB.WithContext(c.Context()).Where("user_id = ?", principal(c).User.ID).Delete(&accounts.Token{}).Error; err != nil {
+	id := principal(c).User.ID
+	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", id).Delete(&accounts.Token{}).Error; err != nil {
+			return err
+		}
+		return revokeOAuthGrants(tx, id)
+	})
+	if err != nil {
 		return err
 	}
 	return c.SendStatus(204)
+}
+
+// revokeOAuthGrants ends a user's MCP and RustDesk OIDC grant families, so
+// their refresh tokens stop working with the dashboard sessions.
+func revokeOAuthGrants(tx *gorm.DB, userID int64) error {
+	for _, grant := range []any{&mcpOAuthGrant{}, &rustDeskOIDCGrant{}} {
+		if err := tx.Model(grant).Where("user_id = ? AND NOT revoked", userID).Update("revoked", true).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type userResponse struct {
@@ -77,7 +95,10 @@ func (s *Server) deleteSessions(c fiber.Ctx) error {
 		if err := tx.First(&user, id).Error; err != nil {
 			return lookupError(err, "User")
 		}
-		return tx.Where("user_id = ? AND expiry > ?", id, time.Now().UTC()).Delete(&accounts.Token{}).Error
+		if err := tx.Where("user_id = ? AND expiry > ?", id, time.Now().UTC()).Delete(&accounts.Token{}).Error; err != nil {
+			return err
+		}
+		return revokeOAuthGrants(tx, id)
 	})
 	if err != nil {
 		return err

@@ -24,6 +24,9 @@ func (s *Server) deleteUser(c fiber.Ctx) error {
 			status, response = 400, "The root user cannot be deleted from the UI"
 			return nil
 		}
+		if err := guardSuperuserAccount(tx, principal(c), user); err != nil {
+			return err
+		}
 		// Django's collector executes these cascades itself; its PostgreSQL
 		// foreign keys do not implement ON DELETE CASCADE or SET NULL.
 		// Cascaded BaseAuditModel instances do not invoke their delete methods.

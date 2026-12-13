@@ -9,6 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/gofiber/fiber/v3"
 	"golang.org/x/net/idna"
 	"gorm.io/gorm"
 )
@@ -160,4 +162,66 @@ func validateAccount(tx *gorm.DB, input map[string]json.RawMessage, id int64) (m
 		return nil, problems
 	}
 	return values, nil
+}
+
+const superuserOnly = "Only a superuser may manage superuser accounts and roles."
+
+func principalSuperuser(p *accounts.Principal) bool {
+	return p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser)
+}
+
+// roleSuperuser reports whether the role grants superuser; a missing role does not.
+func roleSuperuser(tx *gorm.DB, id *int64) (bool, error) {
+	if id == nil {
+		return false, nil
+	}
+	var count int64
+	err := tx.Table("accounts_role").Where("id = ? AND is_superuser", *id).Count(&count).Error
+	return count > 0, err
+}
+
+// guardSuperuserAccount refuses a non-superuser actor touching a superuser account.
+func guardSuperuserAccount(tx *gorm.DB, actor *accounts.Principal, target accounts.User) error {
+	if principalSuperuser(actor) {
+		return nil
+	}
+	super, err := roleSuperuser(tx, target.RoleID)
+	if err != nil {
+		return err
+	}
+	if target.IsSuperuser || super {
+		return fiber.NewError(403, superuserOnly)
+	}
+	return nil
+}
+
+// guardRoleAssignment refuses giving a superuser role to anyone unless the
+// actor is a superuser, and refuses every change of the actor's own role.
+func guardRoleAssignment(tx *gorm.DB, actor *accounts.Principal, target accounts.User, values map[string]any) error {
+	raw, ok := values["role_id"]
+	if !ok {
+		return nil
+	}
+	var next *int64
+	if id, ok := raw.(int64); ok {
+		next = &id
+	}
+	same := (next == nil) == (target.RoleID == nil) && (next == nil || *next == *target.RoleID)
+	if same {
+		return nil
+	}
+	if target.ID == actor.User.ID {
+		return fiber.NewError(403, "You cannot change your own role.")
+	}
+	if principalSuperuser(actor) {
+		return nil
+	}
+	super, err := roleSuperuser(tx, next)
+	if err != nil {
+		return err
+	}
+	if super {
+		return fiber.NewError(403, superuserOnly)
+	}
+	return nil
 }

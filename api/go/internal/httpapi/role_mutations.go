@@ -23,7 +23,16 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, id).Error; err != nil {
 			return lookupError(err, "Role")
 		}
-		actor := principal(c).User.Username
+		// Non-superusers may neither touch a superuser role nor widen the role they hold.
+		p := principal(c)
+		super := principalSuperuser(p)
+		if !super && before.IsSuperuser {
+			return fiber.NewError(403, superuserOnly)
+		}
+		if !super && p.Role != nil && p.Role.ID == id {
+			return fiber.NewError(403, "You cannot change your own role.")
+		}
+		actor := p.User.Username
 		entry := audit.Entry{Username: actor, ObjectType: "role",
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetUpdateDeleteRole",
 				"view_func": "GetUpdateDeleteRole", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": c.IP()}}
@@ -56,6 +65,9 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 			after, clients, sites, err := validateRole(tx, input, before)
 			if err != nil {
 				return err
+			}
+			if after.IsSuperuser && !super {
+				return fiber.NewError(403, superuserOnly)
 			}
 			entry.BeforeValue, err = roleAuditValue(tx, before)
 			if err != nil {

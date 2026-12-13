@@ -62,12 +62,14 @@ func accountSecurityDB(t *testing.T) *gorm.DB {
 			t.Fatal(err)
 		}
 	}
-	migration, err := os.ReadFile("../../migrations/046_mcp_oauth.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Exec(string(migration)).Error; err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"046_mcp_oauth.sql", "091_rustdesk_oidc.sql"} {
+		migration, err := os.ReadFile("../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Exec(string(migration)).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	password := securityPassword
 	hash, err := accounts.PasswordHash(&password)
@@ -289,6 +291,10 @@ func TestAccountSecurityResetPostgres(t *testing.T) {
 			if _, err := s.authenticateMCPCredential(context.Background(), "Bearer oauth-access"); err != nil {
 				t.Fatal("OAuth fixture is not usable", err)
 			}
+			rustdesk := rustDeskOIDCGrant{ID: "rustdesk", UserID: &userID, Approved: true, ExpiresAt: time.Now().Add(30 * 24 * time.Hour)}
+			if err := db.Create(&rustdesk).Error; err != nil {
+				t.Fatal(err)
+			}
 			method := "PUT"
 			if path == "/accounts/users/reset/" {
 				method = "POST"
@@ -317,6 +323,9 @@ func TestAccountSecurityResetPostgres(t *testing.T) {
 			}
 			if _, err := s.authenticateMCPCredential(context.Background(), "Bearer oauth-access"); err == nil {
 				t.Fatal("OAuth access survived reset")
+			}
+			if err := db.First(&rustdesk, "id=?", rustdesk.ID).Error; err != nil || !rustdesk.Revoked {
+				t.Fatal("RustDesk OIDC family not revoked", err)
 			}
 			var count int64
 			if err := db.Model(&accounts.Token{}).Where("user_id=1").Count(&count).Error; err != nil || count != 0 {
