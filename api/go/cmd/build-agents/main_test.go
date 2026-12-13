@@ -29,7 +29,7 @@ func fakeTools(t *testing.T) string {
 	dir := t.TempDir()
 	for _, key := range []string{"QDT_CODESIGN_PFX", "QDT_CODESIGN_PASSWORD_FILE", "QDT_CODESIGN_CA_FILE", "QDT_CODESIGN_CRL_FILE", "QDT_CODESIGN_TSA_CRL_FILE", "QDT_CODESIGN_TIMESTAMP_URL",
 		"QDT_CODESIGN_PKCS11_MODULE", "QDT_CODESIGN_PKCS11_CERT", "QDT_CODESIGN_PKCS11_KEY",
-		"QDT_CODESIGN_PKCS11_PROVIDER", "QDT_CODESIGN_PKCS11_ENGINE", "QDT_TEST_FAIL", "CC"} {
+		"QDT_CODESIGN_PKCS11_PROVIDER", "QDT_CODESIGN_PKCS11_ENGINE", "QDT_TEST_FAIL", "CC", "QDT_AGENT_UPDATE_PUBKEYS"} {
 		t.Setenv(key, "")
 	}
 	script := `#!/bin/sh
@@ -423,5 +423,24 @@ func TestTokenSigningBuild(t *testing.T) {
 	}
 	if strings.Contains(calls, "-pkcs12\n") {
 		t.Fatal("token build passed a PFX")
+	}
+}
+
+func TestCLIEmbedsUpdatePublicKeys(t *testing.T) {
+	dir := fakeTools(t)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
+	output := filepath.Join(dir, "artifacts")
+	var out bytes.Buffer
+	t.Setenv("QDT_AGENT_UPDATE_PUBKEYS", "not-a-key")
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", ""}, &out); code == 0 {
+		t.Fatal("malformed update key accepted")
+	}
+	keys := strings.Repeat("A", 43) + "=," + strings.Repeat("B", 43) + "="
+	t.Setenv("QDT_AGENT_UPDATE_PUBKEYS", keys)
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", ""}, &out); code != 0 {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	if strings.Count(readFile(t, filepath.Join(dir, "calls")), "-X github.com/Janqu/qdt-rmm-agent/agent.updatePublicKeys="+keys) != 8 {
+		t.Fatal("update public keys not embedded in every agent build")
 	}
 }

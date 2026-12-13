@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,15 @@ import (
 )
 
 var agentArtifactFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// Ed25519 update signatures share the checksum map under a key no artifact
+// name can match (":" is not allowed in file names). Agents with an embedded
+// public key verify them; the server only passes them through.
+const agentSignatureKeyPrefix = "signature:"
+
+func agentUpdateSignature(hashes map[string]string, name string) string {
+	return hashes[agentSignatureKeyPrefix+name]
+}
 
 // Installers use the agent executable; Windows updates use the separate Inno package.
 func publishedAgentArtifact(hashes map[string]string, version, platform, arch string, install bool) (string, error) {
@@ -89,8 +99,9 @@ func readAgentUpdateManifest(reader io.Reader, version string) (map[string]strin
 	var manifest struct {
 		Version   string `json:"version"`
 		Artifacts []struct {
-			File   string `json:"file"`
-			SHA256 string `json:"sha256"`
+			File      string `json:"file"`
+			SHA256    string `json:"sha256"`
+			Signature string `json:"signature"`
 		} `json:"artifacts"`
 	}
 	if json.Unmarshal(raw, &manifest) != nil || manifest.Version != version || len(manifest.Artifacts) == 0 || len(manifest.Artifacts) > 1000 {
@@ -103,6 +114,12 @@ func readAgentUpdateManifest(reader io.Reader, version string) (map[string]strin
 			return nil, errors.New("invalid artifact checksum entry")
 		}
 		hashes[a.File] = strings.ToLower(a.SHA256)
+		if a.Signature != "" {
+			if sig, err := base64.StdEncoding.DecodeString(a.Signature); err != nil || len(sig) != 64 {
+				return nil, errors.New("invalid artifact signature entry")
+			}
+			hashes[agentSignatureKeyPrefix+a.File] = a.Signature
+		}
 	}
 	return hashes, nil
 }

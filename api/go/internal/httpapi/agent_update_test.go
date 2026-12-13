@@ -92,7 +92,8 @@ func TestManualAgentUpdatePostgres(t *testing.T) {
 			if manifestErr != nil {
 				return nil, manifestErr
 			}
-			return map[string]string{"tacticalagent-v2.11.1-qdt6-windows-amd64.exe": strings.Repeat("a", 64), "qdt-rmm-agent-linux-amd64": strings.Repeat("b", 64)}, nil
+			return map[string]string{"tacticalagent-v2.11.1-qdt6-windows-amd64.exe": strings.Repeat("a", 64), "qdt-rmm-agent-linux-amd64": strings.Repeat("b", 64),
+				agentSignatureKeyPrefix + "tacticalagent-v2.11.1-qdt6-windows-amd64.exe": "c2lnbmF0dXJl"}, nil
 		})
 	})
 	request := func(body string, status int) map[string]int {
@@ -138,7 +139,7 @@ func TestManualAgentUpdatePostgres(t *testing.T) {
 	if got := request(selection, 200); got["queued"] != 1 {
 		t.Fatalf("queue: %v", got)
 	}
-	if calls != 1 || sent["sha256"] != strings.Repeat("a", 64) || sent["inno"] != "tacticalagent-v2.11.1-qdt6-windows-amd64.exe" || sent["url"] != "https://rmm.example/2.11.1-qdt6/"+sent["inno"] {
+	if calls != 1 || sent["sha256"] != strings.Repeat("a", 64) || sent["signature"] != "c2lnbmF0dXJl" || sent["inno"] != "tacticalagent-v2.11.1-qdt6-windows-amd64.exe" || sent["url"] != "https://rmm.example/2.11.1-qdt6/"+sent["inno"] {
 		t.Fatalf("wrong Windows installer: %v", sent)
 	}
 	if got := request(selection, 200); got["queued"] != 0 || got["skipped"] != 1 || calls != 1 {

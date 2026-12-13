@@ -125,10 +125,11 @@ func (s *Server) agentUpdateWithPublisher(c fiber.Ctx, publish func(context.Cont
 		payload := map[string]any{
 			"func": "agentupdate",
 			"payload": map[string]string{
-				"url":     base + "/" + name,
-				"version": version,
-				"inno":    name,
-				"sha256":  hashes[name],
+				"url":       base + "/" + name,
+				"version":   version,
+				"inno":      name,
+				"sha256":    hashes[name],
+				"signature": agentUpdateSignature(hashes, name),
 			},
 		}
 		details, err := json.Marshal(payload["payload"])

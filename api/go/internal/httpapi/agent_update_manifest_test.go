@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,6 +86,34 @@ func TestManifestRequiresPinnedReleaseURL(t *testing.T) {
 	for _, base := range []string{"http://example.invalid/2.11.1-qdt10", "https://example.invalid/latest", "https://example.invalid/2.11.1-qdt9"} {
 		if _, err := loadAgentUpdateManifest(context.Background(), base, "2.11.1-qdt10"); err == nil {
 			t.Fatalf("unpinned origin accepted: %s", base)
+		}
+	}
+}
+
+func TestAgentUpdateManifestSignaturePassThrough(t *testing.T) {
+	hash := strings.Repeat("ab", 32)
+	sig := base64.StdEncoding.EncodeToString(make([]byte, 64))
+	entry := func(file, signature string) string {
+		return `{"file":"` + file + `","sha256":"` + hash + `","signature":"` + signature + `"}`
+	}
+	data := `{"version":"2.11.1-qdt11","artifacts":[` + entry("tacticalagent-v2.11.1-qdt11-windows-amd64.exe", sig) + `,` + entry("qdt-rmm-agent-linux-amd64", "") + `]}`
+	hashes, err := readAgentUpdateManifest(strings.NewReader(data), "2.11.1-qdt11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := rolloutPackage(hashes, "2.11.1-qdt11", "https://rmm.example/2.11.1-qdt11", "windows", "amd64")
+	if err != nil || signed["signature"] != sig || signed["sha256"] != hash {
+		t.Fatalf("signed package: %v %v", signed, err)
+	}
+	// Unsigned releases keep working during the transition: the field stays empty.
+	unsigned, err := rolloutPackage(hashes, "2.11.1-qdt11", "https://rmm.example/2.11.1-qdt11", "linux", "amd64")
+	if err != nil || unsigned["signature"] != "" {
+		t.Fatalf("unsigned package: %v %v", unsigned, err)
+	}
+	for _, bad := range []string{"not base64!", base64.StdEncoding.EncodeToString(make([]byte, 63))} {
+		data := `{"version":"2.11.1-qdt11","artifacts":[` + entry("qdt-rmm-agent-linux-amd64", bad) + `]}`
+		if _, err := readAgentUpdateManifest(strings.NewReader(data), "2.11.1-qdt11"); err == nil {
+			t.Fatalf("malformed signature accepted: %q", bad)
 		}
 	}
 }

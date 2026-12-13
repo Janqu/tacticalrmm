@@ -1,7 +1,8 @@
 # Agent release contract
 
 Installer, manual updates and scheduled updates use the existing versioned
-`manifest.json` (`version`, `artifacts[].file`, `artifacts[].sha256`).
+`manifest.json` (`version`, `artifacts[].file`, `artifacts[].sha256`, optional
+`artifacts[].signature`, see "Signed agent updates").
 Windows installer executables and Inno update packages are different artifacts:
 
 - Install: `qdt-rmm-agent-VERSION-windows-ARCH.exe`
@@ -44,6 +45,77 @@ The builder requires signing and does not change the active RMM release.
 A virtual display driver is a separately validated release, not an automatic
 addition to this client package. Full walkthrough: `rmmagent/docs/client-release.md`.
 
+## Signed agent updates (Ed25519)
+
+SHA-256 alone only proves that the binary matches the manifest, and both come
+from the same origin. Agents built with an embedded public key additionally
+require an Ed25519 signature made with a key that never touches the server.
+
+Signed message (UTF-8, every line terminated by `\n`, no other whitespace):
+
+```text
+qdt-agent-update-v1
+VERSION            e.g. 2.11.1-qdt22
+GOOS               linux | darwin | freebsd | windows
+GOARCH             amd64 | arm64 | 386
+SHA256             64 lowercase hex characters of the update file
+FILE               qdt-rmm-agent-linux-amd64 / tacticalagent-vVERSION-windows-ARCH.exe
+```
+
+The signature is stored as base64 in `artifacts[].signature` of `manifest.json`
+for each update artifact (Linux/macOS/FreeBSD executables and the Windows Inno
+packages; installer executables are not signed this way). The API passes it
+unchanged as `signature` in the `agentupdate` message (manual update,
+scheduled update, rollout). An unsigned manifest entry yields an empty field.
+The agent hashes the downloaded file itself, takes GOOS/GOARCH from its own
+binary and verifies before replacing itself (Unix) or starting the Inno package
+(Windows).
+
+Agent behaviour:
+
+- No key embedded: legacy SHA-256-only update, logs a warning.
+- Key embedded: missing, malformed or invalid signature rejects the update.
+
+### Key handling
+
+Generate the key once on the offline release machine, never on the RMM server:
+
+```sh
+go run ./api/go/cmd/sign-agent-update keygen -out /secure/qdt-agent-update.key
+```
+
+The private key file is created with mode 0600 and never overwritten. Back it
+up offline; losing it means agents can only move to a new key through a release
+signed with the old one. The printed public key is not secret; keep it with the
+release configuration. Several keys (rotation) are comma-separated.
+
+### First signed build (transition)
+
+1. Build the next release with the public key embedded:
+   `QDT_AGENT_UPDATE_PUBKEYS=<base64-public-key> go run ./api/go/cmd/build-agents/main.go --release-version ...`
+   (build-agents rejects malformed keys, because a wrong key would block every
+   later update.)
+2. Sign it (step below) and publish as usual. Agents still running an unsigned
+   build install it through the old SHA-256-only path.
+3. From then on every agent on that build refuses unsigned or tampered updates;
+   all later releases must be signed and keep the key in `QDT_AGENT_UPDATE_PUBKEYS`.
+
+### Every release
+
+After build-agents and before upload/`verify-agent-release.sh`:
+
+```sh
+go run ./api/go/cmd/sign-agent-update sign \
+  -key /secure/qdt-agent-update.key -release /secure/qdt-releases/VERSION
+```
+
+The tool re-hashes every update file, refuses entries whose manifest hash does
+not match the file, adds `signature` and rewrites `manifest.json`. Then upload
+the directory including the signed manifest.
+
+Limits: the signature binds version, platform, architecture, file and hash; it
+does not stop the server from offering an older signed release (downgrade).
+
 ## SNMP probe delivery
 
 Agents install `qdt-snmp-probe` themselves through the API
@@ -57,7 +129,8 @@ Release builds also pass the signed probe to Inno as `/DSNMPProbeSource`.
 ## Publish
 
 1. Build and sign the Windows files. Write hashes of the **signed** files into
-   the manifest. Do not label an unsigned file as verified.
+   the manifest. Do not label an unsigned file as verified. Then sign the
+   update artifacts with `sign-agent-update sign` (see above).
 2. Upload files and manifest to a new immutable `/VERSION/` directory; do not
    change the active API release yet or overwrite an existing release.
 3. Run `bash api/go/deploy/verify-agent-release.sh LOCAL_DIRECTORY HTTPS_VERSION_URL CA_BUNDLE`.

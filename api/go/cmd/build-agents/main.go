@@ -2,7 +2,9 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -55,6 +57,24 @@ type buildConfig struct {
 	signing   *signingConfig
 	windowsUI bool
 	version   string
+	// updateKeys is embedded into the agent; with it the agent rejects
+	// unsigned updates (see cmd/sign-agent-update).
+	updateKeys string
+}
+
+// updatePublicKeys validates QDT_AGENT_UPDATE_PUBKEYS (comma-separated base64
+// Ed25519 public keys). A typo here would make agents reject every update.
+func updatePublicKeys() (string, error) {
+	value := strings.TrimSpace(os.Getenv("QDT_AGENT_UPDATE_PUBKEYS"))
+	if value == "" {
+		return "", nil
+	}
+	for _, key := range strings.Split(value, ",") {
+		if raw, err := base64.StdEncoding.DecodeString(key); err != nil || len(raw) != ed25519.PublicKeySize {
+			return "", errors.New("QDT_AGENT_UPDATE_PUBKEYS must hold comma-separated base64 Ed25519 public keys without spaces")
+		}
+	}
+	return value, nil
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
@@ -133,7 +153,12 @@ func run(args []string, out io.Writer) int {
 		fmt.Fprintln(out, "Cannot create output directory.")
 		return 1
 	}
-	config := buildConfig{signing: signing, windowsUI: *windowsUI}
+	updateKeys, err := updatePublicKeys()
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 1
+	}
+	config := buildConfig{signing: signing, windowsUI: *windowsUI, updateKeys: updateKeys}
 	if *releaseVersion != "" {
 		config.version = *releaseVersion
 		if err := buildRelease(sourcePath, outputPath, snmpPath, *innoCompiler, *innoExtract, config, out); err != nil {
@@ -324,6 +349,9 @@ func buildAgent(source, output, platform, arch string, config buildConfig) error
 	ldflags := "-s -w"
 	if config.version != "" {
 		ldflags += " -X main.version=" + config.version
+	}
+	if config.updateKeys != "" {
+		ldflags += " -X github.com/Janqu/qdt-rmm-agent/agent.updatePublicKeys=" + config.updateKeys
 	}
 	args := []string{"build", "-mod=readonly", "-trimpath", "-ldflags=" + ldflags, "-o", artifact}
 	cgo := "0"

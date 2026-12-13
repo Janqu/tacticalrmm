@@ -387,7 +387,7 @@ func TestAutoUpdateAgentsPostgres(t *testing.T) {
 		t.Fatalf("run: %+v %v %v", stats, err, bus.subjects)
 	}
 	payload := bus.sent[0]["payload"].(map[string]any)
-	if payload["sha256"] != hash || payload["version"] != latest || payload["url"] != base+"qdt-rmm-agent-linux-amd64" {
+	if payload["sha256"] != hash || payload["signature"] != "" || payload["version"] != latest || payload["url"] != base+"qdt-rmm-agent-linux-amd64" {
 		t.Fatal("incorrect verified payload", payload)
 	}
 	var rows []string
