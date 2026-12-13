@@ -167,7 +167,7 @@ func TestTerminalTicketPrincipalConsentAndAudit(t *testing.T) {
 		return c.Next()
 	}
 	app.Post("/agents/:agent_id/terminal/session/", asAlice, s.startTerminalSession)
-	app.Post("/agents/:agent_id/files/mkdir/", asAlice, s.fileWriteConsent, func(c fiber.Ctx) error { return c.SendStatus(204) })
+	app.Post("/agents/:agent_id/files/mkdir/", asAlice, s.remoteAccessConsent, func(c fiber.Ctx) error { return c.SendStatus(204) })
 	status := func(path string) int {
 		res, err := app.Test(httptest.NewRequest("POST", path, nil))
 		if err != nil {

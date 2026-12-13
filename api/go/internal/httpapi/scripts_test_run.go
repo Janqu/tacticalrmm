@@ -145,6 +145,10 @@ func (s *Server) testScript(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Befehle und Skripte fragen am Gerät nicht nach: gesperrt, solange eine Einwilligung verlangt ist.
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}

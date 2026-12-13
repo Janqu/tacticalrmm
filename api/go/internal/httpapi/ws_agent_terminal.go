@@ -79,17 +79,8 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 			return err
 		}
 	} else {
-		// access_token-Weg: agentSessionValidator teilt sich das Kommando-WS und prüft
-		// keine Einwilligung; das Terminal sperrt eine nachträglich verlangte trotzdem.
-		authorized := validate
-		validate = func(ctx context.Context) error {
-			if err := authorized(ctx); err != nil {
-				return err
-			}
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			return s.requireNoRemoteConsent(ctx, id)
-		}
+		// access_token-Weg: eine nachträglich verlangte Einwilligung beendet die Sitzung.
+		validate = s.withRemoteConsent(id, validate)
 	}
 	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: validate,
 		record: s.terminalAuditor(principal(c).User.Username, agent.Hostname, id, strings.Clone(sessionID), strings.Clone(c.IP()))}

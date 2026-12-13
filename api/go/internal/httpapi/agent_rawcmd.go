@@ -29,6 +29,10 @@ func (s *Server) sendAgentRawCommand(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Befehle und Skripte fragen am Gerät nicht nach: gesperrt, solange eine Einwilligung verlangt ist.
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	var hostname string
 	if err := s.DB.WithContext(c.Context()).Table("agents_agent").Select("hostname").Where("id = ?", pk).Scan(&hostname).Error; err != nil {
 		return err

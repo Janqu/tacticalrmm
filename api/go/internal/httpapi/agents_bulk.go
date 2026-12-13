@@ -245,6 +245,27 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Befehle und Skripte fragen am Gerät nicht nach: Agents mit verlangter Einwilligung
+	// werden übersprungen und als consent_required gemeldet, der Rest läuft.
+	var consentRequired []string
+	if mode == "command" || mode == "script" {
+		allowed := agents[:0:0]
+		for _, agent := range agents {
+			if err := s.requireNoRemoteConsent(c.Context(), agent.AgentID); err != nil {
+				var fe *fiber.Error
+				if !errors.As(err, &fe) || fe.Code != 409 {
+					return err
+				}
+				consentRequired = append(consentRequired, agent.Hostname)
+				continue
+			}
+			allowed = append(allowed, agent)
+		}
+		if len(allowed) == 0 {
+			return c.Status(409).JSON(fiber.Map{"detail": remoteConsentBlocked, "consent_required": consentRequired})
+		}
+		agents = allowed
+	}
 
 	// Validate the mode before any side effect.
 	username := principal(c).User.Username
@@ -531,6 +552,9 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 	for key, raw := range input {
 		affected[key] = raw
 	}
+	if len(consentRequired) > 0 {
+		affected["consent_required"] = consentRequired
+	}
 	if target == "agents" {
 		var hostnames []string
 		if err := db.Table("agents_agent").Where("agent_id IN ?", selected).Order("id").Pluck("hostname", &hostnames).Error; err != nil {
@@ -565,6 +589,9 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 			return c.Status(502).JSON("The bulk request may have been sent; delivery could not be confirmed.")
 		}
 		return c.Status(503).JSON("Unable to publish the bulk request.")
+	}
+	if len(consentRequired) > 0 {
+		success += " Skipped, consent_required: " + strings.Join(consentRequired, ", ") + "."
 	}
 	return c.JSON(success)
 }

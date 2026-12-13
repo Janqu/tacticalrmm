@@ -32,6 +32,10 @@ func (s *Server) uninstallSoftware(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Befehle und Skripte fragen am Gerät nicht nach: gesperrt, solange eine Einwilligung verlangt ist.
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	db := s.DB.WithContext(c.Context())
 	var agent struct{ Hostname, Plat string }
 	if err := db.Table("agents_agent").Select("hostname, plat").Where("id = ?", pk).Take(&agent).Error; err != nil {

@@ -231,13 +231,17 @@ func (s *Server) agentCmdWS(c fiber.Ctx, origins []string) error {
 	if res.RowsAffected == 0 {
 		return agentNotFound()
 	}
+	// Kommandos fragen am Gerät nicht nach: gesperrt, solange eine Einwilligung verlangt ist.
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
 	if ok, _ := versionAtLeast(agent.Version, []int64{2, 10, 0}); !ok {
 		return wsUpgrade(c, origins, func(w *wsConn) {
 			w.send(fiber.Map{"error": "The streaming feature requires agent version 2.10.0 or higher.", "status": 400})
 		})
 	}
 	username, ip := p.User.Username, c.IP()
-	sess := cmdSession{agentID: id, validate: s.agentSessionValidator(c, id, "can_send_cmd"), record: func(ctx context.Context, cmd streamCommand) (int64, error) {
+	sess := cmdSession{agentID: id, validate: s.withRemoteConsent(id, s.agentSessionValidator(c, id, "can_send_cmd")), record: func(ctx context.Context, cmd streamCommand) (int64, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		var historyID int64

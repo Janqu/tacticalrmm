@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/gofiber/fiber/v3"
 	"github.com/nats-io/nats.go"
 	"github.com/ugorji/go/codec"
 )
@@ -305,5 +307,57 @@ func TestRemoteConsentBlocksFileBrowser(t *testing.T) {
 		f.exec("SAVEPOINT unreadable")
 		f.call(call[0], call[1], "admin-key", call[2], 500)
 		f.exec("ROLLBACK TO SAVEPOINT unreadable")
+	}
+}
+
+// Befehle, Skripte und das Kommando-WS fragen am Gerät nicht nach: bei verlangter
+// Einwilligung sind sie je Gerät gesperrt; Sammelaufträge überspringen nur diese Geräte.
+func TestRemoteConsentBlocksCommandsAndScripts(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	f.s.registerRawCommands(f.app)
+	f.s.registerScriptExecution(f.app)
+	f.s.registerScriptTestDownload(f.app)
+	f.s.registerSoftwareUninstall(f.app)
+	f.s.registerAgentBulk(f.app)
+	f.app.Get("/ws/agent/:agent_id/cmd/", f.s.authenticate, func(c fiber.Ctx) error { return f.s.agentCmdWS(c, []string{wsTestOrigin}) })
+	f.s.NATS = &agentbus.Client{URL: fakeBroker(t)}
+	f.exec(`INSERT INTO qdt_remote_consent(scope,scope_id,mode,updated_by) VALUES('agent',21,'ask','test')`)
+	agent := "/agents/" + writeVisible + "/"
+	for _, call := range [][3]string{
+		{"POST", agent + "cmd/", `{"cmd":"whoami","shell":"cmd","timeout":30}`},                                              // Befehl
+		{"POST", "/software/" + writeVisible + "/uninstall/", `{"name":"x","command":"x","timeout":60,"run_as_user":false}`}, // Befehl
+		{"POST", agent + "runscript/", `{"script":1,"output":"wait","args":[],"env_vars":[],"timeout":30}`},                  // Skript
+		{"POST", "/scripts/" + writeVisible + "/test/", `{"code":"whoami","shell":"cmd","args":[],"env_vars":[],"timeout":30}`},
+		{"GET", "/ws/agent/" + writeVisible + "/cmd/", ""}, // WS: vor dem Upgrade
+	} {
+		if body := f.call(call[0], call[1], "admin-key", call[2], 409); !strings.Contains(body, "Einwilligung") {
+			t.Fatal(call, body)
+		}
+	}
+	if f.count("agents_agenthistory", "agent_id = 21") != 0 {
+		t.Fatal("history written despite consent")
+	}
+	// Offene Kommando- und Terminalsitzungen enden, sobald die Einwilligung verlangt ist.
+	validate := f.s.withRemoteConsent(writeVisible, func(context.Context) error { return nil })
+	if err := validate(context.Background()); err == nil {
+		t.Fatal("session validator ignores consent")
+	}
+	if err := f.s.withRemoteConsent(writeLinux, func(context.Context) error { return nil })(context.Background()); err != nil {
+		t.Fatal("session validator blocks an agent without consent", err)
+	}
+
+	bulk := func(agents string, want int) string {
+		return f.call("POST", "/agents/actions/bulk/", "admin-key", `{"target":"agents","agents":`+agents+`,"monType":"all","osType":"all",
+			"mode":"command","cmd":"whoami","shell":"cmd","timeout":30,"run_as_user":false}`, want)
+	}
+	got := bulk(`["`+writeVisible+`","`+writeLinux+`"]`, 200)
+	if !strings.Contains(got, "run on 1 agents") || !strings.Contains(got, "consent_required: win-host") {
+		t.Fatal(got)
+	}
+	if f.count("agents_agenthistory", "agent_id = 21") != 0 || f.count("agents_agenthistory", "agent_id = 23") != 1 {
+		t.Fatal("bulk skipped the wrong agents")
+	}
+	if got := bulk(`["`+writeVisible+`"]`, 409); !strings.Contains(got, `"consent_required":["win-host"]`) {
+		t.Fatal(got)
 	}
 }

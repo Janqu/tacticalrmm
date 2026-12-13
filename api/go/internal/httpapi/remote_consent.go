@@ -145,6 +145,19 @@ func (s *Server) requireNoRemoteConsent(ctx context.Context, agentID string) err
 	return nil
 }
 
+// withRemoteConsent ergänzt den Sitzungsvalidator eines Terminal- oder Kommando-WS um die
+// Einwilligungssperre: wird sie während der Sitzung verlangt, endet die Sitzung.
+func (s *Server) withRemoteConsent(agentID string, validate func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := validate(ctx); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return s.requireNoRemoteConsent(ctx, agentID)
+	}
+}
+
 func remoteConsentSupported(health any) bool {
 	reply, _ := health.(map[string]any)
 	rc, _ := reply["remote_control"].(map[string]any)
