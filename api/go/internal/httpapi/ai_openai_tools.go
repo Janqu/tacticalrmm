@@ -14,7 +14,7 @@ import (
 
 // aiNativeChat is a provider with native tool calling (Claude or OpenAI).
 type aiNativeChat interface {
-	complete(ctx context.Context, messages []aiMessage, run func(string, map[string]any) (map[string]any, error)) (string, []map[string]any, error)
+	complete(ctx context.Context, messages []aiMessage, skill *aiSkillRun, run func(string, map[string]any) (map[string]any, error)) (string, []map[string]any, error)
 }
 
 // aiOpenAITools drives the OpenAI Responses API with native function tools,
@@ -127,7 +127,7 @@ func (o *aiOpenAITools) post(ctx context.Context, payload map[string]any) (strin
 	return reply.ID, text.String(), calls, nil
 }
 
-func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, run func(string, map[string]any) (map[string]any, error)) (string, []map[string]any, error) {
+func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, skill *aiSkillRun, run func(string, map[string]any) (map[string]any, error)) (string, []map[string]any, error) {
 	turns := aiNativeTurns(messages)
 	if len(turns) == 0 {
 		return "", nil, errors.New("LLM request failed: empty conversation")
@@ -136,7 +136,17 @@ func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, run 
 	for _, t := range turns {
 		input = append(input, map[string]any{"role": t.Role, "content": t.Content})
 	}
-	payload := map[string]any{"model": o.model, "instructions": aiNativeSystemPrompt, "input": input, "tools": aiOpenAIToolDefs}
+	instructions, tools := aiNativeSystemPrompt, aiOpenAIToolDefs
+	if skill != nil {
+		instructions += "\n\n" + skill.system
+		tools = []map[string]any{}
+		for _, def := range aiOpenAIToolDefs {
+			if skill.allows(def["name"].(string)) {
+				tools = append(tools, def)
+			}
+		}
+	}
+	payload := map[string]any{"model": o.model, "instructions": instructions, "input": input, "tools": tools}
 	var inline []map[string]any
 	for round := 0; ; round++ {
 		id, text, calls, err := o.post(ctx, payload)
@@ -168,8 +178,8 @@ func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, run 
 		}
 		// The server keeps the earlier turns, including reasoning items that
 		// reasoning models need back next to their function calls.
-		payload = map[string]any{"model": o.model, "instructions": aiNativeSystemPrompt, "previous_response_id": id,
-			"input": outputs, "tools": aiOpenAIToolDefs}
+		payload = map[string]any{"model": o.model, "instructions": instructions, "previous_response_id": id,
+			"input": outputs, "tools": tools}
 		if round+1 >= aiClaudeMaxRounds {
 			// Last round: no more tools, the model has to answer with what it has.
 			payload["tool_choice"] = "none"

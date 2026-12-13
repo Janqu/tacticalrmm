@@ -1726,5 +1726,37 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_ticket",
+    "description": "Read ticket details, current version, comments, time entries and linked device. Use the oldest returned comment ID as comments_before to continue.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ticket_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "comments_before": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ticket_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_ai_skills",
+    "description": "List the saved AI skills (playbooks) you can run: your own and shared ones, with slug, title, description, parameters and allowed tools. Suggest a fitting skill to the user; they start one in the chat with /<slug> followed by key=value arguments.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   }
 ]

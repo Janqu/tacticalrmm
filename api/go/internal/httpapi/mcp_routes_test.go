@@ -32,6 +32,7 @@ func TestMCPNativeRouteContract(t *testing.T) {
 				"media_id": float64(1), "svg": "<svg/>", "upload_id": "1:1", "part_number": float64(1), "data_base64": "AAAA", "segments": []any{map[string]any{"start": 0.0, "end": 1.0}}, "duration": 1.0,
 				"filename": "a.mp4", "size": float64(1), "mime": "video/mp4", "position": float64(0),
 				"sensor": "disk_usage", "metric": "used_percent", "scope": "global", "threshold_id": float64(1), "probe_id": float64(1), "type": "tcp", "target": "example.com",
+				"skill_id": float64(1), "slug": "test-skill", "instructions": "test",
 			}
 			calls := 0
 			call := func(method, path string, query url.Values, body any) (any, error) {

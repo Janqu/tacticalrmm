@@ -76,6 +76,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	if mcpSensorTools[name] {
 		return executeMCPSensors(name, a, call)
 	}
+	if mcpAISkillTools[name] {
+		return executeMCPAISkill(name, a, call)
+	}
 	if mcpArticleMediaTools[name] {
 		return executeMCPArticleMedia(name, a, call)
 	}
