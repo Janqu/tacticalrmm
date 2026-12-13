@@ -74,16 +74,20 @@ func (cfg rustDeskOIDCConfig) key() (ed25519.PrivateKey, string) {
 	return priv, base64.RawURLEncoding.EncodeToString(h[:12])
 }
 
-// Only interactive dashboard users with remote-control permission may sign in
-// to RustDesk. Re-checked on every code and refresh exchange.
+// Only interactive dashboard users with remote-control permission (the same
+// as for the browser remote control) may sign in to RustDesk. Re-checked on
+// every code and refresh exchange.
 func rustDeskOIDCAllowed(p *accounts.Principal) bool {
-	return p.User.IsActive && !p.User.IsInstallerUser && !p.User.BlockDashboardLogin && p.Can("can_use_mesh")
+	return p.User.IsActive && !p.User.IsInstallerUser && !p.User.BlockDashboardLogin && remoteProxyPermissions(p, "vnc")
 }
 
 // RustDesk IDs of all agents inside the user's client/site scope. Geräte mit Einwilligungspflicht
 // fehlen, damit das Adressbuch keinen Weg an der Abfrage vorbei enthält.
 func rustDeskDeviceScope(db *gorm.DB, p *accounts.Principal) ([]string, error) {
 	ids := []string{}
+	if !remoteProxyPermissions(p, "vnc") {
+		return ids, nil
+	}
 	q := db.Table("agents_agent a").
 		Joins("JOIN clients_site s ON s.id = a.site_id").
 		Joins("JOIN qdt_rustdesk_device d ON d.agent_id = a.agent_id").
