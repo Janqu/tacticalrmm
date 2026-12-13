@@ -16,7 +16,7 @@ func TestProvisionerRandomTokenHashCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.write([]brokerCredential{{"agent-random", token}, {"agent-short", "password"}}); err != nil {
+	if err = p.write([]brokerCredential{{AgentID: "agent-random", Token: token}, {AgentID: "agent-short", Token: "password"}}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)

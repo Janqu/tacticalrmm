@@ -43,3 +43,67 @@ Behaviour:
 
 Rollback: an older API binary sees `qdtsec1:` strings as the password or token itself, so SMTP,
 SMS, AI and TOTP stop working. Roll back only together with a database restore taken before step 3.
+
+## Agent tokens (migration 150)
+
+Agent tokens (`authtoken_token`) are looked up by `key_hash` (`sha256:<hex>`, the same scheme as
+API keys). NATS uses `nats_password_hash` (bcrypt) and no longer needs the plaintext.
+
+- **New tokens** (enrollment, rotation) are never stored. `key` gets a non-secret `hashed:<random>`
+  placeholder.
+- **Legacy tokens** keep their plaintext in `key` until the cleanup below. The migration derives
+  `key_hash`. The NATS provisioner writes `nats_password_hash` on its first sync. A trigger derives
+  `key_hash` for rows that an older API binary still inserts with plaintext.
+- **Device sessions** are bound to `key_hash`. They end when the token changes. They do not end
+  on bookkeeping updates.
+
+### Rotation
+
+Every authenticated agent callback answers with `X-QDT-Token-Rotate: 1` in these cases:
+
+- an admin requested rotation;
+- the agent version changed since the last rotation;
+- the token is older than `QDT_AGENT_TOKEN_ROTATION_DAYS` (default 30; `0` turns off only the
+  age rule).
+
+The agent then does three things:
+
+1. It calls `POST /api/v3/token/rotate/` with its current token and receives a new token. The
+   new token is stored as pending.
+2. It stores the new token locally.
+3. It calls `POST /api/v3/token/rotate/confirm/` with the new token. This first use promotes the
+   new token. The old token stays valid for 10 minutes. After promotion NATS accepts only the
+   new token, and the agent reconnects with it.
+
+A pending token that is never used changes nothing: the old token stays current, and after
+10 minutes the agent is asked again. Agents without rotation support ignore the header.
+
+Admin action, for example after the registry ACL fix (superusers only):
+
+```
+curl -X POST https://<api>/agents/tokens/rotate/ -H 'X-API-KEY: …' -H 'Content-Type: application/json' -d '{"platform":"windows"}'
+```
+
+`platform` is `windows`, `linux`, `darwin` or `all`. Affected agents rotate at their next callback.
+
+### Cutover
+
+1. Apply `migrations/150_agent_token_hashes.sql` **before** deploying the API. Without the
+   migration the new API cannot authenticate any agent.
+2. Deploy the API. Wait for one NATS provisioning pass (2 s). Then check:
+   `SELECT count(*) FROM authtoken_token WHERE key_hash IS NULL OR nats_password_hash IS NULL;`
+   The result should be 0, except for users with tokens but no agent (installer users), which
+   NATS does not provision.
+3. Roll out the agent build with rotation support. Agents rotate after the update. Each rotation
+   replaces that agent's plaintext `key` with a placeholder.
+4. **Later cleanup**, once every row has a NATS hash. This drops the remaining plaintext.
+   It is irreversible for those rows.
+
+   ```sql
+   UPDATE authtoken_token SET key = 'hashed:' || replace(gen_random_uuid()::text, '-', '')
+    WHERE key NOT LIKE 'hashed:%' AND key_hash IS NOT NULL AND nats_password_hash IS NOT NULL;
+   ```
+
+Rollback: an API binary older than migration 150 authenticates by `key` only. Agents whose token
+was issued or rotated after the cutover can then no longer sign in until the newer API returns.
+Do not run the cleanup until rollback is no longer an option.

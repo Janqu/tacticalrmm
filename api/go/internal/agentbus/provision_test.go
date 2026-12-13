@@ -40,7 +40,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 		}
 		return config.Authorization.Users
 	}
-	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}, {"evil.*", "token"}, {"_INBOX.hijack", "token"}}
+	creds := []brokerCredential{{AgentID: "agent-a", Token: "token-a"}, {AgentID: "agent-b", Token: "token-b"}, {AgentID: "evil.*", Token: "token"}, {AgentID: "_INBOX.hijack", Token: "token"}}
 	if err := p.write(creds); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	if !os.SameFile(before, after) {
 		t.Fatal("unchanged sync rewrote file")
 	}
-	if err := p.write([]brokerCredential{{"agent-a", "rotated"}}); err != nil {
+	if err := p.write([]brokerCredential{{AgentID: "agent-a", Token: "rotated"}}); err != nil {
 		t.Fatal(err)
 	}
 	users = read()
@@ -96,7 +96,7 @@ func TestProvisionerBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}}
+	creds := []brokerCredential{{AgentID: "agent-a", Token: "token-a"}, {AgentID: "agent-b", Token: "token-b"}}
 	if err := p.write(creds); err != nil {
 		t.Fatal(err)
 	}
@@ -187,4 +187,31 @@ func TestProvisionerBroker(t *testing.T) {
 		t.Fatal("surviving credential rejected", err)
 	}
 	b.Close()
+}
+
+func TestProvisionerUsesStoredHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	p, err := NewProvisioner(path, "svc", strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := bcrypt.GenerateFromPassword([]byte("new-token"), bcrypt.MinCost)
+	// A hashed row has no plaintext; a row with neither is skipped.
+	creds := []brokerCredential{{AgentID: "agent-a", Hash: string(stored)}, {AgentID: "agent-b"}, {AgentID: "agent-c", Hash: "not-bcrypt"}}
+	if err := p.write(creds); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	var config struct {
+		Authorization struct {
+			Users []brokerUser `json:"users"`
+		} `json:"authorization"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	users := config.Authorization.Users
+	if len(users) != 2 || users[1].User != "agent-a" || users[1].Password != string(stored) {
+		t.Fatalf("unexpected users %+v", users)
+	}
 }

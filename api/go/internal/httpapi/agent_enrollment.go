@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,11 +129,11 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 	if scope, ok := c.Locals("installerScope").(*installerScope); ok && (scope.Site != agent.Site || scope.MonitoringType != agent.MonitoringType) {
 		return fiber.NewError(403, forbiddenMessage)
 	}
-	var key [20]byte
-	if _, err := rand.Read(key[:]); err != nil {
+	// Only hashes are stored (migration 150); the token is returned exactly once.
+	token, placeholder, tokenHash, natsHash, err := accounts.NewAgentToken()
+	if err != nil {
 		return err
 	}
-	token := hex.EncodeToString(key[:])
 	var pk int64
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := hasPermOnObject(tx, c, true, agent.Site); err != nil {
@@ -184,7 +182,7 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 		if err := tx.Where("username = ?", agent.AgentID).First(&user).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec("INSERT INTO authtoken_token (key,user_id,created) VALUES (?,?,?)", token, user.ID, now).Error; err != nil {
+		if err := tx.Exec("INSERT INTO authtoken_token (key,key_hash,nats_password_hash,user_id,created,rotated_version) VALUES (?,?,?,?,?,(SELECT version FROM agents_agent WHERE id=?))", placeholder, tokenHash, natsHash, user.ID, now, pk).Error; err != nil {
 			return err
 		}
 		policy := defaultWinUpdatePolicy()

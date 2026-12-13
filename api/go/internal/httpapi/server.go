@@ -61,6 +61,7 @@ type Server struct {
 	Scanner                    *avscan.Scanner      // nil: attachments stay unscanned
 	Attachments                *AttachmentStore     // nil: ticket attachments stay in PostgreSQL
 	CredentialKeys             *attachcrypt.Keyring // nil: device credential and firewall config endpoints answer 503
+	AgentTokenRotation         time.Duration        // age after which agents are asked to rotate their token; 0: never by age
 	passwordExchange           *servicePasswordExchange
 	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
@@ -79,6 +80,7 @@ type Config struct {
 	Scanner                    *avscan.Scanner
 	Attachments                *AttachmentStore
 	CredentialKeys             *attachcrypt.Keyring
+	AgentTokenRotation         time.Duration
 	AndroidSettings            *AndroidSettings
 	Android                    *AndroidClient
 	InventoryAttachmentKeyFile string
@@ -122,6 +124,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.Attachments = config.Attachments
 	s.CredentialKeys = config.CredentialKeys
 	UseSecretKeyring(config.CredentialKeys)
+	s.AgentTokenRotation = config.AgentTokenRotation
 	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
 	s.WindowsSetupFile = config.WindowsSetupFile
 	s.WindowsSetupSHA256 = config.WindowsSetupSHA256
@@ -302,6 +305,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAgentBulk(app)
 	s.registerAgentRecovery(app)
 	s.registerAgentCallbacks(app)
+	s.registerAgentTokenRotation(app)
 	s.registerSNMPProbeDelivery(app)
 	s.registerAgentChocoCallback(app)
 	s.registerClientDeployments(app)

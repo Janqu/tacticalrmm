@@ -155,6 +155,10 @@ func run(logger *slog.Logger) error {
 	}
 	scriptConfig.RootUser, scriptConfig.Cache, scriptConfig.NATS = os.Getenv("ROOT_USER"), cache, bus
 	scriptConfig.LatestAgentVersion = os.Getenv("LATEST_AGENT_VER")
+	if scriptConfig.AgentTokenRotation, err = httpapi.AgentTokenRotationFromEnv(os.Getenv); err != nil {
+		logger.Error("agent token rotation misconfigured", "reason", err.Error())
+		return errConfiguration
+	}
 	scriptConfig.WindowsSetupFile = os.Getenv("WINDOWS_SETUP_FILE")
 	scriptConfig.WindowsSetupSHA256 = os.Getenv("WINDOWS_SETUP_SHA256")
 	scriptConfig.AgentAPIURL = os.Getenv("AGENT_API_URL")
