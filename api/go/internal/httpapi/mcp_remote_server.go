@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -680,7 +682,13 @@ func (s *Server) mcpBridgeAuthenticate(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.ErrUnauthorized
 	}
-	if !mcpRoleAllows(p, mcpRemoteReadOnly[c.Params("tool")]) {
+	// Same gates as the MCP endpoint: role, execution gate, write user list and
+	// the operator's write tool list. The phone approval already ran in the MCP
+	// process before it forwarded the call.
+	tool := c.Params("tool")
+	readOnly := mcpRemoteReadOnly[tool]
+	if !mcpRoleAllows(p, readOnly) || !mcpExecutionAllowed(p, tool, readOnly) ||
+		(!readOnly && (!mcpWriteUserAllowed(p.User.ID) || !mcpAllowedWriteTools()[tool])) {
 		return errForbidden()
 	}
 	c.Locals("principal", p)
@@ -701,6 +709,14 @@ func (s *Server) listRemoteLiveSessions(c fiber.Ctx) error {
 	return c.JSON(s.remoteLiveSessions(id, principal(c).User.ID))
 }
 
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 var remoteBridgeClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // mcpRemoteForward sends a bridge call to the remote-desktop service; ok=false keeps it in-process.
@@ -710,6 +726,10 @@ func mcpRemoteForward(ctx context.Context, key, path string, body []byte) (any, 
 		return nil, false, nil
 	}
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, true, fmt.Errorf("Remote desktop service is misconfigured")
+	} else if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+		// The forwarded MCP credential and internal token must not cross a network in clear text.
+		slog.Error("QDT_REMOTE_DESKTOP_URL uses http:// to a non-loopback host; refusing to send credentials", "host", u.Hostname())
 		return nil, true, fmt.Errorf("Remote desktop service is misconfigured")
 	}
 	timeout := 60 * time.Second

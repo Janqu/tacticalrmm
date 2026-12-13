@@ -30,6 +30,23 @@ func TestMCPWazuhInstallAndDelete(t *testing.T) {
 			t.Fatalf("%s: unexpected run request %v", plat, sent)
 		}
 	}
+	duplicate := func(method, path string, query url.Values, _ any) (any, error) {
+		switch path {
+		case "/agents/a1/":
+			return map[string]any{"plat": "linux"}, nil
+		case "/scripts/":
+			if query.Get("showHiddenScripts") != "true" {
+				t.Fatal("hidden duplicates must be listed")
+			}
+			name := mcpWazuhInstallScripts["linux"]
+			return []any{map[string]any{"id": float64(4), "name": name}, map[string]any{"id": float64(5), "name": name}}, nil
+		}
+		t.Fatal("ambiguous script must not run")
+		return nil, nil
+	}
+	if _, err := executeMCPTool("install_wazuh_agent", map[string]any{"agent_id": "a1"}, duplicate); err == nil || !strings.Contains(err.Error(), "not unique") {
+		t.Fatalf("duplicate script name accepted: %v", err)
+	}
 	if _, err := executeMCPTool("run_wazuh_command", map[string]any{"wazuh_id": "001", "op": "delete"}, func(string, string, url.Values, any) (any, error) {
 		t.Fatal("delete must not reach the API")
 		return nil, nil

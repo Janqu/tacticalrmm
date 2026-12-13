@@ -81,6 +81,7 @@ func TestMCPExecutionPermissions(t *testing.T) {
 		{"create_backup_profile", false, true}, {"update_backup_profile", false, true}, {"start_backup", false, true},
 		{"save_automation_policy", true, true}, {"save_automation_item", true, true}, {"save_alert_template", true, true},
 		{"run_automation_task", true, true}, {"run_checks", true, true}, {"update_inventory_asset", false, false},
+		{"install_wazuh_agent", false, true}, {"remove_backup_plan_member", false, true}, {"schedule_flow_run", true, true},
 		{"create_flow", true, true}, {"publish_flow", true, true}, {"set_flow_enabled", true, true},
 		{"delete_flow_draft", true, true}, {"run_flow", true, true}, {"pause_flow_run", true, true}, {"continue_flow_run", true, true},
 	} {
@@ -89,12 +90,46 @@ func TestMCPExecutionPermissions(t *testing.T) {
 				for _, scripts := range []bool{false, true} {
 					p := &accounts.Principal{Role: &accounts.Role{CanUseMCP: true, CanWriteMCP: true, CanMCPRunCommands: commands, CanMCPRunScripts: scripts}}
 					want := (!tc.commands || commands) && (!tc.scripts || scripts)
-					if got := mcpExecutionAllowed(p, tc.name); got != want {
+					if got := mcpExecutionAllowed(p, tc.name, false); got != want {
 						t.Fatalf("commands=%v scripts=%v got %v want %v", commands, scripts, got, want)
 					}
 				}
 			}
 		})
+	}
+}
+
+// Every write tool of the registry needs an explicit gate; unknown ones fail closed.
+func TestMCPEveryWriteToolHasExplicitGate(t *testing.T) {
+	var catalog []mcpToolDefinition
+	if err := json.Unmarshal(mcpCatalogJSON, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, def := range catalog {
+		names[def.Name] = true
+		if def.ReadOnly {
+			continue
+		}
+		if mcpWriteGates[def.Name] == nil {
+			t.Errorf("write tool %s has no gate in mcpWriteGates", def.Name)
+		}
+	}
+	for name := range mcpWriteGates {
+		if !names[name] {
+			t.Errorf("gate for unknown tool %s", name)
+		}
+	}
+	all := &accounts.Principal{User: accounts.User{IsSuperuser: true}}
+	if mcpExecutionAllowed(all, "made_up_write_tool", false) {
+		t.Fatal("unknown write tool allowed")
+	}
+	limited := &accounts.Principal{Role: &accounts.Role{CanUseMCP: true, CanWriteMCP: true, CanUseMesh: true, CanRemoteInput: new(bool), CanRemoteClipboard: new(bool)}}
+	for tool, want := range map[string]bool{"remote_open": true, "remote_action": false, "remote_ui_action": false,
+		"remote_clipboard_set": false, "restore_backup": false, "create_ticket": true} {
+		if got := mcpExecutionAllowed(limited, tool, false); got != want {
+			t.Errorf("%s: got %v want %v", tool, got, want)
+		}
 	}
 }
 

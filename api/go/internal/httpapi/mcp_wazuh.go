@@ -63,20 +63,26 @@ func executeMCPWazuh(name string, a map[string]any, call mcpAPICall) (any, error
 		if !ok {
 			return nil, fmt.Errorf("No Wazuh install script for platform %q", plat)
 		}
-		scripts, err := call("GET", "/scripts/", nil, nil)
+		// Hidden scripts count too: a second script with the same name must not
+		// be able to take the place of the library script.
+		scripts, err := call("GET", "/scripts/", url.Values{"showHiddenScripts": {"true"}}, nil)
 		if err != nil {
 			return nil, err
 		}
-		var scriptID any
+		var matches []any
 		for _, row := range mcpRows(scripts) {
 			if row["name"] == scriptName {
-				scriptID = row["id"]
-				break
+				matches = append(matches, row["id"])
 			}
 		}
-		if scriptID == nil {
+		switch len(matches) {
+		case 0:
 			return nil, fmt.Errorf("Script %q is missing from the script library", scriptName)
+		case 1:
+		default:
+			return nil, fmt.Errorf("Script name %q is not unique in the script library; rename the duplicates", scriptName)
 		}
+		scriptID := matches[0]
 		group, _ := a["group"].(string)
 		if group == "" {
 			group = "default"
