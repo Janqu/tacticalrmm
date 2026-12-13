@@ -214,10 +214,11 @@ func (p *Provisioner) strict(credential brokerCredential) bool {
 
 // agentPublish: <id> is the agent's own RPC subject. Publishing there let
 // anyone holding the agent token send it commands (rawcmd as SYSTEM/root),
-// so agents that check in on <id>.checkin lose it. allow_responses would let
+// so agents that check in on <id>.checkin lose it. Replies go only to the
+// server's per-agent inboxes (Client.requestBytes); allow_responses would let
 // self-published requests grant cross-agent publication rights.
 func agentPublish(id string, strict bool) []string {
-	publish := []string{id + ".checkin", id + ".terminal.*", id + ".remote.*", "_INBOX.>"}
+	publish := []string{id + ".checkin", id + ".terminal.*", id + ".remote.*", "_INBOX." + id + ".>"}
 	if strict {
 		return publish
 	}

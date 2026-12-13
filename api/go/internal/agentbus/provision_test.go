@@ -52,7 +52,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	for _, u := range users[1:] {
 		perm := u.Permissions
 		// Agents without <id>.checkin keep publishing telemetry on <id>.
-		if want := []string{u.User, u.User + ".checkin", u.User + ".terminal.*", u.User + ".remote.*", "_INBOX.>"}; !slices.Equal(perm.Publish, want) || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
+		if want := []string{u.User, u.User + ".checkin", u.User + ".terminal.*", u.User + ".remote.*", "_INBOX." + u.User + ".>"}; !slices.Equal(perm.Publish, want) || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
 			t.Fatalf("cross-agent permissions: %v", perm.Publish)
 		}
 	}
@@ -203,7 +203,7 @@ func TestAgentPublishStrict(t *testing.T) {
 	}{{"", legacy, true}, {"", current, false}, {"off", current, true}, {"all", legacy, false}} {
 		p.StrictPublish = c.mode
 		publish := agentPublish(c.cred.AgentID, p.strict(c.cred))
-		if slices.Contains(publish, c.cred.AgentID) != c.ownSubject || !slices.Contains(publish, c.cred.AgentID+".checkin") {
+		if slices.Contains(publish, c.cred.AgentID) != c.ownSubject || !slices.Contains(publish, c.cred.AgentID+".checkin") || slices.Contains(publish, "_INBOX.>") {
 			t.Fatalf("mode %q %+v: %v", c.mode, c.cred, publish)
 		}
 	}

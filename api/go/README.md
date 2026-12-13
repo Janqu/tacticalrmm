@@ -676,7 +676,7 @@ provisioner's goroutine; a failure is debug-logged and the two-second
 synchronization retries. Agents that check in on `<id>.checkin` lose publish
 rights on `<id>` (their command subject); older agents keep them until updated.
 `AGENT_BUS_STRICT_PUBLISH=all` removes them for every agent, `off` keeps them
-for all. A valid CodeSign POST answers
+for all. Agent replies go only to `_INBOX.<id>.>`. A valid CodeSign POST answers
 501: Django would force upstream code-signed builds onto QDT agents.
 
 ### Publish transport and the first scheduled job
