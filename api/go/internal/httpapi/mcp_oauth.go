@@ -71,7 +71,44 @@ func mcpOAuthRedirect(raw string) bool {
 	if err != nil || len(raw) > 2048 || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
 		return false
 	}
-	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1" || u.Hostname() == "localhost"))
+	if u.Scheme == "http" {
+		return mcpOAuthLoopback(u.Hostname())
+	}
+	if u.Scheme != "https" {
+		return false
+	}
+	allowed := mcpOAuthRedirectHosts()
+	return allowed == nil || allowed[strings.ToLower(u.Hostname())] || mcpOAuthLoopback(u.Hostname())
+}
+
+func mcpOAuthLoopback(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+// mcpOAuthRedirectHosts reads QDT_MCP_OAUTH_REDIRECT_HOSTS (comma-separated
+// host names). nil means unset: every https redirect host is accepted.
+func mcpOAuthRedirectHosts() map[string]bool {
+	raw := strings.TrimSpace(os.Getenv("QDT_MCP_OAUTH_REDIRECT_HOSTS"))
+	if raw == "" {
+		return nil
+	}
+	hosts := map[string]bool{}
+	for _, host := range strings.Split(raw, ",") {
+		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
+			hosts[host] = true
+		}
+	}
+	return hosts
+}
+
+// mcpOAuthKnownRedirect: loopback or explicitly allowed; the consent page warns otherwise.
+func mcpOAuthKnownRedirect(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host, mcpOAuthLoopback(host) || mcpOAuthRedirectHosts()[host]
 }
 func mcpOAuthPKCE(verifier, challenge string) bool {
 	if len(verifier) < 43 || len(verifier) > 128 {
@@ -169,6 +206,13 @@ func (s *Server) mcpOAuthRegister(c fiber.Ctx) error {
 	if strings.TrimSpace(input.Name) == "" {
 		input.Name = "MCP Client"
 	}
+	if mcpOAuthRedirectHosts() == nil {
+		for _, raw := range input.RedirectURIs {
+			if host, known := mcpOAuthKnownRedirect(raw); !known {
+				s.Logger.Warn("MCP OAuth client registered with an unlisted redirect host; set QDT_MCP_OAUTH_REDIRECT_HOSTS to restrict", "host", host)
+			}
+		}
+	}
 	redirects, _ := json.Marshal(input.RedirectURIs)
 	client := mcpOAuthClient{ID: mcpOAuthRandom(), Name: input.Name, RedirectURIs: redirects, CreatedAt: time.Now().UTC()}
 	if err := s.DB.WithContext(c.Context()).Create(&client).Error; err != nil {
@@ -248,7 +292,8 @@ func (s *Server) mcpOAuthConsentInfo(c fiber.Ctx) error {
 	}
 	p := principal(c)
 	write := mcpRoleAllows(p, false) && mcpWriteUserAllowed(p.User.ID)
-	return c.JSON(fiber.Map{"client_name": client.Name, "redirect_uri": grant.RedirectURI, "username": p.User.Username, "can_write": write, "can_run_commands": write && p.Can("can_mcp_run_commands"), "can_run_scripts": write && p.Can("can_mcp_run_scripts")})
+	host, known := mcpOAuthKnownRedirect(grant.RedirectURI)
+	return c.JSON(fiber.Map{"client_name": client.Name, "redirect_uri": grant.RedirectURI, "redirect_host": host, "redirect_host_known": known, "username": p.User.Username, "can_write": write, "can_run_commands": write && p.Can("can_mcp_run_commands"), "can_run_scripts": write && p.Can("can_mcp_run_scripts")})
 }
 
 func (s *Server) mcpOAuthConsent(c fiber.Ctx) error {
