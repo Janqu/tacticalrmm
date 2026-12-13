@@ -70,6 +70,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	if mcpFirewallTools[name] {
 		return executeMCPFirewall(name, a, call)
 	}
+	if mcpProxmoxTools[name] {
+		return executeMCPProxmox(name, a, call)
+	}
 	if mcpArticleMediaTools[name] {
 		return executeMCPArticleMedia(name, a, call)
 	}

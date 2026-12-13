@@ -351,6 +351,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerSoftwareWrites(app)
 	s.registerWinUpdates(app)
 	s.registerAgentPatchInventory(app)
+	s.registerAgentProxmox(app)
 	s.registerPatchTransactions(app)
 	s.registerWinUpdateCommands(app)
 	s.registerWinUpdateCallbacks(app)
@@ -434,6 +435,14 @@ func timeoutForRequest(method, path string) time.Duration {
 		return 30 * time.Second
 	}
 	parts := strings.Split(path, "/")
+	if len(parts) >= 6 && parts[0] == "" && parts[1] == "agents" && parts[3] == "proxmox" && parts[len(parts)-1] == "" {
+		if method == fiber.MethodGet && (len(parts) == 6 && parts[4] == "status" || len(parts) == 7 && parts[4] == "guests") {
+			return 70 * time.Second
+		}
+		if method == fiber.MethodPost && len(parts) == 8 && parts[4] == "guests" && parts[6] == "actions" {
+			return 190 * time.Second // proxmoxActionWait plus margin, below WriteTimeout
+		}
+	}
 	if (len(parts) < 5 || len(parts) > 7) || parts[0] != "" || parts[len(parts)-1] != "" {
 		return 30 * time.Second
 	}

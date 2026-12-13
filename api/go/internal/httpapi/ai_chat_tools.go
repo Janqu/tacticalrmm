@@ -518,6 +518,8 @@ func aiDispatch(name string, a map[string]any, call aiCall) (any, error) {
 			out[len(rows)-1-i] = row
 		}
 		return out, nil
+	case "get_proxmox_status":
+		return get("/agents/" + seg("agent_id") + "/proxmox/status/")
 	case "list_software":
 		return get("/software/" + seg("agent_id") + "/")
 	case "list_windows_updates":

@@ -1596,5 +1596,23 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_proxmox_status",
+    "description": "Live status of a Proxmox VE host: node load, storages, ZFS pools, cluster, HA, replication, subscription, updates and disk health. Non-Proxmox hosts return supported=false.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
