@@ -24,9 +24,12 @@ func (s *Server) registerDashboard(app *fiber.App, origins []string) {
 	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/core/dashinfo/", s.authenticate, s.dashboardInfo)
 	app.Get("/ws/dashinfo/", func(c fiber.Ctx) error {
 		// Authenticate before handing ownership of the connection to net/http.
-		token := strings.Clone(c.Query("access_token"))
+		token, legacy := wsCredential(c)
 		if token == "" {
 			return &accounts.AuthError{Detail: "Authentication credentials were not provided."}
+		}
+		if legacy {
+			s.logLegacyWSToken(c)
 		}
 		p, err := s.Auth.Authenticate(c.Context(), "Token "+token, "", true)
 		if err != nil {

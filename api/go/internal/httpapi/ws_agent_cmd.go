@@ -34,13 +34,17 @@ const (
 	maxStreamCmdTimer = 3600
 )
 
-// wsAuthenticate mirrors KnoxAuthMiddleware: the Knox token comes only from the
-// access_token query parameter. It authenticates before the upgrade because
-// the Fiber context is invalid once net/http owns the connection.
+// wsAuthenticate mirrors KnoxAuthMiddleware: the Knox token comes from the
+// dashboard session cookie or, deprecated, the access_token query parameter. It
+// authenticates before the upgrade because the Fiber context is invalid once
+// net/http owns the connection.
 func (s *Server) wsAuthenticate(c fiber.Ctx) error {
-	token := c.Query("access_token")
+	token, legacy := wsCredential(c)
 	if token == "" {
 		return &accounts.AuthError{Detail: "Authentication credentials were not provided."}
+	}
+	if legacy {
+		s.logLegacyWSToken(c)
 	}
 	p, err := s.Auth.Authenticate(c.Context(), "Token "+token, "", true)
 	if err != nil {
@@ -150,7 +154,7 @@ type cmdSession struct {
 }
 
 func (s *Server) agentSessionValidator(c fiber.Ctx, id, permission string) func(context.Context) error {
-	token := strings.Clone(c.Query("access_token"))
+	token, _ := wsCredential(c)
 	return func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
