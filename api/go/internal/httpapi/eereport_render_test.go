@@ -260,3 +260,21 @@ func TestEEDSLScopeAlertsAndAuditLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestEERenderTemplateEscapesData(t *testing.T) {
+	out, err := eeRenderTemplate(`<style>{{ css }}</style><p>{{ host }}</p>{% for row in rows %}<td>{{ row.name }}</td>{% endfor %}{{ trusted|safe }}`, map[string]any{
+		"css":     `a > b { content: "x"; }`,
+		"host":    `<img src=x onerror=alert(1)>`,
+		"rows":    []any{map[string]any{"name": `"><script>alert(2)</script>`}},
+		"trusted": `<b>ok</b>`,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "<img") || strings.Contains(out, "<script>") {
+		t.Fatalf("data not escaped: %s", out)
+	}
+	if !strings.Contains(out, "&lt;img src=x onerror=alert(1)&gt;") || !strings.Contains(out, `<style>a > b { content: "x"; }</style>`) || !strings.Contains(out, "<b>ok</b>") {
+		t.Fatalf("unexpected output: %s", out)
+	}
+}
