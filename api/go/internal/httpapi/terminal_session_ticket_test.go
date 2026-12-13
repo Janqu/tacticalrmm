@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
@@ -293,5 +294,45 @@ func TestTerminalTicketPendingLimits(t *testing.T) {
 	}
 	if _, ok := s.newRemoteSessionTicket("agent-y", "host", 1, "alice", "d", now); !ok {
 		t.Fatal("terminal tickets count against the desktop limit")
+	}
+}
+
+// Ohne Ticket meldet sich das Terminal wie cmd/dashinfo über das Sitzungscookie an; die
+// Herkunftsprüfung gilt auch dafür. Rechte und Einwilligung prüft agentTerminalWS danach.
+func TestTerminalWSAcceptsDashboardCookiePostgres(t *testing.T) {
+	db := accountSecurityDB(t)
+	s := securityServer(db)
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Use(s.dashboardCookieMiddleware)
+	app.Get("/ws/agent/:agent_id/terminal/:session_id/", s.terminalWSAuthenticate([]string{wsTestOrigin}), func(c fiber.Ctx) error {
+		return c.SendString(principal(c).User.Username)
+	})
+	token := securitySession(t, db, 2, false)
+	call := func(origin string, cookie string) (int, string) {
+		t.Helper()
+		req := httptestRequest("/ws/agent/" + wsTestAgent + "/terminal/" + uuid.NewString() + "/")
+		req.Header.Set("Origin", origin)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: dashboardCookie, Value: cookie})
+		}
+		res, err := app.Test(req, fiber.TestConfig{Timeout: 15 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	if status, body := call(wsTestOrigin, token); status != 200 || body != "admin" {
+		t.Fatalf("cookie without ticket: %d %s", status, body)
+	}
+	if status, _ := call("https://evil.example", token); status != 403 {
+		t.Fatalf("cookie from a foreign origin: %d", status)
+	}
+	if status, _ := call(wsTestOrigin, ""); status != 401 {
+		t.Fatalf("neither ticket nor cookie: %d", status)
+	}
+	if status, _ := call(wsTestOrigin, strings.Repeat("0", 64)); status != 401 {
+		t.Fatalf("unknown cookie token: %d", status)
 	}
 }

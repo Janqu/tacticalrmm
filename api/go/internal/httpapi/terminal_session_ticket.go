@@ -40,9 +40,9 @@ func (s *Server) startTerminalSession(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"session_id": ticket.ID, "expires_at": ticket.ExpiresAt.UTC().Format(time.RFC3339)})
 }
 
-// terminalWSAuthenticate löst das Ticket aus dem Pfad ein. access_token bleibt als
-// Übergang erhalten, bis alle ausgelieferten Oberflächen das Ticket holen; der alte Weg
-// prüft dieselben Rechte und dieselbe Einwilligung, legt aber das Benutzer-Token in die URL.
+// terminalWSAuthenticate löst das Ticket aus dem Pfad ein. Ohne gültiges Ticket gilt das
+// Sitzungscookie. access_token bleibt als Übergang erhalten, bis alle ausgelieferten
+// Oberflächen das Ticket holen; diese Wege prüfen dieselben Rechte und dieselbe Einwilligung.
 func (s *Server) terminalWSAuthenticate(origins []string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if c.Query("access_token") != "" {
@@ -57,6 +57,12 @@ func (s *Server) terminalWSAuthenticate(origins []string) fiber.Handler {
 		}
 		ticket, ok := s.claimRemoteSessionTicketKind(c.Params("session_id"), id, remoteSessionKindTerminal, time.Now())
 		if !ok {
+			// Ohne Ticket gilt das Sitzungscookie (von der Middleware als Authorization gesetzt),
+			// wie bei cmd und dashinfo: Herkunft oben geprüft, Terminalrecht, Agentrecht und
+			// Einwilligung prüft agentTerminalWS. So greift der Rückfall des Dashboards.
+			if requestKnoxToken(c) != "" {
+				return s.wsAuthenticate(c)
+			}
 			return &accounts.AuthError{Detail: "Authentication credentials were not provided."}
 		}
 		p, err := s.terminalTicketPrincipal(c.Context(), ticket, time.Now())
