@@ -299,6 +299,17 @@ func aiScrub(value any) any {
 	return value
 }
 
+// Tool results go to the external LLM only after the audit log's secret scrub.
+func aiConfirmedToolMessage(name string, outcome map[string]any) aiMessage {
+	result, _ := json.Marshal(aiScrub(outcome))
+	return aiMessage{"user", fmt.Sprintf("Tool '%s' executed. Result: %s", name, result)}
+}
+
+func aiToolResultsMessage(executed []map[string]any) aiMessage {
+	results, _ := json.MarshalIndent(aiScrub(executed), "", "  ")
+	return aiMessage{"user", "Tool results:\n" + string(results)}
+}
+
 func aiMask(value string) string {
 	r := []rune(value)
 	if len(r) <= 4 {
@@ -502,8 +513,7 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 			return err
 		}
 		executed = append(executed, map[string]any{"name": name, "arguments": arguments, "outcome": outcome})
-		result, _ := json.Marshal(outcome)
-		final, err := followUp(aiMessage{"user", fmt.Sprintf("Tool '%s' executed. Result: %s", name, result)})
+		final, err := followUp(aiConfirmedToolMessage(name, outcome))
 		if err != nil {
 			return c.Status(400).JSON(err.Error())
 		}
@@ -531,8 +541,7 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 		}
 		return respond(aiStripToolCalls(content), executed, pending)
 	}
-	results, _ := json.MarshalIndent(executed, "", "  ")
-	final, err := followUp(aiMessage{"user", "Tool results:\n" + string(results)})
+	final, err := followUp(aiToolResultsMessage(executed))
 	if err != nil {
 		return c.Status(400).JSON(err.Error())
 	}

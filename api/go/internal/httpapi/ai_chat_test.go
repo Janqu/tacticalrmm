@@ -209,3 +209,13 @@ func TestAIChatRoleAllowed(t *testing.T) {
 		t.Fatal("chat must be bound to the configured role")
 	}
 }
+
+// Tool results reach the external LLM only after the secret scrub.
+func TestAIToolResultsAreScrubbedForLLM(t *testing.T) {
+	outcome := map[string]any{"result": map[string]any{"community": "supersecret", "items": []any{map[string]any{"api_key": "abcdef1234"}}, "name": "plain"}}
+	for _, message := range []aiMessage{aiConfirmedToolMessage("get_snmp_device", outcome), aiToolResultsMessage([]map[string]any{{"name": "get_snmp_device", "arguments": map[string]any{}, "outcome": outcome}})} {
+		if strings.Contains(message.Content, "supersecret") || strings.Contains(message.Content, "abcdef1234") || !strings.Contains(message.Content, "plain") || !strings.Contains(message.Content, "1234") {
+			t.Fatalf("unscrubbed tool result: %s", message.Content)
+		}
+	}
+}

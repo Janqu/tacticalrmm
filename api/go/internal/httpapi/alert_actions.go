@@ -119,7 +119,8 @@ func (s *Server) claimAlertAction(ctx context.Context) (*alertActionClaim, error
 				return err
 			}
 			for _, field := range []string{"pattern", "rest_body", "rest_headers"} {
-				c.REST[field], err = expandAlertActionText(checkResultText(c.REST[field]), resolve)
+				template := checkResultText(c.REST[field])
+				c.REST[field], err = expandAlertActionText(template, resolve, alertActionEncoder(field, template))
 				if err != nil {
 					return cancel("failed", "REST action template could not be resolved.")
 				}

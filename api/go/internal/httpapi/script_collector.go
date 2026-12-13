@@ -114,12 +114,31 @@ func saveScriptCollector(tx *gorm.DB, agentPK int64, before scriptCollector, val
 	if len(ids) > 1 {
 		return fiber.NewError(409, "Multiple values exist for this custom field.")
 	}
+	// Collector output is agent-controlled; a multiple-choice field only takes
+	// its configured options. Empty output clears the selection.
+	items := []string{}
+	if value != "" {
+		items = strings.Split(value, ",")
+	}
+	if current.Type == "multiple" {
+		field, err := loadCustomField(tx, current.FieldID, false)
+		if err != nil {
+			return err
+		}
+		pointers := make([]*string, len(items))
+		for i := range items {
+			pointers[i] = &items[i]
+		}
+		if !multipleValuesAllowed(field, pointers) {
+			return validationError{"custom_field": {"Collector value is not one of the field's options."}}
+		}
+	}
 	column, expression, args := "string_value", "?", []any{value}
 	if current.Type == "checkbox" {
 		column, args = "bool_value", []any{value != ""}
 	}
 	if current.Type == "multiple" {
-		encoded, err := json.Marshal(strings.Split(value, ","))
+		encoded, err := json.Marshal(items)
 		if err != nil {
 			return err
 		}
@@ -138,7 +157,7 @@ func saveScriptCollector(tx *gorm.DB, agentPK int64, before scriptCollector, val
 	case "checkbox":
 		boolValue = value != ""
 	case "multiple":
-		encoded, _ := json.Marshal(strings.Split(value, ","))
+		encoded, _ := json.Marshal(items)
 		multiple = string(encoded)
 	default:
 		stringValue = value

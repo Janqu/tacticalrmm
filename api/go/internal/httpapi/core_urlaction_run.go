@@ -48,6 +48,15 @@ func urlActionDialControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// publicHTTPClient only reaches public addresses. The check runs per dial, so
+// redirects and DNS rebinding cannot reach loopback, link-local or RFC1918.
+func publicHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // a proxy would dial the target on our behalf, past the address check
+	transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: urlActionDialControl}).DialContext
+	return &http.Client{Transport: transport}
+}
+
 func (s *Server) registerURLActionRun(app *fiber.App) {
 	app.Patch("/core/urlaction/run/", s.authenticate, require("can_run_urlactions"), s.runURLAction)
 	app.Post("/core/urlaction/run/test/", s.authenticate, require("can_run_urlactions"), s.runTestURLAction)
@@ -411,10 +420,7 @@ func (s *Server) sendURLActionTest(ctx context.Context, db *gorm.DB, rawURL, raw
 	}
 	var sent any // response.request.body: None for get/delete
 	var reader io.Reader
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil // a proxy would dial the target on our behalf, past the address check
-	transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: urlActionDialControl}).DialContext
-	client := &http.Client{Transport: transport}
+	client := publicHTTPClient()
 	if method != "get" && method != "delete" {
 		sent, reader = payload, strings.NewReader(payload)
 		client.Timeout = 8 * time.Second

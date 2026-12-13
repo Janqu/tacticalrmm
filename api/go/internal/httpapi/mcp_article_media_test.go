@@ -92,3 +92,23 @@ func TestMCPVideoPartTransport(t *testing.T) {
 		t.Fatalf("status=%d body=%.300s", out.Code, out.Body.String())
 	}
 }
+
+// The review summary shortens SVGs; the approval must still bind the full call.
+func TestMCPApprovalBindsFullArguments(t *testing.T) {
+	prefix := strings.Repeat("<g/>", 1000)
+	first := map[string]any{"article_id": float64(1), "svg": prefix + strings.Repeat("a", 500)}
+	second := map[string]any{"article_id": float64(1), "svg": prefix + strings.Repeat("b", 500)}
+	shown, _ := json.Marshal(mcpReviewArgs(first))
+	other, _ := json.Marshal(mcpReviewArgs(second))
+	if !strings.HasPrefix(string(shown), string(other)[:4000]) {
+		t.Fatal("fixture must share the displayed prefix")
+	}
+	a, errA := mcpApprovalID("grant", "add_article_svg", first)
+	b, errB := mcpApprovalID("grant", "add_article_svg", second)
+	if errA != nil || errB != nil || a == b || len(a) != 64 {
+		t.Fatalf("approval IDs collide or are short: %s %s", a, b)
+	}
+	if again, _ := mcpApprovalID("grant", "add_article_svg", map[string]any{"svg": first["svg"], "article_id": float64(1)}); again != a {
+		t.Fatal("approval ID depends on key order")
+	}
+}

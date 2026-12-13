@@ -45,6 +45,10 @@ func formatScriptValue(value any, shell string, quotes bool) (string, error) {
 		return "0", nil
 	case []string:
 		text := strings.Trim(strings.Join(value, ","), ",")
+		if shell == "powershell" {
+			// Same escaping as the string branch: a list item must not close the quote.
+			text = powershellQuotes.Replace(text)
+		}
 		if quotes {
 			text = "'" + text + "'"
 		}

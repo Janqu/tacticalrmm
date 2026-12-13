@@ -324,6 +324,27 @@ func TestAgentEditPostgres(t *testing.T) {
 	if f.count("agents_agentcustomfield", "agent_id=21 AND string_value='Bob'") != 1 || f.count("agents_agentcustomfield", "true") != 1 {
 		t.Fatal("custom field not updated in place")
 	}
+	// Multiple-choice values reach script command lines: only configured options are stored.
+	f.exec(`INSERT INTO core_customfield (id, "order", model, type, name, options, required, default_value_bool, hide_in_ui, hide_in_summary) VALUES (4, 0, 'agent', 'multiple', 'Days', '{Montag,Dienstag}', false, false, false, false)`)
+	f.call("PUT", path, "scoped-key", `{"custom_fields":[{"field":4,"multiple_value":["Montag","x'; Remove-Item C:\\ -Recurse; '"]}]}`, 400)
+	f.call("PUT", path, "scoped-key", `{"custom_fields":[{"field":4,"multiple_value":[null]}]}`, 400)
+	if f.count("agents_agentcustomfield", "field_id=4") != 0 {
+		t.Fatal("value outside the field's options stored")
+	}
+	f.call("PUT", path, "scoped-key", `{"custom_fields":[{"field":4,"multiple_value":["Dienstag","Montag"]}]}`, 200)
+	if f.count("agents_agentcustomfield", "agent_id=21 AND field_id=4 AND multiple_value='{Dienstag,Montag}'") != 1 {
+		t.Fatal("valid multiple-choice value not stored")
+	}
+	collector, err := loadScriptCollector(f.tx, 21, 4, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScriptCollector(f.tx, 21, collector, "Montag,x'; calc; '"); err == nil {
+		t.Fatal("collector stored a value outside the field's options")
+	}
+	if err := saveScriptCollector(f.tx, 21, collector, "Montag"); err != nil || f.count("agents_agentcustomfield", "agent_id=21 AND field_id=4 AND multiple_value='{Montag}'") != 1 {
+		t.Fatal("collector option not stored", err)
+	}
 
 	// Tags: trimmed, case-insensitively unique, stored as text[].
 	f.call("PUT", path, "scoped-key", `{"tags":"server"}`, 400)

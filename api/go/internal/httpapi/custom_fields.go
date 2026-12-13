@@ -381,3 +381,23 @@ func (s *Server) registerCustomFields(app *fiber.App) {
 	app.Put(detail, s.authenticate, require("can_manage_customfields"), s.updateCustomField)
 	app.Delete(detail, s.authenticate, require("can_manage_customfields"), s.deleteCustomField)
 }
+
+// multipleValuesAllowed reports whether every item is one of a multiple-choice
+// field's options. Script expansion inserts these items into shell command
+// lines, so values outside the configured choices are never stored.
+func multipleValuesAllowed(field cfRecord, items []*string) bool {
+	var options []string
+	if len(field.Options) > 0 && string(field.Options) != "null" && json.Unmarshal(field.Options, &options) != nil {
+		return false
+	}
+	allowed := make(map[string]bool, len(options))
+	for _, option := range options {
+		allowed[option] = true
+	}
+	for _, item := range items {
+		if item == nil || !allowed[*item] {
+			return false
+		}
+	}
+	return true
+}

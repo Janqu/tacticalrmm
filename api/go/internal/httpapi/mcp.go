@@ -224,7 +224,7 @@ func newMCPHandler(api http.Handler, authorize func(context.Context, string, str
 					if definition.Name == "schedule_flow_run" {
 						break
 					}
-					if err := check(context.WithValue(ctx, mcpOriginKey{}, req.Extra.Header.Get(mcpOriginHeader)), mcpCredential(req.Extra.Header), definition.Name, mcpReviewArgs(args)); err != nil {
+					if err := check(context.WithValue(ctx, mcpOriginKey{}, req.Extra.Header.Get(mcpOriginHeader)), mcpCredential(req.Extra.Header), definition.Name, args); err != nil {
 						return mcpFailure(err.Error()), nil
 					}
 				}

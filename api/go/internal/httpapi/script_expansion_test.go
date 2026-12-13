@@ -173,3 +173,54 @@ func decodeScriptFixture(decoder *json.Decoder) (any, error) {
 		return token, nil
 	}
 }
+
+// Multiple-choice custom fields resolve to lists; each item is escaped like a string.
+func TestScriptExpansionListValuesCannotBreakOut(t *testing.T) {
+	list := func(v any) ScriptValueResolver { return func(string) (any, error) { return v, nil } }
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"ascii quote", []string{"ok", `x'; Remove-Item C:\ -Recurse; '`}, `'ok,x''; Remove-Item C:\ -Recurse; '''`},
+		{"curly quotes", []any{"x\u2019; calc; \u2018", "\u201a\u201b"}, "'x\u2019\u2019; calc; \u2018\u2018,\u201a\u201a\u201b\u201b'"},
+		{"plain", []any{"a", "b"}, "'a,b'"},
+	} {
+		args, err := expandScriptArgs([]string{"{{agent.f}}"}, "powershell", list(tc.value))
+		if err != nil || args[0] != tc.want {
+			t.Fatalf("%s: %q %v", tc.name, args, err)
+		}
+	}
+	for _, item := range []string{"a&calc", "a|b", "a^b", "a<b", "a>f", "%PATH%", "!x!", `a"b`, "a\r\nb"} {
+		for _, value := range []any{[]string{"ok", item}, []any{item}} {
+			if _, err := expandScriptArgs([]string{"{{agent.f}}"}, "cmd", list(value)); !errors.Is(err, ErrUnsupportedScriptExpansion) {
+				t.Fatalf("cmd metacharacters accepted in list %q", value)
+			}
+		}
+	}
+	if args, err := expandScriptArgs([]string{"{{agent.f}}"}, "cmd", list([]any{"a", "b"})); err != nil || args[0] != "a,b" {
+		t.Fatalf("plain cmd list: %q %v", args, err)
+	}
+}
+
+func TestMultipleValuesAllowed(t *testing.T) {
+	field := cfRecord{Type: "multiple", Options: json.RawMessage(`["Montag","Dienstag"]`)}
+	text := func(v string) *string { return &v }
+	for _, tc := range []struct {
+		items []*string
+		ok    bool
+	}{
+		{nil, true},
+		{[]*string{text("Montag"), text("Dienstag")}, true},
+		{[]*string{text("Montag"), text(`x'; Remove-Item C:\ -Recurse; '`)}, false},
+		{[]*string{text("")}, false},
+		{[]*string{nil}, false},
+	} {
+		if multipleValuesAllowed(field, tc.items) != tc.ok {
+			t.Fatalf("items %v: want %v", tc.items, tc.ok)
+		}
+	}
+	if multipleValuesAllowed(cfRecord{Type: "multiple", Options: json.RawMessage(`null`)}, []*string{text("a")}) {
+		t.Fatal("field without options accepted a value")
+	}
+}

@@ -141,6 +141,16 @@ redis.call('ZADD', KEYS[2], expires, ARGV[1])
 redis.call('EXPIRE', KEYS[2], 185)
 return 'pending:' .. ARGV[5]`)
 
+// mcpApprovalID hashes the complete arguments (json.Marshal sorts map keys), so
+// two calls that share the shortened review summary never share an approval.
+func mcpApprovalID(grant, tool string, args map[string]any) (string, error) {
+	canonical, err := json.Marshal(args)
+	if err != nil {
+		return "", err
+	}
+	return mcpOAuthHash(grant + "\x00" + tool + "\x00" + string(canonical)), nil
+}
+
 func (g *mcpPhoneGate) checkTool(ctx context.Context, credential, tool string, args map[string]any) error {
 	if g.page == "" || g.server.Login.Redis == nil {
 		return errors.New("Phone approval is unavailable")
@@ -149,7 +159,8 @@ func (g *mcpPhoneGate) checkTool(ctx context.Context, credential, tool string, a
 	if err != nil || !mcpRoleAllows(p, true) || p.User.ID != g.owner {
 		return errors.New("Phone approval requires the authorized owner's OAuth connection")
 	}
-	payload, err := json.Marshal(args)
+	// The phone shows shortened file contents; the approval binds the full call.
+	payload, err := json.Marshal(mcpReviewArgs(args))
 	if err != nil || len(payload) > 32768 {
 		return errors.New("Tool arguments exceed the phone review limit")
 	}
@@ -172,7 +183,10 @@ func (g *mcpPhoneGate) checkTool(ctx context.Context, credential, tool string, a
 	if err != nil {
 		return errors.New("Phone approval context unavailable")
 	}
-	id := mcpOAuthHash(grant.ID + "\x00" + tool + "\x00" + string(payload))
+	id, err := mcpApprovalID(grant.ID, tool, args)
+	if err != nil {
+		return errors.New("Tool arguments exceed the phone review limit")
+	}
 	prefix := g.prefix()
 	keys := []string{prefix + "device", prefix + "requests", prefix + "request:" + id, prefix + "public-key", prefix + "trust"}
 	fresh := mcpOAuthRandom()

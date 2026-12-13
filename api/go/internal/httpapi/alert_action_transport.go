@@ -17,7 +17,37 @@ import (
 
 var alertActionMarker = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}`)
 
-func expandAlertActionText(text string, resolve ScriptValueResolver) (string, error) {
+// Agent-controlled values (hostname, logged-in user, ...) must not change the
+// structure of the request: each encoder confines a value to its position.
+var alertActionEncoders = map[string]func(string) string{
+	// Percent-encodes every reserved character, valid in path and query alike.
+	"pattern": func(value string) string { return strings.ReplaceAll(url.QueryEscape(value), "+", "%20") },
+	// rest_headers is a JSON object; header values never carry CR/LF.
+	"rest_headers": func(value string) string {
+		return alertJSONEscape(strings.NewReplacer("\r", "", "\n", "").Replace(value))
+	},
+}
+
+// alertJSONEscape escapes value for use inside a JSON string literal.
+func alertJSONEscape(value string) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded[1 : len(encoded)-1])
+}
+
+// alertActionEncoder returns the substitution encoder for a REST action field.
+// A JSON body (object or array) gets JSON-escaped values; any other body is sent
+// as one JSON string, where a value cannot add fields.
+func alertActionEncoder(field, template string) func(string) string {
+	if field == "rest_body" {
+		if trimmed := strings.TrimSpace(template); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			return alertJSONEscape
+		}
+		return nil
+	}
+	return alertActionEncoders[field]
+}
+
+func expandAlertActionText(text string, resolve ScriptValueResolver, encode func(string) string) (string, error) {
 	var failure error
 	result := alertActionMarker.ReplaceAllStringFunc(text, func(marker string) string {
 		expression := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(marker, "{{"), "}}"))
@@ -25,6 +55,9 @@ func expandAlertActionText(text string, resolve ScriptValueResolver) (string, er
 		if err != nil {
 			failure = err
 			return marker
+		}
+		if encode != nil {
+			return encode(checkResultText(value))
 		}
 		return checkResultText(value)
 	})
@@ -70,7 +103,8 @@ func runAlertREST(ctx context.Context, action map[string]any) (taskRunnerOutput,
 		req.Header.Set(name, value)
 	}
 	// Redirects must not forward administrator-configured credentials to a new URL.
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := publicHTTPClient()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	start := time.Now()
 	response, err := client.Do(req)
 	if err != nil {

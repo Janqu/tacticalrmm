@@ -423,6 +423,19 @@ func parseCustomValues(tx *gorm.DB, input map[string]json.RawMessage) ([]customV
 				v.multiple, v.multiSet = arr, true
 			}
 		}
+		if v.field != 0 && v.multiple != nil && problems["multiple_value"] == nil {
+			field, err := loadCustomField(tx, v.field, false)
+			if err != nil {
+				return nil, err
+			}
+			var items []*string
+			if err := json.Unmarshal([]byte(*v.multiple), &items); err != nil {
+				return nil, err
+			}
+			if field.Type == "multiple" && !multipleValuesAllowed(field, items) {
+				problems["multiple_value"] = []string{"Each value must be one of the field's options."}
+			}
+		}
 		if len(problems) > 0 {
 			return nil, problems
 		}
