@@ -35,7 +35,7 @@ const (
 	firewallOutputMax      = 64 << 10
 	firewallStatusTimeout  = 60 * time.Second
 	firewallConfigTimeout  = 60 * time.Second
-	firewallActionTimeout  = 600 * time.Second
+	firewallActionTimeout  = 185 * time.Second // below the 200 s server WriteTimeout; the agent starts firmware updates and returns
 	firewallNotSupported   = "This agent is not an OPNsense firewall."
 	firewallInvalidReply   = "Invalid firewall reply from agent."
 	firewallListLimit      = 1000

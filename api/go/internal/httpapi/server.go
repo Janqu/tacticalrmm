@@ -470,7 +470,7 @@ func timeoutForRequest(method, path string) time.Duration {
 			method == fiber.MethodPost && len(parts) == 7 && parts[4] == "configs" && parts[5] == "capture":
 			return 70 * time.Second
 		case method == fiber.MethodPost && len(parts) == 6 && parts[4] == "actions":
-			return 610 * time.Second // firmware update waits up to 600 s for the agent
+			return 190 * time.Second // the 200 s server WriteTimeout caps any synchronous wait
 		}
 	}
 	if method == fiber.MethodGet && parts[1] == "agents" {
