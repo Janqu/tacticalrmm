@@ -92,7 +92,7 @@ func TestReleaseBuildIncludesIdenticalWindowsClients(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(release, "manifest.json"))), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != "2.11.1-qdt11" || len(manifest.Artifacts) != 8 {
+	if manifest.Version != "2.11.1-qdt11" || len(manifest.Artifacts) != 10 {
 		t.Fatalf("incomplete release: %+v", manifest)
 	}
 	updates := 0
@@ -111,11 +111,16 @@ func TestReleaseBuildIncludesIdenticalWindowsClients(t *testing.T) {
 			}
 		}
 	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if !strings.Contains(readFile(t, filepath.Join(release, "manifest.json")), `"qdt-rmm-agent-freebsd-`+arch+`"`) {
+			t.Fatalf("freebsd/%s agent missing from release manifest", arch)
+		}
+	}
 	if updates != 2 {
 		t.Fatal("both Windows architectures need update packages")
 	}
 	calls := readFile(t, filepath.Join(dir, "calls"))
-	if strings.Count(calls, "-X main.version=2.11.1-qdt11") != 6 {
+	if strings.Count(calls, "-X main.version=2.11.1-qdt11") != 8 {
 		t.Fatal("release version not embedded in every client")
 	}
 	inno := readFile(t, filepath.Join(dir, "inno-calls"))
@@ -222,5 +227,10 @@ func TestReleaseBundlesSignedSNMPProbeIntoWindowsSetup(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, filepath.Join(output, "2.11.1-qdt11", "manifest.json")), `"qdt-snmp-probe-windows-386.exe"`) {
 		t.Fatal("probe missing from release manifest")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if !strings.Contains(readFile(t, filepath.Join(output, "2.11.1-qdt11", "manifest.json")), `"qdt-snmp-probe-freebsd-`+arch+`"`) {
+			t.Fatalf("freebsd/%s probe missing from release manifest", arch)
+		}
 	}
 }

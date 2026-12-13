@@ -21,6 +21,7 @@ import (
 var targets = [][2]string{
 	{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"},
 	{"windows", "386"}, {"darwin", "amd64"}, {"darwin", "arm64"},
+	{"freebsd", "amd64"}, {"freebsd", "arm64"},
 }
 
 type signingConfig struct {

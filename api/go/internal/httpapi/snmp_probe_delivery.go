@@ -47,10 +47,10 @@ var errSNMPProbeTarget = fiber.NewError(400, "Unsupported platform or architectu
 
 // Only fixed names are ever joined to the artifact directory.
 func snmpProbeFileName(platform, arch string) (string, error) {
-	if platform != "windows" && platform != "linux" && platform != "darwin" {
+	if platform != "windows" && platform != "linux" && platform != "darwin" && platform != "freebsd" {
 		return "", errSNMPProbeTarget
 	}
-	if arch != "amd64" && arch != "arm64" && arch != "386" {
+	if arch != "amd64" && arch != "arm64" && (arch != "386" || platform == "freebsd") {
 		return "", errSNMPProbeTarget
 	}
 	name := "qdt-snmp-probe-" + platform + "-" + arch
