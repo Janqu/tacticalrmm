@@ -20,7 +20,14 @@ type aiNativeChat interface {
 // aiOpenAITools drives OpenAI chat completions with the native tools field,
 // using the key and model from Global Settings (QDT_OPENAI_CHAT_MODEL overrides
 // the model). Same loop and hand-back rules as Claude.
-type aiOpenAITools struct{ url, token, model string }
+type aiOpenAITools struct {
+	url, token, model string
+	// noReasoning is set once a model refuses tools together with its default
+	// reasoning effort on /chat/completions (gpt-6.x); later rounds send
+	// reasoning_effort "none" right away.
+	// ponytail: tools without reasoning; move to /v1/responses to keep both.
+	noReasoning bool
+}
 
 func newAIOpenAITools(core map[string]any) *aiOpenAITools {
 	if core["ai_provider"] == "hetzner" { // never send Hetzner chats to OpenAI; use the plain Hetzner path
@@ -34,7 +41,7 @@ func newAIOpenAITools(core map[string]any) *aiOpenAITools {
 	if env := strings.TrimSpace(os.Getenv("QDT_OPENAI_CHAT_MODEL")); env != "" {
 		model = env
 	}
-	return &aiOpenAITools{aiProviderURLs["openai"], token, model}
+	return &aiOpenAITools{url: aiProviderURLs["openai"], token: token, model: model}
 }
 
 var aiOpenAIToolDefs = func() []map[string]any {
@@ -60,7 +67,11 @@ type aiOpenAIToolCall struct {
 }
 
 func (o *aiOpenAITools) post(ctx context.Context, messages []map[string]any) (string, string, []aiOpenAIToolCall, error) {
-	raw, err := json.Marshal(map[string]any{"model": o.model, "messages": messages, "tools": aiOpenAIToolDefs})
+	payload := map[string]any{"model": o.model, "messages": messages, "tools": aiOpenAIToolDefs}
+	if o.noReasoning {
+		payload["reasoning_effort"] = "none"
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -88,6 +99,10 @@ func (o *aiOpenAITools) post(ctx context.Context, messages []map[string]any) (st
 		message := strings.ReplaceAll(failure.Error.Message, o.token, "[redacted]")
 		if r := []rune(message); len(r) > 300 {
 			message = string(r[:300])
+		}
+		if resp.StatusCode == http.StatusBadRequest && !o.noReasoning && aiNeedsNoReasoning(failure.Error.Message) {
+			o.noReasoning = true
+			return o.post(ctx, messages)
 		}
 		return "", "", nil, fmt.Errorf("LLM API error: HTTP %d %s", resp.StatusCode, message)
 	}
@@ -150,4 +165,10 @@ func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, run 
 			history = append(history, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": string(raw)})
 		}
 	}
+}
+
+// aiNeedsNoReasoning recognises OpenAI's refusal of function tools combined
+// with a reasoning effort on /chat/completions.
+func aiNeedsNoReasoning(message string) bool {
+	return strings.Contains(message, "reasoning_effort") && strings.Contains(message, "'none'")
 }

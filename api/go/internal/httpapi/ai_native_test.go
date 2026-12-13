@@ -43,7 +43,7 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 
 	openaiServer, openaiBodies := fake(openaiReplies, `"role":"tool"`)
 	defer openaiServer.Close()
-	openai := &aiOpenAITools{openaiServer.URL, "test-key", "m"}
+	openai := &aiOpenAITools{url: openaiServer.URL, token: "test-key", model: "m"}
 
 	for name, tc := range map[string]struct {
 		provider aiNativeChat
