@@ -230,7 +230,7 @@ func (s *Server) agentInstallerArtifacts(c fiber.Ctx) error {
 		return fiber.NewError(503, "Published agent manifest could not be verified.")
 	}
 	artifacts := []fiber.Map{}
-	for _, platform := range []string{"windows", "linux", "darwin"} {
+	for _, platform := range []string{"windows", "linux", "darwin", "freebsd"} {
 		for _, arch := range []string{"amd64", "386", "arm64"} {
 			name, err := publishedAgentArtifact(hashes, s.LatestAgentVersion, platform, arch, true)
 			if err == nil {
