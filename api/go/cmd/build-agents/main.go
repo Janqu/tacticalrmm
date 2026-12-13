@@ -534,20 +534,15 @@ func buildRelease(source, output, snmp, compiler, extractor string, config build
 			return err
 		}
 		manifest.Artifacts = append(manifest.Artifacts, client)
-		if platform == "windows" {
-			update, err := buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor, client, config)
-			if err != nil {
-				return err
-			}
-			manifest.Artifacts = append(manifest.Artifacts, update)
-		}
+		// The probe is built first so the Windows setup can bundle it.
+		probeFile := ""
 		if snmp != "" {
 			if err := buildSNMPProbe(snmp, stage, platform, arch); err != nil {
 				return err
 			}
-			name = snmpProbeArtifactName(platform, arch)
+			probeFile = snmpProbeArtifactName(platform, arch)
 			if platform == "windows" {
-				file := filepath.Join(stage, name)
+				file := filepath.Join(stage, probeFile)
 				if err := signWindowsArtifact(file, file+".signed", config.signing); err != nil {
 					return err
 				}
@@ -555,11 +550,18 @@ func buildRelease(source, output, snmp, compiler, extractor string, config build
 					return err
 				}
 			}
-			probe, err := add(name)
+			probe, err := add(probeFile)
 			if err != nil {
 				return err
 			}
 			manifest.Artifacts = append(manifest.Artifacts, probe)
+		}
+		if platform == "windows" {
+			update, err := buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor, client, probeFile, config)
+			if err != nil {
+				return err
+			}
+			manifest.Artifacts = append(manifest.Artifacts, update)
 		}
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
@@ -582,7 +584,7 @@ func buildRelease(source, output, snmp, compiler, extractor string, config build
 	return nil
 }
 
-func buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor string, client releaseArtifact, config buildConfig) (releaseArtifact, error) {
+func buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor string, client releaseArtifact, probeFile string, config buildConfig) (releaseArtifact, error) {
 	var result releaseArtifact
 	work, err := os.MkdirTemp(filepath.Dir(stage), ".inno-*")
 	if err != nil {
@@ -594,6 +596,10 @@ func buildWindowsUpdate(source, stage, arch, numericVersion, compiler, extractor
 		"/DAgentArch=" + arch, "/DVersionInfoVersion=" + numericVersion, "/DOutputDir=" + work, "/DOutputBaseFilename=" + base}
 	if hasSupportUI(source) {
 		args = append(args, "/DBundledSupportUI=1")
+	}
+	// setup.iss (agent repository) installs the probe into {app} when defined.
+	if probeFile != "" {
+		args = append(args, "/DSNMPProbeSource="+filepath.Join(stage, probeFile))
 	}
 	args = append(args, filepath.Join(source, "build", "setup.iss"))
 	if err := exec.Command(compiler, args...).Run(); err != nil {

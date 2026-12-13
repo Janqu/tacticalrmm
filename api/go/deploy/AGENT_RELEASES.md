@@ -44,6 +44,16 @@ The builder requires signing and does not change the active RMM release.
 A virtual display driver is a separately validated release, not an automatic
 addition to this client package. Full walkthrough: `rmmagent/docs/client-release.md`.
 
+## SNMP probe delivery
+
+Agents install `qdt-snmp-probe` themselves through the API
+(`GET /api/v3/snmp-probe/manifest/` and `/download/`, agent token, 6 downloads
+per agent and hour). The API reads `qdt-snmp-probe-PLATFORM-ARCH[.exe]` from
+`SNMP_PROBE_ARTIFACT_DIR`, first from the `LATEST_AGENT_VER` subdirectory, then
+flat. Mount the release directory read-only into the API (compose:
+`/app/agent-artifacts`). Unset or missing files answer `available:false`.
+Release builds also pass the signed probe to Inno as `/DSNMPProbeSource`.
+
 ## Publish
 
 1. Build and sign the Windows files. Write hashes of the **signed** files into

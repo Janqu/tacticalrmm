@@ -219,6 +219,7 @@ services:
       REMOTE_TUNNEL_BIND: ${REMOTE_TUNNEL_BIND:-172.31.254.2:0}
       AGENT_API_URL: ${AGENT_API_URL:-http://localhost:8088}
       AGENT_ARTIFACT_BASE_URL: ${AGENT_ARTIFACT_BASE_URL:-http://localhost:8088/downloads}
+      SNMP_PROBE_ARTIFACT_DIR: /app/agent-artifacts
       LISTEN_ADDR: 0.0.0.0:8080
       ROOT_USER: ${ROOT_USER:-admin}
       CORS_ALLOWED_ORIGINS: ${PUBLIC_ORIGINS:-http://localhost:8088,http://127.0.0.1:8088}
@@ -227,6 +228,7 @@ services:
       - ./nats-tls:/app/nats-tls:ro
       - reporting-assets:/opt/tactical/reporting/assets
       - service-desk-settings:/app/service-desk-settings
+      - ./docker/qdt-rmm/artifacts:/app/agent-artifacts:ro
     depends_on:
       bootstrap:
         condition: service_completed_successfully

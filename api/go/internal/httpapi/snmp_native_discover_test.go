@@ -16,7 +16,7 @@ func TestNativeSNMPDiscoveryRequiresCapability(t *testing.T) {
 		calls := 0
 		_, err := requestNativeSNMPDump(context.Background(), "probe-1", nil, func(ctx context.Context, id string, payload map[string]any, timeout time.Duration) (any, error) {
 			calls++
-			if id != "probe-1" || payload["func"] != "snmp_capabilities" || timeout != time.Second {
+			if id != "probe-1" || payload["func"] != "snmp_capabilities" || timeout != snmpCapabilityTimeout {
 				t.Fatal("unexpected capability request")
 			}
 			return capability, nil

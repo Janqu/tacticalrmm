@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -14,6 +15,61 @@ import (
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 )
+
+// Fresh probe installs can be slow to start (AV scanning), so wait 5 s.
+const (
+	snmpCapabilityTimeout = 5 * time.Second
+	snmpScanMaxCandidates = 3
+)
+
+type snmpRequester func(context.Context, string, map[string]any, time.Duration) (any, error)
+
+// snmpCapability returns "" when the agent reports feature, else why not.
+func snmpCapability(ctx context.Context, request snmpRequester, agentID, feature string) string {
+	reply, err := request(ctx, agentID, map[string]any{"func": "snmp_capabilities"}, snmpCapabilityTimeout)
+	caps, ok := reply.(map[string]any)
+	switch {
+	case errors.Is(err, agentbus.ErrTimeout):
+		return "no answer within 5 s: agent unreachable or too old"
+	case err != nil:
+		return "agent unreachable"
+	case !ok:
+		return "agent too old for native SNMP"
+	case caps[feature] == true:
+		return ""
+	case caps["installing"] == true:
+		return "SNMP probe missing, installation in progress; retry in a few minutes"
+	default:
+		return "SNMP probe missing on the agent"
+	}
+}
+
+type snmpScanCandidate struct{ agentID, hostname string }
+
+// pickSNMPScanAgent returns the first candidate that confirms native scan
+// support, holding its scan lock until release is called.
+func pickSNMPScanAgent(ctx context.Context, request snmpRequester, candidates []snmpScanCandidate) (string, string, func(), error) {
+	// ponytail: sequential capability checks bounded by snmpScanMaxCandidates;
+	// query in parallel if sites need more fallbacks within the request deadline.
+	tried := []string{}
+	for _, next := range candidates {
+		if len(tried) == snmpScanMaxCandidates {
+			break
+		}
+		lock := "agent:" + next.agentID
+		if _, busy := snmpScanLocks.LoadOrStore(lock, true); busy {
+			tried = append(tried, next.hostname+" (busy with another SNMP scan)")
+			continue
+		}
+		reason := snmpCapability(ctx, request, next.agentID, "snmp_scan")
+		if reason == "" {
+			return next.agentID, next.hostname, func() { snmpScanLocks.Delete(lock) }, nil
+		}
+		snmpScanLocks.Delete(lock)
+		tried = append(tried, next.hostname+" ("+reason+")")
+	}
+	return "", "", nil, fiber.NewError(409, "Native SNMP scan is unavailable on "+strings.Join(tried, "; ")+".")
+}
 
 func (s *Server) registerSNMPScan(app *fiber.App) {
 	app.Post("/qdt_snmp/scan/", s.authenticate, require("can_manage_sites"), require("can_run_scripts"), s.scanSNMPSubnet)
@@ -110,7 +166,7 @@ func (s *Server) scanSNMPSubnet(c fiber.Ctx) error {
 	if err := query.Order("CASE WHEN monitoring_type='server' THEN 0 ELSE 1 END,id").Find(&agents).Error; err != nil {
 		return err
 	}
-	agentID, hostname := "", ""
+	var candidates []snmpScanCandidate
 	for _, agent := range agents {
 		if agent.LastSeen != nil && agent.LastSeen.After(time.Now().Add(-time.Duration(agent.OfflineTime)*time.Minute)) {
 			if err := s.hasPermOnAgent(c, agent.AgentID); err != nil {
@@ -119,24 +175,22 @@ func (s *Server) scanSNMPSubnet(c fiber.Ctx) error {
 				}
 				continue
 			}
-			agentID, hostname = agent.AgentID, agent.Hostname
-			break
+			candidates = append(candidates, snmpScanCandidate{agent.AgentID, agent.Hostname})
 		}
 	}
-	if agentID == "" {
+	if len(candidates) == 0 {
 		return fiber.NewError(409, "No accessible online probe agent at the selected site.")
 	}
-	for _, key := range []string{"user:" + strconv.FormatInt(principal(c).User.ID, 10), "agent:" + agentID} {
-		if _, busy := snmpScanLocks.LoadOrStore(key, true); busy {
-			return fiber.NewError(409, "Another SNMP scan is already in progress.")
-		}
-		defer snmpScanLocks.Delete(key)
+	userLock := "user:" + strconv.FormatInt(principal(c).User.ID, 10)
+	if _, busy := snmpScanLocks.LoadOrStore(userLock, true); busy {
+		return fiber.NewError(409, "Another SNMP scan is already in progress.")
 	}
-	capability, capabilityErr := s.NATS.Request(c.Context(), agentID, map[string]any{"func": "snmp_capabilities"}, time.Second)
-	caps, ok := capability.(map[string]any)
-	if capabilityErr != nil || !ok || caps["snmp_scan"] != true {
-		return fiber.NewError(409, "Native SNMP support could not be confirmed. Update the probe agent and check its connection.")
+	defer snmpScanLocks.Delete(userLock)
+	agentID, hostname, release, err := pickSNMPScanAgent(c.Context(), s.NATS.Request, candidates)
+	if err != nil {
+		return err
 	}
+	defer release()
 	reply, err := s.NATS.Request(c.Context(), agentID, map[string]any{"func": "snmp_scan", "payload": map[string]string{"cidr": input.Prefix.String(), "port": strconv.FormatInt(input.Port, 10), "community": input.Community}}, 28*time.Second)
 	if err != nil {
 		if errors.Is(err, agentbus.ErrTimeout) {

@@ -47,8 +47,10 @@ for arg in "$@"; do
     /DOutputDir=*) output=${arg#*=} ;;
     /DOutputBaseFilename=*) name=${arg#*=} ;;
     /DAgentSource=*) client=${arg#*=} ;;
+    /DSNMPProbeSource=*) probe=${arg#*=} ;;
   esac
 done
+[ -z "$probe" ] || { /bin/cat "$probe"; echo; } >> "$QDT_TEST_DIR/inno-probes"
 [ "$QDT_TEST_PACKAGE_FAILURE" != mutate ] || printf changed > "$client"
 printf package > "$output/$name.exe"
 `, 0o700)
@@ -127,6 +129,9 @@ func TestReleaseBuildIncludesIdenticalWindowsClients(t *testing.T) {
 	if strings.Count(inno, "/DVersionInfoVersion=2.11.1.11") != 2 {
 		t.Fatal("numeric resource version differs")
 	}
+	if strings.Contains(inno, "/DSNMPProbeSource=") {
+		t.Fatal("probe define passed without a probe build")
+	}
 	entries, _ := os.ReadDir(output)
 	if len(entries) != 1 {
 		t.Fatal("temporary release data left in output")
@@ -189,5 +194,33 @@ func TestReleaseVersionValidation(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatalf("%s: %s %v", input, got, err)
 		}
+	}
+}
+
+func TestReleaseBundlesSignedSNMPProbeIntoWindowsSetup(t *testing.T) {
+	dir, output := releaseTools(t)
+	module := filepath.Join(dir, "snmp-module")
+	if err := os.MkdirAll(filepath.Join(module, "cmd", "snmp-probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(module, "go.mod"), "module test.invalid/snmp\n", 0o600)
+	args := releaseArgs(dir, output)
+	args[5] = module
+	var log bytes.Buffer
+	if code := run(args, &log); code != 0 {
+		t.Fatalf("exit %d: %s", code, &log)
+	}
+	inno := readFile(t, filepath.Join(dir, "inno-calls"))
+	for _, arch := range []string{"amd64", "386"} {
+		if !strings.Contains(inno, "/DSNMPProbeSource=") || !strings.Contains(inno, string(filepath.Separator)+"qdt-snmp-probe-windows-"+arch+".exe\n") {
+			t.Fatalf("Windows %s setup does not bundle the probe:\n%s", arch, inno)
+		}
+	}
+	// Inno must receive the signed probe, not the unsigned build output.
+	if probes := readFile(t, filepath.Join(dir, "inno-probes")); probes != "signed\nsigned\n" {
+		t.Fatalf("Inno saw probe contents %q", probes)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(output, "2.11.1-qdt11", "manifest.json")), `"qdt-snmp-probe-windows-386.exe"`) {
+		t.Fatal("probe missing from release manifest")
 	}
 }

@@ -275,10 +275,8 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 }
 
 func requestNativeSNMPDump(ctx context.Context, agentID string, payload map[string]any, request func(context.Context, string, map[string]any, time.Duration) (any, error)) (any, error) {
-	capability, err := request(ctx, agentID, map[string]any{"func": "snmp_capabilities"}, time.Second)
-	caps, ok := capability.(map[string]any)
-	if err != nil || !ok || caps["snmp_dump"] != true {
-		return nil, fiber.NewError(409, "Native SNMP discovery is unavailable. Update the probe agent and install its Go SNMP binary.")
+	if reason := snmpCapability(ctx, request, agentID, "snmp_dump"); reason != "" {
+		return nil, fiber.NewError(409, "Native SNMP discovery is unavailable on the probe agent ("+reason+").")
 	}
 	return request(ctx, agentID, payload, snmpDiscoverTimeout)
 }

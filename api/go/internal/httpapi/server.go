@@ -47,6 +47,7 @@ type Server struct {
 	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	SNMPProbeDir               string
 	WindowsSetupFile           string
 	WindowsSetupSHA256         string
 	AgentCheckin               *AgentCheckinConfig
@@ -97,6 +98,7 @@ type Config struct {
 	RemoteTunnelBind           string
 	AgentAPIURL                string
 	AgentArtifactBaseURL       string
+	SNMPProbeDir               string
 	WindowsSetupFile           string
 	WindowsSetupSHA256         string
 	AgentCheckin               *AgentCheckinConfig
@@ -141,6 +143,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.Guacd = config.Guacd
 	s.RemoteTunnelBind = config.RemoteTunnelBind
 	s.AgentArtifactBaseURL = config.AgentArtifactBaseURL
+	s.SNMPProbeDir = config.SNMPProbeDir
 	s.AgentCheckin = config.AgentCheckin
 	s.BackupS3 = config.BackupS3
 	s.LatestAgentVersion = config.LatestAgentVersion
@@ -298,6 +301,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAgentBulk(app)
 	s.registerAgentRecovery(app)
 	s.registerAgentCallbacks(app)
+	s.registerSNMPProbeDelivery(app)
 	s.registerAgentChocoCallback(app)
 	s.registerClientDeployments(app)
 	s.registerCheckResults(app)
@@ -411,6 +415,9 @@ func timeoutForRequest(method, path string) time.Duration {
 		return 70 * time.Second
 	}
 
+	if method == fiber.MethodPost && path == "/qdt_snmp/scan/" {
+		return 50 * time.Second // up to three 5 s capability checks plus the 28 s scan
+	}
 	if method == fiber.MethodPost && path == "/qdt_snmp/discover/" {
 		return 130 * time.Second
 	}
