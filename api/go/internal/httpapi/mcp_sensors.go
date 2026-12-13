@@ -11,6 +11,7 @@ import (
 var mcpSensorTools = map[string]bool{
 	"get_agent_sensors": true, "get_sensor_overview": true, "get_sensor_history": true,
 	"refresh_agent_sensors": true, "list_sensor_thresholds": true, "save_sensor_threshold": true,
+	"list_sensor_probes": true, "save_sensor_probe": true,
 }
 
 func executeMCPSensors(name string, a map[string]any, call mcpAPICall) (any, error) {
@@ -36,11 +37,19 @@ func executeMCPSensors(name string, a map[string]any, call mcpAPICall) (any, err
 	case "list_sensor_thresholds":
 		return call("GET", "/sensors/thresholds/", nil, nil)
 	case "save_sensor_threshold":
-		body := mcpFields(a, "scope scope_id agent_id sensor metric subject_pattern warning critical direction consecutive enabled")
+		body := mcpFields(a, "scope scope_id agent_id sensor metric subject_pattern warning critical direction consecutive enabled pause notify")
 		if id, ok := a["threshold_id"]; ok && id != nil {
 			return call("PUT", "/sensors/thresholds/"+url.PathEscape(fmt.Sprint(id))+"/", nil, body)
 		}
 		return call("POST", "/sensors/thresholds/", nil, body)
+	case "list_sensor_probes":
+		return call("GET", "/sensors/probes/", query("agent_id", "site_id"), nil)
+	case "save_sensor_probe":
+		body := mcpFields(a, "agent site_id name type target port interval_s expect enabled")
+		if id, ok := a["probe_id"]; ok && id != nil {
+			return call("PUT", "/sensors/probes/"+url.PathEscape(fmt.Sprint(id))+"/", nil, body)
+		}
+		return call("POST", "/sensors/probes/", nil, body)
 	}
 	return nil, fmt.Errorf("Unknown sensor tool %s", name)
 }

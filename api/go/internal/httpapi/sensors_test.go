@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"testing"
+
+	"github.com/Janqu/qdt-rmm-go/internal/sensors"
 )
 
 func TestSensorFlowTriggerAndStep(t *testing.T) {
@@ -65,7 +67,7 @@ func TestSensorThresholdValidation(t *testing.T) {
 	for name, in := range map[string]sensorThresholdInput{
 		"scope":        {Scope: "tenant", Sensor: "cpu", Metric: "usage_percent", Warning: f(1)},
 		"sensor":       {Scope: "global", Sensor: "CPU", Metric: "usage_percent", Warning: f(1)},
-		"no limits":    {Scope: "global", Sensor: "cpu", Metric: "usage_percent"},
+		"pause":        {Scope: "global", Sensor: "cpu", Metric: "usage_percent", Pause: &[]sensors.PauseWindow{{Weekday: 7, From: "00:00", To: "01:00"}}},
 		"direction":    {Scope: "global", Sensor: "cpu", Metric: "usage_percent", Warning: f(1), Direction: "sideways"},
 		"order above":  {Scope: "global", Sensor: "cpu", Metric: "usage_percent", Warning: f(90), Critical: f(80)},
 		"order below":  {Scope: "global", Sensor: "battery", Metric: "health_percent", Warning: f(10), Critical: f(20), Direction: "below"},

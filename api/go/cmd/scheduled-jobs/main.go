@@ -162,7 +162,10 @@ func run() error {
 		} else if *job == "sync-posix-tasks" {
 			report, err = worker.SyncPOSIXTasks(ctx, *dryRun)
 		} else if *job == "inventory-due-digest" {
-			report, err = worker.SendInventoryDigest(ctx, now, *dryRun)
+			// The morning digest also carries the sensor digest recipients.
+			inventory, inventoryErr := worker.SendInventoryDigest(ctx, now, *dryRun)
+			sensorDigest, sensorErr := worker.SendSensorDigest(ctx, now, *dryRun)
+			report, err = map[string]any{"inventory": inventory, "sensors": sensorDigest}, errors.Join(inventoryErr, sensorErr)
 		} else {
 			report, err = worker.SendDueReports(ctx, now, *dryRun)
 		}

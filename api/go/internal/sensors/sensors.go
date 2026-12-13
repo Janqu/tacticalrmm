@@ -187,6 +187,7 @@ type Threshold struct {
 	Direction      string   `json:"direction"`
 	Consecutive    int      `json:"consecutive"`
 	Enabled        bool     `json:"enabled"`
+	PauseSlots     Slots    `json:"pause_slots"`
 }
 
 // Glob matches * (any run) and ? (one rune); unlike path.Match, * spans "/".
@@ -248,10 +249,11 @@ func Resolve(ths []Threshold, r Reading) *Threshold {
 	return best
 }
 
-// Evaluate applies a threshold to a numeric reading. Without threshold or
-// value the agent's own state stands.
+// Evaluate applies a threshold to a numeric reading. Without threshold,
+// limits (a rule only for pauses and notifications) or value the agent's own
+// state stands.
 func Evaluate(t *Threshold, r Reading) string {
-	if t == nil || r.Value == nil {
+	if t == nil || r.Value == nil || t.Warning == nil && t.Critical == nil {
 		return r.State
 	}
 	v := *r.Value

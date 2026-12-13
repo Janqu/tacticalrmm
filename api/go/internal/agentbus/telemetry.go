@@ -12,6 +12,7 @@ import (
 
 	"github.com/Janqu/qdt-rmm-go/internal/sensors"
 	"github.com/nats-io/nats.go"
+	"github.com/ugorji/go/codec"
 	"gorm.io/gorm"
 )
 
@@ -38,6 +39,8 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		return err
 	}
 	defer nc.Close()
+	// Last hello per agent; callbacks of one subscription run serially.
+	hellos := map[string]time.Time{}
 	sub, err := nc.QueueSubscribe("*", "qdt-rmm-telemetry", func(msg *nats.Msg) {
 		if msg.Reply == "agent-sensors" {
 			report, err := telemetrySensors(msg, time.Now())
@@ -64,6 +67,12 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		defer cancel()
 		if err := storeTelemetry(callCtx, db, msg.Subject, updates); err != nil {
 			logger.Error("agent telemetry update failed", "error", err)
+			return
+		}
+		if msg.Reply == "agent-hello" && helloStartsSession(hellos, msg.Subject, time.Now()) {
+			if err := sendSensorsConfig(callCtx, nc, db, msg.Subject); err != nil {
+				logger.Debug("sensor configuration not sent", "error", err)
+			}
 		}
 	})
 	if err != nil {
@@ -113,6 +122,32 @@ func telemetrySensors(msg *nats.Msg, now time.Time) (sensors.Report, error) {
 		return sensors.Report{}, errInvalidTelemetry
 	}
 	return report, nil
+}
+
+// helloStartsSession reports a first hello or one after a gap longer than
+// the hello interval (agent restart or reconnect): then the agent gets its
+// sensor configuration again.
+func helloStartsSession(hellos map[string]time.Time, agentID string, now time.Time) bool {
+	last, seen := hellos[agentID]
+	hellos[agentID] = now
+	return !seen || now.Sub(last) > 150*time.Second
+}
+
+func sendSensorsConfig(ctx context.Context, nc *nats.Conn, db *gorm.DB, agentID string) error {
+	var pk int64
+	q := db.WithContext(ctx).Table("agents_agent").Select("id").Where(enrolledAgent, agentID).Limit(1).Scan(&pk)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return q.Error
+	}
+	config, err := sensors.AgentConfig(db.WithContext(ctx), pk)
+	if err != nil {
+		return err
+	}
+	var data []byte
+	if err := codec.NewEncoderBytes(&data, messageHandle()).Encode(map[string]any{"func": "sensors_config", "payload": map[string]string{"config": config}}); err != nil {
+		return err
+	}
+	return nc.Publish(agentID, data)
 }
 
 func storeSensors(ctx context.Context, db *gorm.DB, report sensors.Report) error {

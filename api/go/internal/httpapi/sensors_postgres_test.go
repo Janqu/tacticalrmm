@@ -16,58 +16,7 @@ import (
 // Ingest, debounce, hourly aggregate, events, alert open/resolve and retention
 // against the real migration.
 func TestSensorIngestAndAlertsPostgres(t *testing.T) {
-	dsn := os.Getenv("TRMM_SIEM_TEST_POSTGRES")
-	if dsn == "" {
-		t.Skip("set TRMM_SIEM_TEST_POSTGRES to a disposable local PostgreSQL database")
-	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sqlDB.Close()
-	tx := db.Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
-	}
-	defer tx.Rollback()
-	migration, err := os.ReadFile("../../migrations/141_agent_sensors.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		if err := tx.Exec(sql, args...).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	nonce := time.Now().UnixNano()
-	for _, statement := range []string{
-		fmt.Sprintf("CREATE SCHEMA sensors_%d", nonce),
-		fmt.Sprintf("SET LOCAL search_path TO sensors_%d", nonce),
-		`CREATE TABLE clients_client(id bigint PRIMARY KEY, name text, block_policy_inheritance bool DEFAULT false,
-			server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint)`,
-		`CREATE TABLE clients_site(id bigint PRIMARY KEY, client_id bigint, name text, block_policy_inheritance bool DEFAULT false,
-			server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint)`,
-		`CREATE TABLE agents_agent(id integer PRIMARY KEY, agent_id text, hostname text, site_id bigint, plat text,
-			monitoring_type text, policy_id bigint, maintenance_mode bool DEFAULT false, block_policy_inheritance bool DEFAULT false)`,
-		`CREATE TABLE core_coresettings(id bigint PRIMARY KEY, server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint)`,
-		`CREATE TABLE alerts_alert(id serial PRIMARY KEY, agent_id integer, alert_type text, message text, alert_time timestamptz,
-			severity text, hidden bool, resolved bool, resolved_on timestamptz, snoozed bool, snooze_until timestamptz)`,
-		`CREATE TABLE go_automation_flow_run(id bigserial PRIMARY KEY, trigger text NOT NULL CHECK (trigger IN ('manual','schedule','alarm','webhook')))`,
-		string(migration),
-		`INSERT INTO clients_client(id,name) VALUES(1,'Kunde')`,
-		`INSERT INTO clients_site(id,client_id,name) VALUES(2,1,'Standort')`,
-		`INSERT INTO agents_agent(id,agent_id,hostname,site_id,plat,monitoring_type) VALUES(3,'agent-sensors-test-abcdefgh','PC01',2,'windows','workstation')`,
-		`INSERT INTO core_coresettings(id) VALUES(1)`,
-		// Device threshold beats the seeded global one for D: only.
-		`INSERT INTO qdt_sensor_threshold(scope,scope_id,sensor,metric,subject_pattern,warning,critical) VALUES('agent',3,'disk_usage','used_percent','D:',99,100)`,
-	} {
-		exec(statement)
-	}
+	tx, exec := sensorTestTx(t)
 	if err := tx.Exec(`INSERT INTO go_automation_flow_run(trigger) VALUES('sensor')`).Error; err != nil {
 		t.Fatalf("sensor flow trigger not allowed: %v", err)
 	}
@@ -179,4 +128,69 @@ func TestSensorIngestAndAlertsPostgres(t *testing.T) {
 	if left != 3 {
 		t.Fatalf("current readings pruned: %d left", left)
 	}
+}
+
+func sensorTestTx(t *testing.T) (*gorm.DB, func(string, ...any)) {
+	t.Helper()
+	dsn := os.Getenv("TRMM_SIEM_TEST_POSTGRES")
+	if dsn == "" {
+		t.Skip("set TRMM_SIEM_TEST_POSTGRES to a disposable local PostgreSQL database")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	var migration []byte
+	for _, name := range []string{"141_agent_sensors.sql", "142_sensor_rules_probes.sql"} {
+		raw, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		migration = append(append(migration, raw...), '\n')
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := tx.Exec(sql, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	nonce := time.Now().UnixNano()
+	for _, statement := range []string{
+		fmt.Sprintf("CREATE SCHEMA sensors_%d", nonce),
+		fmt.Sprintf("SET LOCAL search_path TO sensors_%d", nonce),
+		`CREATE TABLE clients_client(id bigint PRIMARY KEY, name text, block_policy_inheritance bool DEFAULT false,
+			server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint)`,
+		`CREATE TABLE clients_site(id bigint PRIMARY KEY, client_id bigint, name text, block_policy_inheritance bool DEFAULT false,
+			server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint)`,
+		`CREATE TABLE agents_agent(id integer PRIMARY KEY, agent_id text, hostname text, site_id bigint, plat text,
+			monitoring_type text, policy_id bigint, maintenance_mode bool DEFAULT false, block_policy_inheritance bool DEFAULT false)`,
+		`CREATE TABLE core_coresettings(id bigint PRIMARY KEY, server_policy_id bigint, workstation_policy_id bigint, alert_template_id bigint, default_time_zone text DEFAULT 'Europe/Berlin')`,
+		`CREATE TABLE accounts_role(id bigint PRIMARY KEY, name text, is_superuser bool DEFAULT false)`,
+		`CREATE TABLE accounts_user(id bigint PRIMARY KEY, username text, email text, role_id bigint, is_active bool DEFAULT true, is_superuser bool DEFAULT false, is_installer_user bool DEFAULT false, agent_id integer)`,
+		`CREATE TABLE agents_pushtoken(id bigint PRIMARY KEY, user_id bigint)`,
+		`CREATE TABLE qdt_push_delivery_queue(alert_id integer, token_id bigint, user_id bigint, site_id bigint, PRIMARY KEY(alert_id,token_id))`,
+		`CREATE TABLE alerts_alert(id serial PRIMARY KEY, agent_id integer, alert_type text, message text, alert_time timestamptz,
+			severity text, hidden bool, resolved bool, resolved_on timestamptz, snoozed bool, snooze_until timestamptz)`,
+		`CREATE TABLE go_automation_flow_run(id bigserial PRIMARY KEY, trigger text NOT NULL CHECK (trigger IN ('manual','schedule','alarm','webhook')))`,
+		string(migration),
+		`INSERT INTO clients_client(id,name) VALUES(1,'Kunde')`,
+		`INSERT INTO clients_site(id,client_id,name) VALUES(2,1,'Standort')`,
+		`INSERT INTO agents_agent(id,agent_id,hostname,site_id,plat,monitoring_type) VALUES(3,'agent-sensors-test-abcdefgh','PC01',2,'windows','workstation')`,
+		`INSERT INTO core_coresettings(id) VALUES(1)`,
+		// Device threshold beats the seeded global one for D: only.
+		`INSERT INTO qdt_sensor_threshold(scope,scope_id,sensor,metric,subject_pattern,warning,critical) VALUES('agent',3,'disk_usage','used_percent','D:',99,100)`,
+	} {
+		exec(statement)
+	}
+	return tx, exec
 }

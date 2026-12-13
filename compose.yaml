@@ -147,6 +147,7 @@ services:
       - ./api/go/migrations/136_service_mail_sender_verification.sql:/docker-entrypoint-initdb.d/136_service_mail_sender_verification.sql:ro
       - ./api/go/migrations/137_wazuh.sql:/docker-entrypoint-initdb.d/137_wazuh.sql:ro
       - ./api/go/migrations/141_agent_sensors.sql:/docker-entrypoint-initdb.d/141_agent_sensors.sql:ro
+      - ./api/go/migrations/142_sensor_rules_probes.sql:/docker-entrypoint-initdb.d/142_sensor_rules_probes.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

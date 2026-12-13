@@ -24,10 +24,12 @@ type storedRow struct {
 	Attrs        map[string]string `json:"attrs"`
 	FromState    string            `json:"from_state"`
 	Changed      bool              `json:"changed"`
+	ThresholdID  *int64            `json:"threshold_id"`
 }
 
 const recordset = `jsonb_to_recordset(?::jsonb) AS r(sensor text, subject text, metric text, value double precision, text text,
- unit text, state text, agent_state text, pending_state text, pending_count int, message text, attrs jsonb, from_state text, changed boolean)`
+ unit text, state text, agent_state text, pending_state text, pending_count int, message text, attrs jsonb, from_state text, changed boolean,
+ threshold_id bigint)`
 
 // Ingest stores one report for the agent with primary key agentPK. It runs a
 // fixed number of statements regardless of the reading count: lock, agent scope,
@@ -85,6 +87,9 @@ func Ingest(ctx context.Context, db *gorm.DB, agentPK int64, rep Report) (events
 			if pending != "" {
 				row.PendingState = &pending
 			}
+			if t != nil {
+				row.ThresholdID = &t.ID
+			}
 			if row.Attrs == nil {
 				row.Attrs = map[string]string{}
 			}
@@ -98,11 +103,11 @@ func Ingest(ctx context.Context, db *gorm.DB, agentPK int64, rep Report) (events
 			return err
 		}
 		at := rep.CollectedAt.UTC()
-		if err := tx.Exec(`INSERT INTO qdt_sensor_latest(agent_id,sensor,subject,metric,value,text,unit,state,agent_state,pending_state,pending_count,message,attrs,updated_at,state_since)
- SELECT ?,r.sensor,r.subject,r.metric,r.value,r.text,r.unit,r.state,r.agent_state,r.pending_state,r.pending_count,r.message,r.attrs,?,? FROM `+recordset+`
+		if err := tx.Exec(`INSERT INTO qdt_sensor_latest(agent_id,sensor,subject,metric,value,text,unit,state,agent_state,pending_state,pending_count,message,attrs,updated_at,state_since,threshold_id)
+ SELECT ?,r.sensor,r.subject,r.metric,r.value,r.text,r.unit,r.state,r.agent_state,r.pending_state,r.pending_count,r.message,r.attrs,?,?,r.threshold_id FROM `+recordset+`
  ON CONFLICT (agent_id,sensor,subject,metric) DO UPDATE SET value=EXCLUDED.value,text=EXCLUDED.text,unit=EXCLUDED.unit,
  state=EXCLUDED.state,agent_state=EXCLUDED.agent_state,pending_state=EXCLUDED.pending_state,pending_count=EXCLUDED.pending_count,
- message=EXCLUDED.message,attrs=EXCLUDED.attrs,updated_at=EXCLUDED.updated_at,
+ message=EXCLUDED.message,attrs=EXCLUDED.attrs,updated_at=EXCLUDED.updated_at,threshold_id=EXCLUDED.threshold_id,
  state_since=CASE WHEN qdt_sensor_latest.state=EXCLUDED.state THEN qdt_sensor_latest.state_since ELSE EXCLUDED.state_since END`,
 			agentPK, at, at, string(payload)).Error; err != nil {
 			return fmt.Errorf("sensor latest: %w", err)
@@ -130,7 +135,7 @@ func Ingest(ctx context.Context, db *gorm.DB, agentPK int64, rep Report) (events
 // LoadThresholds returns the enabled thresholds of all scopes the agent is in.
 func LoadThresholds(tx *gorm.DB, agentPK, siteID, clientID int64) ([]Threshold, error) {
 	var out []Threshold
-	err := tx.Raw(`SELECT id,scope,scope_id,sensor,metric,subject_pattern,warning,critical,direction,consecutive,enabled FROM qdt_sensor_threshold
+	err := tx.Raw(`SELECT id,scope,scope_id,sensor,metric,subject_pattern,warning,critical,direction,consecutive,enabled,pause_slots FROM qdt_sensor_threshold
  WHERE enabled AND (scope='global' OR (scope='client' AND scope_id=?) OR (scope='site' AND scope_id=?) OR (scope='agent' AND scope_id=?))`,
 		clientID, siteID, agentPK).Scan(&out).Error
 	return out, err

@@ -339,12 +339,16 @@ func (s *Server) sensorOverview(c fiber.Ctx) error {
 
 func (s *Server) sensorThresholds(c fiber.Ctx) error {
 	rows := []sensors.Threshold{}
-	if err := s.DB.WithContext(c.Context()).Table("qdt_sensor_threshold").
-		Order("CASE scope WHEN 'global' THEN 0 WHEN 'client' THEN 1 WHEN 'site' THEN 2 ELSE 3 END,scope_id,sensor,metric,subject_pattern").
-		Scan(&rows).Error; err != nil {
+	db := s.DB.WithContext(c.Context())
+	if err := db.Raw(`SELECT id,scope,scope_id,sensor,metric,subject_pattern,warning,critical,direction,consecutive,enabled,pause_slots FROM qdt_sensor_threshold
+ ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'client' THEN 1 WHEN 'site' THEN 2 ELSE 3 END,scope_id,sensor,metric,subject_pattern`).Scan(&rows).Error; err != nil {
 		return err
 	}
-	return c.JSON(rows)
+	out, err := sensorThresholdView(db, rows)
+	if err != nil {
+		return err
+	}
+	return c.JSON(out)
 }
 
 type sensorThresholdInput struct {
@@ -359,6 +363,10 @@ type sensorThresholdInput struct {
 	Direction      string   `json:"direction"`
 	Consecutive    *int     `json:"consecutive"`
 	Enabled        *bool    `json:"enabled"`
+	// nil keeps the stored pause windows and recipients on update.
+	Pause  *[]sensors.PauseWindow `json:"pause"`
+	Notify *[]sensorNotifyInput   `json:"notify"`
+	slots  sensors.Slots
 }
 
 func validSensorThreshold(in *sensorThresholdInput) error {
@@ -375,8 +383,12 @@ func validSensorThreshold(in *sensorThresholdInput) error {
 	if len(*in.SubjectPattern) > 200 || strings.ContainsRune(*in.SubjectPattern, 0) {
 		return fiber.NewError(400, "Ungültiges Subjektmuster.")
 	}
-	if in.Warning == nil && in.Critical == nil {
-		return fiber.NewError(400, "Warn- oder Kritisch-Schwelle ist erforderlich.")
+	if in.Pause != nil {
+		slots, err := sensors.SlotsFromWindows(*in.Pause)
+		if err != nil {
+			return fiber.NewError(400, err.Error())
+		}
+		in.slots = slots
 	}
 	for _, v := range []*float64{in.Warning, in.Critical} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
@@ -457,7 +469,7 @@ func (s *Server) saveSensorThreshold(c fiber.Ctx) error {
 		return err
 	}
 	p := principal(c)
-	var saved sensors.Threshold
+	var saved fiber.Map
 	err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := s.sensorThresholdScope(tx, c, &in); err != nil {
 			return err
@@ -473,6 +485,14 @@ func (s *Server) saveSensorThreshold(c fiber.Ctx) error {
 		values := map[string]any{"scope": in.Scope, "scope_id": in.ScopeID, "sensor": in.Sensor, "metric": in.Metric,
 			"subject_pattern": *in.SubjectPattern, "warning": in.Warning, "critical": in.Critical, "direction": in.Direction,
 			"consecutive": *in.Consecutive, "enabled": *in.Enabled, "updated_at": time.Now().UTC()}
+		if in.Pause != nil || id == 0 {
+			values["pause_slots"] = in.slots
+		}
+		if in.Notify != nil {
+			if err := validSensorNotify(tx, *in.Notify); err != nil {
+				return err
+			}
+		}
 		var result *gorm.DB
 		if id == 0 {
 			result = tx.Table("qdt_sensor_threshold").Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(values)
@@ -486,9 +506,20 @@ func (s *Server) saveSensorThreshold(c fiber.Ctx) error {
 			}
 			return result.Error
 		}
-		if err := tx.Table("qdt_sensor_threshold").Where("id=?", id).Take(&saved).Error; err != nil {
+		if in.Notify != nil {
+			if err := saveSensorNotify(tx, id, *in.Notify); err != nil {
+				return err
+			}
+		}
+		var rows []sensors.Threshold
+		if err := tx.Raw("SELECT id,scope,scope_id,sensor,metric,subject_pattern,warning,critical,direction,consecutive,enabled,pause_slots FROM qdt_sensor_threshold WHERE id=?", id).Scan(&rows).Error; err != nil {
 			return err
 		}
+		view, err := sensorThresholdView(tx, rows)
+		if err != nil || len(view) != 1 {
+			return errors.Join(err, errors.New("saved threshold missing"))
+		}
+		saved = view[0]
 		action := "add"
 		if before != nil {
 			action = "modify"
@@ -541,7 +572,8 @@ func (s *Server) lockSensorThreshold(tx *gorm.DB, c fiber.Ctx, id int64) (map[st
 }
 
 // RunSensorEvents dispatches confirmed sensor state changes to alerts and
-// flows, and applies sensor retention once an hour.
+// flows, delivers due rule notifications, and applies sensor retention once
+// an hour. The 10 s tick is the escalation scheduler.
 func (s *Server) RunSensorEvents(ctx context.Context) error {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -553,6 +585,9 @@ func (s *Server) RunSensorEvents(ctx context.Context) error {
 		case now := <-tick.C:
 			if err := s.dispatchSensorEvents(ctx); err != nil && ctx.Err() == nil {
 				s.Logger.Error("Sensor event processing failed", "error", err)
+			}
+			if err := s.deliverSensorNotifications(ctx, now.UTC()); err != nil && ctx.Err() == nil {
+				s.Logger.Error("Sensor notification processing failed", "error", err)
 			}
 			if now.Sub(pruned) >= time.Hour {
 				pruned = now
@@ -607,10 +642,12 @@ func (s *Server) dispatchSensorEvent(ctx context.Context, id int64) error {
 		if q.Error != nil || q.RowsAffected == 0 {
 			return q.Error
 		}
-		if err := s.sensorAlert(tx, e); err != nil {
+		paused, err := s.sensorAlert(tx, e)
+		if err != nil {
 			return err
 		}
-		if s.AutomationFlowsEnabled {
+		// A pause silences everything but storage: no alert, notification or flow.
+		if s.AutomationFlowsEnabled && !paused {
 			if err := s.sensorFlows(tx, e); err != nil {
 				return err
 			}
@@ -638,45 +675,65 @@ func sensorAlertMessage(hostname string, e sensorEvent) string {
 // the existing alert path: alerts_alert (type "sensor"), the agent's
 // effective alert template (check settings), and the push, Matrix, email and
 // SMS queues. Maintenance mode suppresses new alerts like for checks.
-func (s *Server) sensorAlert(tx *gorm.DB, e sensorEvent) error {
+// A rule (the matched threshold) adds pause windows and its own recipients:
+// with recipients, the template's email/SMS/push are replaced by the
+// escalation in deliverSensorNotifications. It reports whether the rule is paused.
+func (s *Server) sensorAlert(tx *gorm.DB, e sensorEvent) (bool, error) {
 	if e.ToState != "ok" && e.ToState != "warning" && e.ToState != "critical" {
-		return nil
+		return false, nil
 	}
 	var link struct {
-		AlertID  *int64
-		Resolved *bool
-		Severity *string
+		AlertID     *int64
+		Resolved    *bool
+		Severity    *string
+		ThresholdID *int64
 	}
-	q := tx.Raw(`SELECT l.alert_id,al.resolved,al.severity FROM qdt_sensor_latest l LEFT JOIN alerts_alert al ON al.id=l.alert_id
+	q := tx.Raw(`SELECT l.alert_id,al.resolved,al.severity,l.threshold_id FROM qdt_sensor_latest l LEFT JOIN alerts_alert al ON al.id=l.alert_id
  WHERE l.agent_id=? AND l.sensor=? AND l.subject=? AND l.metric=? FOR UPDATE OF l`, e.AgentPK, e.Sensor, e.Subject, e.Metric).Scan(&link)
 	if q.Error != nil || q.RowsAffected == 0 {
-		return q.Error
+		return false, q.Error
 	}
+	rule, err := loadSensorRule(tx, link.ThresholdID)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	paused := rule.paused(now)
 	open := link.AlertID != nil && link.Resolved != nil && !*link.Resolved
-	setLink := func(id *int64) error {
-		return tx.Exec("UPDATE qdt_sensor_latest SET alert_id=? WHERE agent_id=? AND sensor=? AND subject=? AND metric=?", id, e.AgentPK, e.Sensor, e.Subject, e.Metric).Error
+	key := []any{e.AgentPK, e.Sensor, e.Subject, e.Metric}
+	setLink := func(id *int64, deferred bool) error {
+		return tx.Exec("UPDATE qdt_sensor_latest SET alert_id=?,deferred=? WHERE agent_id=? AND sensor=? AND subject=? AND metric=?", append([]any{id, deferred}, key...)...).Error
 	}
 	agent, err := resultAgent(tx, e.AgentPK, false)
 	if err != nil {
-		return err
+		return paused, err
 	}
-	now := time.Now().UTC()
 	message := sensorAlertMessage(checkResultText(agent["hostname"]), e)
 	if e.ToState == "ok" {
 		if !open {
-			return setLink(nil)
+			return paused, setLink(nil, false)
 		}
 		id := *link.AlertID
 		if err := tx.Table("alerts_alert").Where("id=?", id).Updates(map[string]any{"resolved": true, "resolved_on": now, "snoozed": false, "snooze_until": nil, "message": message}).Error; err != nil {
-			return err
+			return paused, err
 		}
-		if err := setLink(nil); err != nil {
-			return err
+		if err := setLink(nil, false); err != nil {
+			return paused, err
 		}
-		return errors.Join(s.enqueueEmailAlert(tx, id, true), s.enqueueMatrixAlert(tx, id, true), s.enqueueSMSAlert(tx, id, true))
+		if paused {
+			return paused, tx.Exec("UPDATE qdt_sensor_notification SET resolved_state='skipped',resolved_at=? WHERE alert_id=? AND resolved_state IS NULL", now, id).Error
+		}
+		if rule.notify {
+			return paused, s.enqueueMatrixAlert(tx, id, true)
+		}
+		return paused, errors.Join(s.enqueueEmailAlert(tx, id, true), s.enqueueMatrixAlert(tx, id, true), s.enqueueSMSAlert(tx, id, true))
 	}
 	if agent["maintenance_mode"] == true {
-		return nil
+		return paused, nil
+	}
+	if paused && !open {
+		// Stored and logged, alerted once the pause is over if still a problem.
+		return paused, setLink(nil, true)
 	}
 	severity := "warning"
 	if e.ToState == "critical" {
@@ -684,7 +741,7 @@ func (s *Server) sensorAlert(tx *gorm.DB, e sensorEvent) error {
 	}
 	template, err := effectiveCheckAlertTemplate(tx, agent)
 	if err != nil {
-		return err
+		return paused, err
 	}
 	visible := true
 	if allowed := checkResultArray(template["check_dashboard_alert_severity"]); len(allowed) > 0 {
@@ -697,23 +754,29 @@ func (s *Server) sensorAlert(tx *gorm.DB, e sensorEvent) error {
 			changes["hidden"] = false
 		}
 		if err := tx.Table("alerts_alert").Where("id=?", id).Updates(changes).Error; err != nil {
-			return err
+			return paused, err
 		}
-		if link.Severity != nil && *link.Severity == severity {
-			return nil
+		if paused || link.Severity != nil && *link.Severity == severity {
+			return paused, nil
 		}
-		return errors.Join(s.enqueueMatrixAlert(tx, id, false), s.enqueueEmailAlert(tx, id, false), s.enqueueSMSAlert(tx, id, false))
+		if rule.notify {
+			return paused, s.enqueueMatrixAlert(tx, id, false)
+		}
+		return paused, errors.Join(s.enqueueMatrixAlert(tx, id, false), s.enqueueEmailAlert(tx, id, false), s.enqueueSMSAlert(tx, id, false))
 	}
 	row := map[string]any{"agent_id": e.AgentPK, "alert_type": "sensor", "message": message, "alert_time": now,
 		"severity": severity, "hidden": !visible, "resolved": false, "snoozed": false}
 	if err := tx.Table("alerts_alert").Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(row).Error; err != nil {
-		return err
+		return paused, err
 	}
 	id := int64(checkResultInt(row["id"]))
-	if err := setLink(&id); err != nil {
-		return err
+	if err := setLink(&id, false); err != nil {
+		return paused, err
 	}
-	return errors.Join(s.enqueuePushAlert(tx, id), s.enqueueMatrixAlert(tx, id, false), s.enqueueEmailAlert(tx, id, false), s.enqueueSMSAlert(tx, id, false))
+	if rule.notify {
+		return paused, s.enqueueMatrixAlert(tx, id, false)
+	}
+	return paused, errors.Join(s.enqueuePushAlert(tx, id), s.enqueueMatrixAlert(tx, id, false), s.enqueueEmailAlert(tx, id, false), s.enqueueSMSAlert(tx, id, false))
 }
 
 func sensorTriggerMatches(config map[string]any, e sensorEvent) bool {

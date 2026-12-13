@@ -72,8 +72,7 @@ CREATE TABLE IF NOT EXISTS qdt_sensor_threshold (
   consecutive integer NOT NULL DEFAULT 2 CHECK (consecutive BETWEEN 1 AND 20),
   enabled boolean NOT NULL DEFAULT true,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((scope = 'global') = (scope_id IS NULL)),
-  CHECK (warning IS NOT NULL OR critical IS NOT NULL)
+  CHECK ((scope = 'global') = (scope_id IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS qdt_sensor_threshold_unique
   ON qdt_sensor_threshold(scope, COALESCE(scope_id, 0), sensor, metric, subject_pattern);

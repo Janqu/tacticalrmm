@@ -227,3 +227,11 @@ func TestTelemetrySensorsDecoding(t *testing.T) {
 		t.Fatal("sensor reports must not reach agent column updates")
 	}
 }
+
+func TestHelloStartsSession(t *testing.T) {
+	hellos := map[string]time.Time{}
+	t0 := time.Now()
+	if !helloStartsSession(hellos, "a", t0) || helloStartsSession(hellos, "a", t0.Add(60*time.Second)) || !helloStartsSession(hellos, "a", t0.Add(5*time.Minute)) {
+		t.Fatal("config must be resent on first hello and after a gap only")
+	}
+}
