@@ -1,5 +1,40 @@
 # Secrets at rest
 
+## Rollback
+
+Once migrations 150 and 151 are applied and the matching API has started, there are only
+two ways back:
+
+1. **Restore a pg_dump taken before the deploy**, together with the old binaries.
+2. **Forward-fix only**: keep schema and API, fix the problem in a new release.
+
+An older API binary on the migrated database is **not** a rollback. Reasons:
+
+- **Sealed values (151).** At start the API seals TOTP keys, the SMTP password, Twilio, AI and
+  Hetzner tokens, SNMP communities and the RustDesk signing key in place (`qdtsec1:…`). An older
+  binary reads that string as the secret itself: every TOTP login fails (users are locked out),
+  mail, SMS, AI and SNMP stop. There is no unseal step.
+- **Placeholder agent tokens (150).** Tokens issued or rotated after the cutover exist only as
+  `key_hash`; `key` holds a `hashed:` placeholder. An older binary authenticates by `key`, so
+  those agents can no longer check in or connect to NATS. The plaintext cannot be recovered.
+
+Before the deploy (`deploy/deploy.sh` makes no database backup):
+
+```sh
+dump=/var/backups/qdt-rmm-before-150-151-$(date +%Y%m%d%H%M).dump
+pg_dump -Fc -d "$DATABASE_URL" -f "$dump"
+pg_restore -l "$dump" > /dev/null   # the dump is readable
+```
+
+Rollback with that dump: stop every process that uses the database (api, jobs, service-desk,
+remote-desktop, dashboard-live, backup-monitor, legacy-reports), restore the dump
+(`pg_restore --clean --if-exists -d "$DATABASE_URL" <dump>`), install the old binaries, start.
+Everything written since the deploy is lost (tickets, audit, check-ins, settings). Agents that
+already rotated their token have a token the restored database does not know and must be
+re-enrolled. Therefore keep the rollback window short: roll out the agent build with rotation
+support and request rotations only once a rollback is ruled out. Never run the plaintext
+cleanup in "Agent tokens" while a rollback is still possible.
+
 ## Sealed database fields (migration 151)
 
 These columns are sealed with the attachment keyring (`QDT_ATTACHMENT_KEY`, see
