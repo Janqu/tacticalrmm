@@ -24,7 +24,7 @@ func TestMCPNativeRouteContract(t *testing.T) {
 				"profile_id": float64(1), "run_id": float64(1), "restore_id": float64(1), "destination_id": float64(1), "target_agent": agent, "source_agent": agent, "paths": []any{"C:/test"}, "path": "C:/test", "agent": agent, "mode": "server",
 				"agent_id": agent, "script_id": float64(1), "policy_id": float64(1), "template_id": float64(1), "item_id": float64(1), "task_id": float64(1), "flow_id": float64(1), "draft_revision": float64(1), "enabled": true,
 				"alert_id": float64(1), "device_id": float64(1), "site_id": float64(11), "asset_id": float64(1), "article_id": float64(1), "revision": float64(1), "pid": float64(123), "expected_version": float64(1),
-				"ticket_id": float64(1), "plan_id": float64(1), "room_id": "room-1", "wazuh_id": "001", "op": "assign_group", "group": "default", "entry_id": float64(1), "from": "2026-12-01", "to": "2026-12-13",
+				"ticket_id": float64(1), "plan_id": float64(1), "room_id": "room-1", "wazuh_id": "001", "op": "assign_group", "group": "default", "entry_id": float64(1), "from": "2026-12-01", "to": "2026-12-13", "vmid": float64(100),
 				"name": "test", "title": "test", "body": "test", "inventory_number": "test", "ip": "192.0.2.1", "cidr": "192.0.2.0/24", "community": "public", "port": float64(161),
 				"kind": "check", "command": "whoami", "code": "whoami", "script_body": "whoami", "shell": "cmd", "action": "start", "service_name": "Spooler", "log_type": "System", "days": float64(1),
 				"data": map[string]any{"name": "test", "policy": float64(1), "check_type": "cpuload", "task_type": "scheduled"}, "changes": map[string]any{"notes": "test"},

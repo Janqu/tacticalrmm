@@ -4714,5 +4714,109 @@
       },
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_proxmox_status",
+    "description": "Live status of a Proxmox VE host via its RMM agent: node load and memory, storages, ZFS pools, cluster quorum, HA, replication, subscription, pending updates and disk health. Non-Proxmox hosts return supported=false. Takes up to a minute.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$",
+          "description": "RMM agent ID of the Proxmox VE host."
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_proxmox_guest",
+    "description": "Details of one VM or container on a Proxmox VE host: configuration (secrets removed), disks, networks, IP addresses from the guest agent, snapshots and newest vzdump backup.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$",
+          "description": "RMM agent ID of the Proxmox VE host."
+        },
+        "vmid": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 999999999,
+          "description": "Proxmox VMID of the VM or container."
+        }
+      },
+      "required": [
+        "agent_id",
+        "vmid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_proxmox_action",
+    "description": "Run a power or snapshot action on a Proxmox VE guest after user approval: start, shutdown (clean, optional timeout), reboot, stop (hard), snapshot_create, snapshot_rollback or snapshot_delete. Rollback and delete need an administrator. Waits up to about 3 minutes for the Proxmox task; a longer task keeps running on the host.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$",
+          "description": "RMM agent ID of the Proxmox VE host."
+        },
+        "vmid": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 999999999,
+          "description": "Proxmox VMID of the VM or container."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "start",
+            "shutdown",
+            "reboot",
+            "stop",
+            "snapshot_create",
+            "snapshot_rollback",
+            "snapshot_delete"
+          ]
+        },
+        "snapshot": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{1,39}$",
+          "description": "Snapshot name, required for snapshot actions."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Snapshot description, snapshot_create only."
+        },
+        "vmstate": {
+          "type": "boolean",
+          "description": "Include RAM state, snapshot_create on VMs only."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600,
+          "description": "Seconds to wait for a clean shutdown (default 180), shutdown only."
+        }
+      },
+      "required": [
+        "agent_id",
+        "vmid",
+        "action"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
