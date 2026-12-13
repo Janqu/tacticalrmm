@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
@@ -35,7 +36,7 @@ func (s *Server) writeAgentService(c fiber.Ctx) error {
 		if err := s.DB.WithContext(c.Context()).Table("agents_agent").Select("plat").Where("id = ?", pk).Scan(&platform).Error; err != nil {
 			return err
 		}
-		if platform == "linux" || platform == "darwin" {
+		if platform == "darwin" {
 			return c.Status(400).JSON("Please use 'Recover Connection' instead.")
 		}
 	}
@@ -57,6 +58,9 @@ func (s *Server) writeAgentService(c fiber.Ctx) error {
 	value, messages := choiceField(raw, choices...)
 	if len(messages) != 0 {
 		return validationError{field: messages}
+	}
+	if isAgentOwnService(name) && (value == "stop" || value == "restart" || value == "disabled") {
+		return c.Status(400).JSON("The RMM agent service cannot be stopped or disabled from here.")
 	}
 	status, body, err := executeServiceWrite(c.Context(), s.NATS.Request, id, name, value, edit)
 	if err != nil {
@@ -132,4 +136,14 @@ func serviceWriteAck(reply any, err error, edit bool) (bool, string, error) {
 		return false, message, nil
 	}
 	return false, "Something went wrong", nil
+}
+
+// isAgentOwnService erkennt den Dienst des RMM-Agents selbst: Stoppen trennt die Verbindung,
+// ein Neustart als stop+start käme nie beim zweiten Schritt an.
+func isAgentOwnService(name string) bool {
+	switch strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".service") {
+	case "tacticalrmm", "tacticalagent":
+		return true
+	}
+	return false
 }
