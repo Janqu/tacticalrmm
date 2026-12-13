@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -158,6 +159,26 @@ func ssoSettingsInput(input map[string]json.RawMessage) (string, error) {
 	return string(settings), err
 }
 
+// ssoRoleGuard keeps non-superusers from making SSO sign-ups superusers. The
+// role is read as ssoProviderRole reads it; an unparsable role grants nothing.
+func ssoRoleGuard(tx *gorm.DB, c fiber.Ctx, raw json.RawMessage) error {
+	if principalSuperuser(principal(c)) {
+		return nil
+	}
+	id, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+	if err != nil {
+		return nil
+	}
+	super, err := roleSuperuser(tx, &id)
+	if err != nil {
+		return err
+	}
+	if super {
+		return fiber.NewError(403, superuserOnly)
+	}
+	return nil
+}
+
 func (h *ssoHandlers) addProvider(c fiber.Ctx) error {
 	input, err := jsonObject(c)
 	if err != nil {
@@ -165,6 +186,9 @@ func (h *ssoHandlers) addProvider(c fiber.Ctx) error {
 	}
 	settings, err := ssoSettingsInput(input)
 	if err != nil {
+		return err
+	}
+	if err := ssoRoleGuard(h.DB.WithContext(c.Context()), c, input["role"]); err != nil {
 		return err
 	}
 	problems := validationError{}
@@ -217,6 +241,9 @@ func (h *ssoHandlers) updateProvider(c fiber.Ctx) error {
 		}
 		settings, err := ssoSettingsInput(input)
 		if err != nil {
+			return err
+		}
+		if err := ssoRoleGuard(tx, c, input["role"]); err != nil {
 			return err
 		}
 		values := map[string]any{"settings": gorm.Expr("?::jsonb", settings)}

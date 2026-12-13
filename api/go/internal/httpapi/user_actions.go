@@ -54,6 +54,9 @@ func (s *Server) userAction(c fiber.Ctx) error {
 			status, response = 400, "The root user cannot be modified from the UI"
 			return nil
 		}
+		if err := guardSuperuserAccount(tx, actor, user); err != nil {
+			return err
+		}
 		values := map[string]any{"totp_key": ""}
 		response = fmt.Sprintf("%s's Two-Factor key was reset. Have them sign in again to setup", user.Username)
 		if c.Method() == fiber.MethodPost {

@@ -17,8 +17,8 @@ const coreSettingsTable = "core_coresettings"
 
 // Secrets are masked in responses (tokens) and redacted in audit entries (all).
 var (
-	maskedTokenFields = []string{"open_ai_token", "minimax_token", "hetzner_token"}
 	coreSecretFields  = []string{"open_ai_token", "minimax_token", "hetzner_token", "twilio_auth_token", "twilio_account_sid", "smtp_host_password"}
+	maskedTokenFields = coreSecretFields
 	coreArrayColumns  = map[string]bool{"email_alert_recipients": true, "sms_alert_recipients": true}
 )
 
@@ -64,6 +64,10 @@ func (s *Server) getCoreSettings(c fiber.Ctx) error {
 	}
 	for _, field := range maskedTokenFields {
 		row[field] = maskToken(row[field])
+	}
+	// No password characters at all, not even the token mask's last four.
+	if text, _ := row["smtp_host_password"].(string); text != "" {
+		row["smtp_host_password"] = ssoSecretMask
 	}
 	row["all_timezones"] = allTimezones
 	return c.JSON(row)

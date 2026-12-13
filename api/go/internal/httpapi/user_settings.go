@@ -151,7 +151,7 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 		if err := tx.Where("user_id = ?", before.ID).Delete(&accounts.Token{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&mcpOAuthGrant{}).Where("user_id = ?", before.ID).Update("revoked", true).Error; err != nil {
+		if err := revokeOAuthGrants(tx, before.ID); err != nil {
 			return err
 		}
 	}
@@ -230,7 +230,8 @@ func validateUserUI(db *gorm.DB, input map[string]json.RawMessage) (map[string]a
 		var value any
 		var messages []string
 		switch field {
-		case "dark_mode", "show_community_scripts", "clear_search_when_switching", "block_dashboard_login":
+		// block_dashboard_login is an admin setting: self-service must not lift it.
+		case "dark_mode", "show_community_scripts", "clear_search_when_switching":
 			value, messages = booleanField(raw)
 		case "loading_bar_color", "dash_info_color", "dash_positive_color", "dash_negative_color", "dash_warning_color":
 			value, messages = charField(raw, 255, false, false)

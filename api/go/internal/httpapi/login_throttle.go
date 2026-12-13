@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -46,19 +47,17 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 	if s.Login.SecretKey == "" || s.Login.Redis == nil {
 		return fiber.NewError(503, "Login is not configured.")
 	}
-	if c.Locals("principal") != nil && (c.Path() == "/v2/login/" || c.Path() == "/v2/checkcreds/") {
-		return c.Next()
-	}
+	// Login and checkcreds always count per client IP and per target username:
+	// a valid token or API key must not lift the password-guessing limit.
+	loginPath := c.Path() == "/v2/login/" || c.Path() == "/v2/checkcreds/"
 	// Match DRF NUM_PROXIES=None. The ingress must replace client-supplied XFF.
 	ident := c.IP()
 	if forwarded := c.Get("X-Forwarded-For"); forwarded != "" {
 		ident = strings.Join(strings.Fields(forwarded), "")
 	}
-	hash := sha256.Sum256([]byte(ident))
 	scope, minute, day := "login", s.Login.LoginMinute, s.Login.LoginDay
-	if c.Locals("principal") != nil {
+	if c.Locals("principal") != nil && !loginPath {
 		scope, ident = "reauth", fmt.Sprint(principal(c).User.ID)
-		hash = sha256.Sum256([]byte(ident))
 	}
 	if c.Path() == "/v2/checkcreds/" {
 		scope, minute, day = "check_creds", s.Login.CheckMinute, s.Login.CheckDay
@@ -73,10 +72,24 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 	if prefix == "" {
 		prefix = "trmm:go:throttle:"
 	}
-	key := prefix + "{" + scope + ":" + hex.EncodeToString(hash[:]) + "}"
-	wait, err := loginThrottleScript.Run(c.Context(), s.Login.Redis, []string{key + ":min", key + ":day"}, 60, minute, 86400, day).Int()
-	if err != nil {
-		return fiber.NewError(503, "Login rate limiter unavailable.")
+	keyFor := func(scope, ident string) string {
+		hash := sha256.Sum256([]byte(ident))
+		return prefix + "{" + scope + ":" + hex.EncodeToString(hash[:]) + "}"
+	}
+	keys := []string{keyFor(scope, ident)}
+	if loginPath {
+		if username := throttleUsername(c); username != "" {
+			keys = append(keys, keyFor(scope+"_user", username))
+		}
+	}
+	wait := 0
+	// One script run per key pair: each pair shares a cluster hash slot.
+	for _, key := range keys {
+		n, err := loginThrottleScript.Run(c.Context(), s.Login.Redis, []string{key + ":min", key + ":day"}, 60, minute, 86400, day).Int()
+		if err != nil {
+			return fiber.NewError(503, "Login rate limiter unavailable.")
+		}
+		wait = max(wait, n)
 	}
 	if wait > 0 {
 		c.Set("Retry-After", fmt.Sprint(wait))
@@ -87,4 +100,15 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 		return fiber.NewError(429, fmt.Sprintf("Request was throttled. Expected available in %d %s.", wait, unit))
 	}
 	return c.Next()
+}
+
+// throttleUsername is the login username as the login view reads it,
+// lower-cased so case variants share one budget.
+func throttleUsername(c fiber.Ctx) string {
+	var input map[string]json.RawMessage
+	if json.Unmarshal(c.Body(), &input) != nil {
+		return ""
+	}
+	username, _, _ := loginFields(input)
+	return strings.ToLower(username)
 }
