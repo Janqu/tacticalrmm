@@ -170,5 +170,9 @@ func (o *aiOpenAITools) complete(ctx context.Context, messages []aiMessage, run 
 		// reasoning models need back next to their function calls.
 		payload = map[string]any{"model": o.model, "instructions": aiNativeSystemPrompt, "previous_response_id": id,
 			"input": outputs, "tools": aiOpenAIToolDefs}
+		if round+1 >= aiClaudeMaxRounds {
+			// Last round: no more tools, the model has to answer with what it has.
+			payload["tool_choice"] = "none"
+		}
 	}
 }

@@ -10,6 +10,7 @@ func (s *Server) registerSoftwareReads(app *fiber.App) {
 	app.Head("/software/chocos/", s.authenticate, func(c fiber.Ctx) error { return fiber.NewError(405, `Method "HEAD" not allowed.`) })
 	app.Get("/software/chocos/", s.authenticate, s.readChocoCatalog)
 	read := []string{fiber.MethodGet, fiber.MethodHead}
+	app.Add(read, "/software/search/", s.authenticate, requireRead("can_list_software", "can_manage_software"), s.readSoftwareSearch)
 	app.Add(read, "/software/", s.authenticate, requireRead("can_list_software", "can_manage_software"), s.readInstalledSoftware)
 	app.Add(read, "/software/:agent_id/", s.authenticate, requireRead("can_list_software", "can_manage_software"), s.readInstalledSoftware)
 }

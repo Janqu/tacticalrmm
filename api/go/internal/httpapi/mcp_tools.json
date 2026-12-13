@@ -4714,5 +4714,29 @@
       },
       "additionalProperties": false
     }
+  },
+  {
+    "name": "search_software",
+    "description": "Search the stored software inventory of all devices in scope by program name (case-insensitive substring, e.g. 'TeamViewer'), including offline devices. Returns every installation with device, client, site, last_seen, version and publisher, plus per product the newest version seen in the fleet and how many installations are older (outdated). Use this for fleet-wide questions such as 'who has an old version of X' instead of running commands; 'newest' means newest seen in the fleet, not the vendor's latest release.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "client": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Optional exact client name"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
   }
 ]

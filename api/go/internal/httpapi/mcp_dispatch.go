@@ -119,6 +119,8 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 		return get(path)
 	}
 	switch name {
+	case "search_software":
+		return call("GET", "/software/search/", query(map[string]string{"name": "name", "client": "client"}), nil)
 	case "get_latest_snmp_readings", "list_snmp_devices":
 		q := query(map[string]string{"site_id": "site", "client_id": "client"})
 		if q.Get("site") != "" {

@@ -53,6 +53,8 @@ var aiChatSystemPrompt = func() string {
 		"</tool_call>\n" +
 		"After you receive tool results, respond to the user with a concise, helpful summary.\n" +
 		"Do not ask the user for passwords, API keys, or other secrets.\n" +
+		"Answer from the read tools (e.g. search_software for fleet-wide software questions). Never use " +
+		"run_command or scripts to inspect the RMM server, its database or its code; if no tool covers a question, say so.\n" +
 		"For read-only tools you may call them directly. For tools that change state " +
 		"(run_command, run_script, reboot_agent, kill_process, control_service, run_checks), " +
 		"you MUST ask the user for confirmation first and output the tool call only after they confirm.\n" +
