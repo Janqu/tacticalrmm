@@ -120,6 +120,8 @@ func run(logger *slog.Logger) error {
 			user = "tacticalrmm"
 		}
 		if password == "" {
+			// Legacy installs share the Django SECRET_KEY with NATS; keep them running.
+			logger.Warn("NATS_PASSWORD is not set; falling back to the session signing key as NATS password. Set a separate NATS_PASSWORD (also in the NATS server config): a leak of one secret currently exposes both.")
 			password = secretKey
 		}
 		if password == "" {
