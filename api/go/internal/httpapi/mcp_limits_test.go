@@ -15,6 +15,7 @@ import (
 )
 
 func TestMCPIngressLimits(t *testing.T) {
+	trustTestPeer(t)
 	t.Setenv("QDT_MCP_PUBLIC_URL", "https://mcp.example")
 	app := fiber.New()
 	server := &Server{}

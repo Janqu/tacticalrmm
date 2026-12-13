@@ -79,7 +79,7 @@ func (s *Server) uninstallSoftware(c fiber.Ctx) error {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: username, Agent: &agent.Hostname, AgentID: &id, Action: "execute_command", ObjectType: "agent",
-			AfterValue: command, Message: username + " issued cmd command on " + agent.Hostname + ".", DebugInfo: map[string]any{"ip": c.IP()}})
+			AfterValue: command, Message: username + " issued cmd command on " + agent.Hostname + ".", DebugInfo: map[string]any{"ip": clientIP(c)}})
 	})
 	if err != nil {
 		return err

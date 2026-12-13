@@ -104,7 +104,7 @@ func (s *Server) agentSecurityPolicy(c fiber.Ctx) error {
 			AfterValue: map[string]any{
 				"enabled": *update.Enabled, "detection_level": *update.DetectionLevel,
 				"dns_domains": update.DNSDomains, "blocking_level": *update.BlockingLevel, "disabled_features": *update.DisabledFeatures,
-			}, DebugInfo: map[string]any{"ip": c.IP()},
+			}, DebugInfo: map[string]any{"ip": clientIP(c)},
 		}); err != nil {
 			return err
 		}

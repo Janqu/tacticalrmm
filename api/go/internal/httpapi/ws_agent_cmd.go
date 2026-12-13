@@ -236,7 +236,7 @@ func (s *Server) agentCmdWS(c fiber.Ctx, origins []string) error {
 			w.send(fiber.Map{"error": "The streaming feature requires agent version 2.10.0 or higher.", "status": 400})
 		})
 	}
-	username, ip := p.User.Username, c.IP()
+	username, ip := p.User.Username, clientIP(c)
 	sess := cmdSession{agentID: id, validate: s.agentSessionValidator(c, id, "can_send_cmd"), record: func(ctx context.Context, cmd streamCommand) (int64, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()

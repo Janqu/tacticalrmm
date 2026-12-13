@@ -48,7 +48,7 @@ func (s *Server) dispatchAgentWOL(c fiber.Ctx) error {
 // dispatchNativeWOL is shared by staff and the customer portal; actor names the
 // requester in the audit log. Callers check permission and scope first.
 func (s *Server) dispatchNativeWOL(c fiber.Ctx, actor, targetID string, target wolAgent) error {
-	r, err := s.nativeWOL(c.Context(), c.IP(), actor, targetID, target)
+	r, err := s.nativeWOL(c.Context(), clientIP(c), actor, targetID, target)
 	if err != nil {
 		return err
 	}

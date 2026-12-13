@@ -602,7 +602,7 @@ func (s *Server) rustDeskDeploy(c fiber.Ctx) error {
 	}
 	var messages []agentbus.Message
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := audit.Write(tx, audit.Entry{Username: username, Action: "rustdesk_deploy", ObjectType: "bulk", Message: fmt.Sprintf("%s requested RustDesk install/update on %d agents", username, len(jobs)), DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		if err := audit.Write(tx, audit.Entry{Username: username, Action: "rustdesk_deploy", ObjectType: "bulk", Message: fmt.Sprintf("%s requested RustDesk install/update on %d agents", username, len(jobs)), DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		for _, j := range jobs {

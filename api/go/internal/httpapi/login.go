@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 	"reflect"
 	"strings"
 	"time"
@@ -59,16 +58,7 @@ func loginFields(input map[string]json.RawMessage) (string, string, validationEr
 }
 
 func loginIP(c fiber.Ctx) string {
-	// Like the default IpWare chain, accept the first XFF address supplied by
-	// the reverse proxy. Deployments must strip untrusted forwarding headers.
-	value := c.IP()
-	if forwarded := c.Get("X-Forwarded-For"); forwarded != "" {
-		value = strings.TrimSpace(strings.Split(forwarded, ",")[0])
-	}
-	if ip, err := netip.ParseAddr(value); err == nil {
-		return ip.String()
-	}
-	return ""
+	return clientIP(c)
 }
 
 func loginAudit(tx *gorm.DB, c fiber.Ctx, username, reason string) error {

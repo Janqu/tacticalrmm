@@ -231,7 +231,7 @@ func (s *Server) testScript(c fiber.Ctx) error {
 	username := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(ctx), audit.Entry{Username: username, Agent: &hostname, AgentID: &id,
 		Action: "execute_script", ObjectType: "agent", BeforeValue: payload, AfterValue: after,
-		Message: username + " tested a script on " + hostname, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		Message: username + " tested a script on " + hostname, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	return c.Status(status).Type("json").Send(encoded)

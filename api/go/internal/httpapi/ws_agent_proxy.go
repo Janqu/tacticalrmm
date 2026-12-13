@@ -55,7 +55,7 @@ func (s *Server) agentRemoteProxyWS(c fiber.Ctx, origins []string) error {
 	if err != nil {
 		return errForbidden()
 	}
-	username, ip := p.User.Username, strings.Clone(c.IP())
+	username, ip := p.User.Username, clientIP(c)
 	protocol := ""
 	if ticket.Protocol == "rdp" {
 		protocol = "guacamole"

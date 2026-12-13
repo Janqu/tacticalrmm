@@ -67,7 +67,7 @@ func (s *Server) deleteUser(c fiber.Ctx) error {
 			Username: actor.Username, ObjectType: "user", Action: "delete", BeforeValue: value,
 			Message: actor.Username + " deleted user " + user.Username,
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetUpdateDeleteUser",
-				"view_func": "GetUpdateDeleteUser", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": c.IP()},
+				"view_func": "GetUpdateDeleteUser", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": clientIP(c)},
 		})
 	})
 	if err != nil {

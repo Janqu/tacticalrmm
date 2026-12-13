@@ -245,6 +245,6 @@ func writeAPIKeyAudit(tx *gorm.DB, c fiber.Ctx, action, object string, before, a
 		Username: actor, Action: action, ObjectType: "apikey",
 		BeforeValue: before, AfterValue: after, Message: actor + " " + verb + " apikey " + object,
 		DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": view,
-			"view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": c.IP()},
+			"view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": clientIP(c)},
 	})
 }

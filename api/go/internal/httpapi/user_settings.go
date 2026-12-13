@@ -180,7 +180,7 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 		Username: actor, ObjectType: "user", Action: "modify",
 		BeforeValue: beforeValue, AfterValue: afterValue, Message: actor + " modified user " + after.Username,
 		DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": view,
-			"view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": c.IP()},
+			"view_func": view, "view_args": []any{}, "view_kwargs": kwargs, "ip": clientIP(c)},
 	})
 }
 

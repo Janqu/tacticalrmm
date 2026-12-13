@@ -264,7 +264,7 @@ func (s *Server) runSNMPDiscovery(c fiber.Ctx, agent snmpProvisionAgent, host st
 	hostname := redactText(agent.Hostname)
 	agentID := redactText(agent.AgentID)
 	auditCtx, cancelAudit := context.WithTimeout(context.Background(), 5*time.Second)
-	err = audit.Write(s.DB.WithContext(auditCtx), audit.Entry{Username: username, Agent: &hostname, AgentID: &agentID, Action: "discover", ObjectType: "snmp_discovery", BeforeValue: safePayload.(map[string]any), AfterValue: sanitized, Message: username + " requested native SNMP discovery on " + hostname, DebugInfo: map[string]any{"ip": redactText(c.IP())}})
+	err = audit.Write(s.DB.WithContext(auditCtx), audit.Entry{Username: username, Agent: &hostname, AgentID: &agentID, Action: "discover", ObjectType: "snmp_discovery", BeforeValue: safePayload.(map[string]any), AfterValue: sanitized, Message: username + " requested native SNMP discovery on " + hostname, DebugInfo: map[string]any{"ip": redactText(clientIP(c))}})
 	cancelAudit()
 	if err != nil {
 		return err

@@ -164,7 +164,7 @@ func (s *Server) addAccount(c fiber.Ctx) error {
 		if err := audit.Write(tx, audit.Entry{Username: actor, ObjectType: "user", Action: "add",
 			AfterValue: after, Message: actor + " added user " + user.Username,
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetAddUsers", "view_func": "GetAddUsers",
-				"view_args": []any{}, "view_kwargs": map[string]any{}, "ip": c.IP()}}); err != nil {
+				"view_args": []any{}, "view_kwargs": map[string]any{}, "ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		now := time.Now().UTC()

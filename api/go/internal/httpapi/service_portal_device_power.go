@@ -167,7 +167,7 @@ func (s *Server) portalDevicePowerAction(c fiber.Ctx) error {
 		if s.NATS == nil {
 			return fiber.NewError(503, "Gerätesteuerung ist derzeit nicht verfügbar.")
 		}
-		result, err := s.nativeWOL(c.Context(), c.IP(), contact.Email, agent.AgentID, agent.wolAgent)
+		result, err := s.nativeWOL(c.Context(), clientIP(c), contact.Email, agent.AgentID, agent.wolAgent)
 		if err != nil {
 			return err
 		}

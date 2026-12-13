@@ -73,7 +73,7 @@ func (s *Server) sendAgentRawCommand(c fiber.Ctx) error {
 	// and return the failure; neither the remote command nor audit is retried.
 	err = audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: username, Agent: &hostname, AgentID: &id,
 		Action: "execute_command", ObjectType: "agent", AfterValue: command.Command,
-		Message: username + " issued " + command.Shell + " command on " + hostname + ".", DebugInfo: map[string]any{"ip": c.IP()}})
+		Message: username + " issued " + command.Shell + " command on " + hostname + ".", DebugInfo: map[string]any{"ip": clientIP(c)}})
 	if err != nil {
 		return err
 	}

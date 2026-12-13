@@ -43,7 +43,7 @@ func (s *Server) addRole(c fiber.Ctx) error {
 		after["can_view_clients"], after["can_view_sites"] = []int64{}, []int64{}
 		actor := principal(c).User.Username
 		if err := audit.Write(tx, audit.Entry{Username: actor, ObjectType: "role", Action: "add", Message: actor + " added role " + role.Name, AfterValue: after,
-			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetAddRoles", "view_func": "GetAddRoles", "view_args": []any{}, "view_kwargs": map[string]any{}, "ip": c.IP()}}); err != nil {
+			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetAddRoles", "view_func": "GetAddRoles", "view_args": []any{}, "view_kwargs": map[string]any{}, "ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		now := time.Now().UTC()

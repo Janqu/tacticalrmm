@@ -116,6 +116,9 @@ type Config struct {
 
 func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login, RootUser: config.RootUser, Cache: config.Cache, NATS: config.NATS, NATSAuth: config.NATSAuth}
+	if logger != nil {
+		logger.Info("X-Forwarded-For is trusted only from these proxies (TRUSTED_PROXIES)", "prefixes", fmt.Sprint(trustedProxies()))
+	}
 	s.tickets = newServerState()
 	s.ServiceDesk = config.ServiceDesk
 	s.Scanner = config.Scanner

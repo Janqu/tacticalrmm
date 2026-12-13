@@ -162,7 +162,7 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 	if err != nil {
 		return errForbidden()
 	}
-	ip := strings.Clone(c.IP())
+	ip := clientIP(c)
 	return wsUpgrade(c, origins, func(w *wsConn) {
 		username := p.User.Username
 		canInput, canClipboard := p.Can("can_remote_input"), p.Can("can_remote_clipboard")

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -36,22 +35,6 @@ type mcpToolDefinition struct {
 type mcpOriginKey struct{}
 
 const mcpOriginHeader = "X-Qdt-Mcp-Origin"
-
-func mcpOriginIP(peer, forwarded string) string {
-	addr, err := netip.ParseAddr(peer)
-	if err != nil {
-		return ""
-	}
-	if addr.Unmap().IsLoopback() {
-		// The local reverse proxy appends its observed peer at the right edge.
-		parts := strings.Split(forwarded, ",")
-		addr, err = netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1]))
-		if err != nil {
-			return ""
-		}
-	}
-	return addr.Unmap().String()
-}
 
 // All tools call the same authenticated REST handlers in-process: no admin
 // credential, alternate database access, network target, or Python executor.
@@ -107,7 +90,7 @@ func (s *Server) registerMCP(app *fiber.App, origins []string) {
 		if !mcpRoleAllows(p, true) || (phone != nil && p.User.ID != phone.owner) {
 			return errForbidden()
 		}
-		c.Request().Header.Set(mcpOriginHeader, mcpOriginIP(c.RequestCtx().RemoteIP().String(), c.Get("X-Forwarded-For")))
+		c.Request().Header.Set(mcpOriginHeader, clientIP(c))
 		c.Locals("principal", p)
 		c.Set("Cache-Control", "no-store")
 		return c.Next()

@@ -180,6 +180,7 @@ done
 
 // Hinter dem Reverse Proxy ist c.IP() für alle gleich; das Limit gilt je Client.
 func TestSetupResolveRateLimitPerClient(t *testing.T) {
+	trustTestPeer(t)
 	app := fiber.New()
 	(&Server{}).registerAgentInstaller(app)
 	call := func(ip string, want int) {
