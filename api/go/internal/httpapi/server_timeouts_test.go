@@ -186,7 +186,8 @@ func TestSNMPDiscoveryTimeout(t *testing.T) {
 		{"GET", "/qdt_snmp/discover/", 30 * time.Second},
 		{"POST", "/qdt_snmp/discover", 30 * time.Second},
 		{"POST", "/qdt_snmp/discover/extra/", 30 * time.Second},
-		{"POST", "/qdt_snmp/scan/", 30 * time.Second},
+		{"POST", "/qdt_snmp/scan/", 50 * time.Second},
+		{"GET", "/qdt_snmp/scan/", 30 * time.Second},
 	} {
 		if got := timeoutForRequest(tc.method, tc.path); got != tc.want {
 			t.Fatalf("%s %s: %s", tc.method, tc.path, got)
