@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/sensors"
 	"github.com/nats-io/nats.go"
+	"github.com/ugorji/go/codec"
 	"gorm.io/gorm"
 )
 
@@ -37,7 +39,22 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		return err
 	}
 	defer nc.Close()
+	// Last hello per agent; callbacks of one subscription run serially.
+	hellos := map[string]time.Time{}
 	sub, err := nc.QueueSubscribe("*", "qdt-rmm-telemetry", func(msg *nats.Msg) {
+		if msg.Reply == "agent-sensors" {
+			report, err := telemetrySensors(msg, time.Now())
+			if err != nil {
+				logger.Warn("invalid agent sensor report rejected")
+				return
+			}
+			callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := storeSensors(callCtx, db, report); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.Error("agent sensor update failed", "error", err)
+			}
+			return
+		}
 		updates, err := telemetryUpdates(msg)
 		if err != nil {
 			logger.Warn("invalid agent telemetry rejected")
@@ -50,6 +67,12 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		defer cancel()
 		if err := storeTelemetry(callCtx, db, msg.Subject, updates); err != nil {
 			logger.Error("agent telemetry update failed", "error", err)
+			return
+		}
+		if msg.Reply == "agent-hello" && helloStartsSession(hellos, msg.Subject, time.Now()) {
+			if err := sendSensorsConfig(callCtx, nc, db, msg.Subject); err != nil {
+				logger.Debug("sensor configuration not sent", "error", err)
+			}
 		}
 	})
 	if err != nil {
@@ -73,12 +96,71 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 	}
 }
 
-func storeTelemetry(ctx context.Context, db *gorm.DB, agentID string, updates map[string]any) error {
-	return db.WithContext(ctx).Table("agents_agent").Where(`agent_id = ? AND EXISTS (
+// enrolledAgent limits telemetry to agents with an active, token-bearing agent account.
+const enrolledAgent = `agent_id = ? AND EXISTS (
  SELECT 1 FROM accounts_user u JOIN authtoken_token t ON t.user_id=u.id
  WHERE u.agent_id=agents_agent.id AND u.username=agents_agent.agent_id
  AND u.is_active AND NOT u.is_superuser AND NOT u.is_staff AND NOT u.is_installer_user
- AND length(t.key)>0)`, agentID).Updates(updates).Error
+ AND length(t.key)>0)`
+
+func storeTelemetry(ctx context.Context, db *gorm.DB, agentID string, updates map[string]any) error {
+	return db.WithContext(ctx).Table("agents_agent").Where(enrolledAgent, agentID).Updates(updates).Error
+}
+
+// telemetrySensors validates an "agent-sensors" push: size before decoding,
+// subject equals the reported agent, then the reading contract.
+func telemetrySensors(msg *nats.Msg, now time.Time) (sensors.Report, error) {
+	if !literalSubject(msg.Subject) || strings.Contains(msg.Subject, ".") || len(msg.Subject) > 200 || len(msg.Data) > sensors.MaxEncodedBytes {
+		return sensors.Report{}, errInvalidTelemetry
+	}
+	value, err := decodeReply(msg.Data)
+	if err != nil {
+		return sensors.Report{}, errInvalidTelemetry
+	}
+	report, err := sensors.Parse(value, now)
+	if err != nil || report.AgentID != msg.Subject {
+		return sensors.Report{}, errInvalidTelemetry
+	}
+	return report, nil
+}
+
+// helloStartsSession reports a first hello or one after a gap longer than
+// the hello interval (agent restart or reconnect): then the agent gets its
+// sensor configuration again.
+func helloStartsSession(hellos map[string]time.Time, agentID string, now time.Time) bool {
+	last, seen := hellos[agentID]
+	hellos[agentID] = now
+	return !seen || now.Sub(last) > 150*time.Second
+}
+
+func sendSensorsConfig(ctx context.Context, nc *nats.Conn, db *gorm.DB, agentID string) error {
+	var pk int64
+	q := db.WithContext(ctx).Table("agents_agent").Select("id").Where(enrolledAgent, agentID).Limit(1).Scan(&pk)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return q.Error
+	}
+	config, err := sensors.AgentConfig(db.WithContext(ctx), pk)
+	if err != nil {
+		return err
+	}
+	var data []byte
+	if err := codec.NewEncoderBytes(&data, messageHandle()).Encode(map[string]any{"func": "sensors_config", "payload": map[string]string{"config": config}}); err != nil {
+		return err
+	}
+	return nc.Publish(agentID, data)
+}
+
+func storeSensors(ctx context.Context, db *gorm.DB, report sensors.Report) error {
+	var pk int64
+	q := db.WithContext(ctx).Table("agents_agent").Select("id").Where(enrolledAgent, report.AgentID).Limit(1).Scan(&pk)
+	if q.Error != nil {
+		return q.Error
+	}
+	if q.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	_, err := sensors.Ingest(ctx, db, pk, report)
+	return err
 }
 
 func telemetryUpdates(msg *nats.Msg) (map[string]any, error) {

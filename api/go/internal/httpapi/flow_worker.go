@@ -285,6 +285,10 @@ func (s *Server) processFlowStep(ctx context.Context) (bool, error) {
 			}
 			port = fmt.Sprint(truth)
 			output["matches"] = truth
+		case "sensors":
+			if output, err = flowSensorStep(tx, w.AgentID, node.Config); err != nil {
+				return err
+			}
 		case "ticket":
 			var ticket int64
 			// A constraint error must not prevent recording the failed step.

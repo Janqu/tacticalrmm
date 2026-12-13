@@ -73,6 +73,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	if mcpProxmoxTools[name] {
 		return executeMCPProxmox(name, a, call)
 	}
+	if mcpSensorTools[name] {
+		return executeMCPSensors(name, a, call)
+	}
 	if mcpArticleMediaTools[name] {
 		return executeMCPArticleMedia(name, a, call)
 	}

@@ -196,3 +196,42 @@ func TestTelemetryPostgres(t *testing.T) {
 		t.Fatalf("remote_control not stored: %q", remoteMode)
 	}
 }
+
+func TestTelemetrySensorsDecoding(t *testing.T) {
+	now := time.Now().UTC()
+	valid := map[string]any{"agent_id": "agent-test", "collected_at": now.Format(time.RFC3339),
+		"readings": []any{map[string]any{"sensor": "memory", "metric": "used_percent", "value": 42.5, "unit": "%", "state": "ok"}}}
+	report, err := telemetrySensors(telemetryMessage(t, "agent-sensors", valid), now)
+	if err != nil || len(report.Readings) != 1 || *report.Readings[0].Value != 42.5 {
+		t.Fatalf("valid report: %+v %v", report, err)
+	}
+	// MessagePack time values have no JSON counterpart; agents must send strings.
+	withTime := map[string]any{"agent_id": "agent-test", "collected_at": now, "readings": []any{}}
+	var data []byte
+	if err := codec.NewEncoderBytes(&data, &codec.MsgpackHandle{WriteExt: true}).Encode(withTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := telemetrySensors(&nats.Msg{Subject: "agent-test", Reply: "agent-sensors", Data: data}, now); err == nil {
+		t.Fatal("msgpack time value accepted")
+	}
+	other := map[string]any{"agent_id": "agent-other", "collected_at": now.Format(time.RFC3339), "readings": []any{}}
+	if _, err := telemetrySensors(telemetryMessage(t, "agent-sensors", other), now); err == nil {
+		t.Fatal("report for another agent accepted")
+	}
+	big := map[string]any{"agent_id": "agent-test", "collected_at": now.Format(time.RFC3339), "readings": []any{},
+		"padding": strings.Repeat("x", 300<<10)}
+	if _, err := telemetrySensors(telemetryMessage(t, "agent-sensors", big), now); err == nil {
+		t.Fatal("oversized report accepted")
+	}
+	if updates, err := telemetryUpdates(telemetryMessage(t, "agent-sensors", valid)); updates != nil || err != nil {
+		t.Fatal("sensor reports must not reach agent column updates")
+	}
+}
+
+func TestHelloStartsSession(t *testing.T) {
+	hellos := map[string]time.Time{}
+	t0 := time.Now()
+	if !helloStartsSession(hellos, "a", t0) || helloStartsSession(hellos, "a", t0.Add(60*time.Second)) || !helloStartsSession(hellos, "a", t0.Add(5*time.Minute)) {
+		t.Fatal("config must be resent on first hello and after a gap only")
+	}
+}
