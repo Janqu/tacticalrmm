@@ -241,7 +241,55 @@ func (st eeAssetStore) saveField(name string, content []byte) (string, error) {
 	if err := eeValidateFileName(name, true); err != nil {
 		return "", err
 	}
+	if err := eeCheckAsset(name, content); err != nil {
+		return "", err
+	}
 	return st.write(name, content)
+}
+
+// eeAssetTypes is the upload allowlist and the Content-Type eeAssetServe sends
+// per extension. Assets are served without auth, so nothing a browser would
+// run as a document (html, svg, xml, js) may be stored.
+var eeAssetTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".ico": "image/x-icon",
+	".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
+	".css": "text/css; charset=utf-8",
+}
+
+// eeCheckAsset rejects extensions outside eeAssetTypes and binary content
+// whose magic bytes do not match the extension.
+func eeCheckAsset(name string, content []byte) error {
+	ext := strings.ToLower(path.Ext(name))
+	if _, ok := eeAssetTypes[ext]; !ok {
+		return eeSuspicious(fmt.Sprintf("File type '%s' is not allowed for report assets", ext))
+	}
+	has := func(prefix string) bool { return bytes.HasPrefix(content, []byte(prefix)) }
+	var ok bool
+	switch ext {
+	case ".png":
+		ok = has("\x89PNG\r\n\x1a\n")
+	case ".jpg", ".jpeg":
+		ok = has("\xff\xd8\xff")
+	case ".gif":
+		ok = has("GIF87a") || has("GIF89a")
+	case ".webp":
+		ok = len(content) >= 12 && has("RIFF") && string(content[8:12]) == "WEBP"
+	case ".ico":
+		ok = has("\x00\x00\x01\x00")
+	case ".woff":
+		ok = has("wOFF")
+	case ".woff2":
+		ok = has("wOF2")
+	case ".ttf", ".otf":
+		ok = has("\x00\x01\x00\x00") || has("OTTO") || has("true")
+	case ".css":
+		ok = true // served as text/css with nosniff
+	}
+	if !ok {
+		return eeSuspicious(fmt.Sprintf("File content does not match its '%s' extension", ext))
+	}
+	return nil
 }
 
 // write is FileSystemStorage._save.
@@ -502,6 +550,15 @@ func (s *Server) eeAssetRename(c fiber.Ctx) error {
 	to, err := st.path(name)
 	if err != nil {
 		return eeFSError(c, err)
+	}
+	if info, err := os.Stat(from); err == nil && info.Mode().IsRegular() {
+		content, err := os.ReadFile(from)
+		if err != nil {
+			return eeFSError(c, err)
+		}
+		if err := eeCheckAsset(name, content); err != nil {
+			return eeFSError(c, err)
+		}
 	}
 	if err := os.Rename(from, to); err != nil {
 		return eeFSError(c, err)
@@ -833,7 +890,18 @@ func (s *Server) eeAssetServe(c fiber.Ctx) error {
 		return fiber.NewError(403, forbiddenMessage)
 	}
 	c.Set("X-Accel-Redirect", "/assets/"+requested)
-	c.Set("Content-Type", "text/html; charset=utf-8")
+	// Never text/html: assets are public. Files stored before the upload
+	// allowlist fall back to an octet-stream download.
+	contentType, known := eeAssetTypes[strings.ToLower(path.Ext(requested))]
+	if !known {
+		contentType = "application/octet-stream"
+	}
+	c.Set("Content-Type", contentType)
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if !strings.HasPrefix(contentType, "image/") && !strings.HasPrefix(contentType, "font/") {
+		c.Set("Content-Disposition", "attachment")
+	}
 	return c.Status(200).Send(nil)
 }
 
