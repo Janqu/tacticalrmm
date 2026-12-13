@@ -188,7 +188,7 @@ func (s *Server) ensureCSRFCookie(c fiber.Ctx) error {
 			return err
 		}
 	}
-	c.Response().Header.Add("Set-Cookie", (&http.Cookie{Name: "csrftoken", Value: value, Path: "/", Domain: s.Login.CookieDomain, MaxAge: 31449600, Expires: time.Now().Add(31449600 * time.Second), SameSite: http.SameSiteLaxMode}).String())
+	c.Response().Header.Add("Set-Cookie", (&http.Cookie{Name: "csrftoken", Value: value, Path: "/", Domain: s.Login.CookieDomain, MaxAge: 31449600, Expires: time.Now().Add(31449600 * time.Second), Secure: true, SameSite: http.SameSiteLaxMode}).String())
 	c.Vary("Cookie")
 	return nil
 }

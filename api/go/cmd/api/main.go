@@ -120,6 +120,8 @@ func run(logger *slog.Logger) error {
 			user = "tacticalrmm"
 		}
 		if password == "" {
+			// Legacy installs share the Django SECRET_KEY with NATS; keep them running.
+			logger.Warn("NATS_PASSWORD is not set; falling back to the session signing key as NATS password. Set a separate NATS_PASSWORD (also in the NATS server config): a leak of one secret currently exposes both.")
 			password = secretKey
 		}
 		if password == "" {
@@ -304,6 +306,14 @@ func run(logger *slog.Logger) error {
 		provisioner, err := agentbus.NewProvisioner(path, bus.User, bus.Password)
 		if err != nil {
 			return errConfiguration
+		}
+		switch provisioner.StrictPublish = os.Getenv("AGENT_BUS_STRICT_PUBLISH"); provisioner.StrictPublish {
+		case "", "all":
+		case "off":
+			logger.Warn("AGENT_BUS_STRICT_PUBLISH=off: agents may publish on their own command subject")
+		default:
+			logger.Warn("AGENT_BUS_STRICT_PUBLISH unknown; using default (strict for agents checking in on <id>.checkin)")
+			provisioner.StrictPublish = ""
 		}
 		if err := provisioner.Sync(ctx, db); err != nil {
 			return err

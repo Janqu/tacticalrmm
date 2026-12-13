@@ -19,4 +19,7 @@ func TestNativeCheckinConfigPreservesLegacyTicker(t *testing.T) {
 	if interval, ok := payload["checkin_syncmesh"].(int); !ok || interval < 800 || interval > 1200 {
 		t.Fatalf("legacy agent ticker must remain positive: %v", payload["checkin_syncmesh"])
 	}
+	if payload["telemetry_checkin_subject"] != true {
+		t.Fatal("agents must be told to check in on <id>.checkin")
+	}
 }

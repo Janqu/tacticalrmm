@@ -106,7 +106,9 @@ func (s *Server) agentCheckinPayload() fiber.Map {
 	out := fiber.Map{"limit_data": config.LimitData, "install_nushell": config.InstallNushell, "install_deno": config.InstallDeno,
 		"install_nushell_version": config.NushellVersion, "install_nushell_url": config.NushellURL,
 		"install_deno_version": config.DenoVersion, "install_deno_url": config.DenoURL,
-		"nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": permissions}
+		"nushell_enable_config": s.NushellEnableConfig, "deno_default_permissions": permissions,
+		// Telemetry runs on <id>.checkin; see agentbus.agentPublish.
+		"telemetry_checkin_subject": true}
 	// Older agents start an unconditional ticker; zero would crash their service.
 	out["checkin_syncmesh"] = randomCheckin([2]int{800, 1200})
 	for key, bounds := range config.Intervals {

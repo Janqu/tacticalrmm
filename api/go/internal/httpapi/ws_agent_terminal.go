@@ -83,7 +83,7 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 		validate = s.withRemoteConsent(id, validate)
 	}
 	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: validate,
-		record: s.terminalAuditor(principal(c).User.Username, agent.Hostname, id, strings.Clone(sessionID), strings.Clone(c.IP()))}
+		record: s.terminalAuditor(principal(c).User.Username, agent.Hostname, id, strings.Clone(sessionID), clientIP(c))}
 	return wsUpgrade(c, origins, func(w *wsConn) { s.terminalSession(w, t) })
 }
 

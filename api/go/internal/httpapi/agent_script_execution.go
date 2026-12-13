@@ -237,7 +237,7 @@ func (s *Server) executeStoredScript(c fiber.Ctx) error {
 		username := principal(c).User.Username
 		successMessage = script.Name + " will now be run on " + hostname
 		if err := audit.Write(tx, audit.Entry{Username: username, Agent: &hostname, AgentID: &id, Action: "execute_script", ObjectType: "agent",
-			Message: username + " ran script: \"" + script.Name + "\" on " + hostname, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+			Message: username + " ran script: \"" + script.Name + "\" on " + hostname, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		shortUser := []rune(username)

@@ -25,6 +25,7 @@ import (
 )
 
 func TestServicePortalRegistrationValidation(t *testing.T) {
+	trustTestPeer(t)
 	for _, raw := range []string{"*.example.test", "@example.test", "https://example.test", "example.test/path", "localhost", "example..test", "-bad.test", "example.test.", "a_b.test", "127.0.0.1"} {
 		_, err := normalizePortalDomain(raw)
 		if err == nil {

@@ -75,7 +75,7 @@ func (s *Server) takeAgentScreenshot(c fiber.Ctx) error {
 	username := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: username, Agent: &agent.Hostname, AgentID: &id,
 		Action: "take_screenshot", ObjectType: "agent", Message: username + " requested a screenshot from " + agent.Hostname + ".",
-		DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	payload := map[string]any{"func": "runscriptfull", "timeout": 20, "script_args": []string{},

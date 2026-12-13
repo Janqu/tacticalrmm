@@ -374,6 +374,10 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		// Die ID allein genügt im RustDesk-Client zum Verbinden ohne Einwilligung.
 		status.ID = ""
 		result["status"], result["can_connect"], result["consent_required"] = status, false, true
+	} else if !remoteProxyPermissions(p, "vnc") {
+		// Die ID allein genügt zum Verbinden; nur für Nutzer mit Fernsteuerungsrecht.
+		status.ID = ""
+		result["status"] = status
 	}
 	if action == "connect" {
 		if status.Busy || !status.Running || !status.Configured || status.ID == "" || status.Error != "" {

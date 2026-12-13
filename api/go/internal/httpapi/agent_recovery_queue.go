@@ -47,7 +47,7 @@ func (s *Server) bulkAgentRecovery(c fiber.Ctx) error {
 		return audit.Write(tx, audit.Entry{
 			Username: user, ObjectType: "agent", Action: "bulk_recovery",
 			Message:   user + " queued recovery for permitted agents",
-			DebugInfo: map[string]any{"ip": c.IP(), "queued_commands": count},
+			DebugInfo: map[string]any{"ip": clientIP(c), "queued_commands": count},
 		})
 	})
 	if err != nil {

@@ -169,7 +169,7 @@ func (s *Server) portalDeviceGroupPower(c fiber.Ctx) error {
 	}); err != nil {
 		return err
 	}
-	go s.dispatchGroupPower(contact.Email, c.IP(), input.Action, eligible)
+	go s.dispatchGroupPower(contact.Email, clientIP(c), input.Action, eligible)
 	counts["detail"] = portalPowerCommands[input.Action].label + " wurde an " + strconv.Itoa(len(eligible)) + " Gerät(e) gesendet."
 	return c.JSON(counts)
 }

@@ -174,7 +174,7 @@ func (s *Server) writeAgentUSB(c fiber.Ctx) error {
 		Username: actor, Agent: &agent.Hostname, AgentID: &id, ObjectType: "agent", Action: "usb_action",
 		AfterValue: map[string]any{"action": action, "instance_id": strings.TrimSpace(instanceID), "port_key": strings.TrimSpace(portKey), "scope": scope},
 		Message:    actor + " requested USB " + action + " on " + agent.Hostname + ".",
-		DebugInfo:  map[string]any{"ip": c.IP()},
+		DebugInfo:  map[string]any{"ip": clientIP(c)},
 	}); err != nil {
 		return err
 	}

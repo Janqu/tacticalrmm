@@ -50,11 +50,9 @@ func (s *Server) loginThrottle(c fiber.Ctx) error {
 	// Login and checkcreds always count per client IP and per target username:
 	// a valid token or API key must not lift the password-guessing limit.
 	loginPath := c.Path() == "/v2/login/" || c.Path() == "/v2/checkcreds/"
-	// Match DRF NUM_PROXIES=None. The ingress must replace client-supplied XFF.
-	ident := c.IP()
-	if forwarded := c.Get("X-Forwarded-For"); forwarded != "" {
-		ident = strings.Join(strings.Fields(forwarded), "")
-	}
+	// Only the hop a trusted proxy reports counts; client-supplied XFF entries
+	// would otherwise give every attempt a fresh throttle key.
+	ident := clientIP(c)
 	scope, minute, day := "login", s.Login.LoginMinute, s.Login.LoginDay
 	if c.Locals("principal") != nil && !loginPath {
 		scope, ident = "reauth", fmt.Sprint(principal(c).User.ID)

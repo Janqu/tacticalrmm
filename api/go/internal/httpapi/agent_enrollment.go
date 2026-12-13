@@ -199,7 +199,7 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: actor, Agent: &agent.Hostname, AgentID: &agent.AgentID, ObjectType: "agent", Action: "agent_install",
-			Message: actor + " installed new agent " + agent.Hostname, AfterValue: map[string]any{"id": pk, "agent_id": agent.AgentID, "hostname": agent.Hostname, "site": agent.Site, "monitoring_type": agent.MonitoringType, "plat": agent.Platform}, DebugInfo: map[string]any{"ip": c.IP()}})
+			Message: actor + " installed new agent " + agent.Hostname, AfterValue: map[string]any{"id": pk, "agent_id": agent.AgentID, "hostname": agent.Hostname, "site": agent.Site, "monitoring_type": agent.MonitoringType, "plat": agent.Platform}, DebugInfo: map[string]any{"ip": clientIP(c)}})
 	})
 	if err != nil {
 		var pg *pgconn.PgError

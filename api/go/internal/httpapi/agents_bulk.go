@@ -567,7 +567,7 @@ func (s *Server) bulkAgentAction(c fiber.Ctx) error {
 	var messages []agentbus.Message
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := audit.Write(tx, audit.Entry{Username: username, Action: "bulk_action", ObjectType: "bulk", AfterValue: affected,
-			Message: username + " executed bulk " + action + " " + auditTarget, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+			Message: username + " executed bulk " + action + " " + auditTarget, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		if build == nil {

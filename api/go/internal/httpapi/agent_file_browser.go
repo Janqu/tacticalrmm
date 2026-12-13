@@ -402,7 +402,7 @@ func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
 	actor := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: actor, Agent: &hostname, AgentID: &id,
 		Action: "file_upload", ObjectType: "agent", Message: actor + " started a file upload to " + hostname + ".",
-		AfterValue: map[string]any{"directory": input.Directory, "name": input.Name, "size": input.Size, "sha256": input.SHA256, "transfer_id": transferID}, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		AfterValue: map[string]any{"directory": input.Directory, "name": input.Name, "size": input.Size, "sha256": input.SHA256, "transfer_id": transferID}, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	reply, requestErr := s.NATS.Request(c.Context(), id, map[string]any{"func": "file_write_start", "payload": map[string]string{
@@ -679,7 +679,7 @@ func (s *Server) replaceAgentFileContent(c fiber.Ctx) error {
 	actor := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: actor, Agent: &hostname, AgentID: &id,
 		Action: "file_replace_content", ObjectType: "agent", Message: actor + " performed file_replace_content on " + hostname + ".",
-		AfterValue: map[string]any{"path": path, "size": len(body), "sha256": hex.EncodeToString(sum[:])}, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		AfterValue: map[string]any{"path": path, "size": len(body), "sha256": hex.EncodeToString(sum[:])}, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	out := fiber.Map{"status": "ok", "backup_path": nil}
@@ -706,7 +706,7 @@ func (s *Server) mutateAgentFile(c fiber.Ctx, command string, payload map[string
 	actor := principal(c).User.Username
 	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: actor, Agent: &hostname, AgentID: &id,
 		Action: action, ObjectType: "agent", Message: actor + " performed " + action + " on " + hostname + ".",
-		AfterValue: payload, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		AfterValue: payload, DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"status": "ok"})

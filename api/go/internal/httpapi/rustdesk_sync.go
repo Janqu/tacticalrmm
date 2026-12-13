@@ -461,12 +461,14 @@ func (s *Server) rustDeskDevices(c fiber.Ctx) error {
 	if err := q.Select("d.agent_id, d.rustdesk_id, d.online, d.client_version, d.latest_version, d.last_seen, d.last_session, d.sync_state, d.match_source, d.synced_at, " + remoteConsentMode + "<>'off' AS consent_required").Scan(&rows).Error; err != nil {
 		return err
 	}
+	canConnect := remoteProxyPermissions(principal(c), "vnc")
 	for i := range rows {
-		if rows[i].ConsentRequired {
+		// Die ID genügt zum Verbinden: nur mit Fernsteuerungsrecht und ohne Einwilligungspflicht.
+		if rows[i].ConsentRequired || !canConnect {
 			rows[i].RustDeskID = nil
 		}
 	}
-	if remoteProxyPermissions(principal(c), "vnc") {
+	if canConnect {
 		cfg, err := s.loadRustDeskSettings(c)
 		if err != nil {
 			return err
@@ -600,7 +602,7 @@ func (s *Server) rustDeskDeploy(c fiber.Ctx) error {
 	}
 	var messages []agentbus.Message
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := audit.Write(tx, audit.Entry{Username: username, Action: "rustdesk_deploy", ObjectType: "bulk", Message: fmt.Sprintf("%s requested RustDesk install/update on %d agents", username, len(jobs)), DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		if err := audit.Write(tx, audit.Entry{Username: username, Action: "rustdesk_deploy", ObjectType: "bulk", Message: fmt.Sprintf("%s requested RustDesk install/update on %d agents", username, len(jobs)), DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 			return err
 		}
 		for _, j := range jobs {

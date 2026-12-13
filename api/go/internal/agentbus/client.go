@@ -216,7 +216,8 @@ func (c *Client) requestBytes(ctx context.Context, subject string, payload map[s
 	if err := codec.NewEncoderBytes(&data, messageHandle()).Encode(payload); err != nil {
 		return nil, ErrUnavailable
 	}
-	nc, stop, err := c.connect(ctx)
+	// Agents may answer only into _INBOX.<their id>.> (see agentPublish).
+	nc, stop, err := c.connect(ctx, nats.CustomInboxPrefix("_INBOX."+subject))
 	if err != nil {
 		return nil, err
 	}
@@ -234,10 +235,11 @@ func (c *Client) requestBytes(ctx context.Context, subject string, payload map[s
 	return reply.Data, nil
 }
 
-func (c *Client) connect(ctx context.Context) (*nats.Conn, func() bool, error) {
+func (c *Client) connect(ctx context.Context, extra ...nats.Option) (*nats.Conn, func() bool, error) {
 	connectCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	dialer := &connectDialer{ctx: connectCtx}
 	options := []nats.Option{nats.UserInfo(c.User, c.Password), nats.Timeout(3 * time.Second), nats.NoReconnect(), nats.SetCustomDialer(dialer)}
+	options = append(options, extra...)
 	if endpoint, _ := url.Parse(c.URL); endpoint != nil && endpoint.Scheme == "tls" {
 		tlsOptions, err := c.tlsOptions()
 		if err != nil {

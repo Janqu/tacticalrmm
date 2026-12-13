@@ -312,7 +312,7 @@ func (s *Server) runURLAction(c fiber.Ctx) error {
 	agent, agentID, object := instance.auditFields()
 	if err := audit.Write(db, audit.Entry{Username: username, Agent: agent, AgentID: agentID, ObjectType: object, Action: "url_action",
 		Message:   fmt.Sprintf("%s ran url action: %s on %s: %s", username, patterns[0], instance.class, instance.name),
-		DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		DebugInfo: map[string]any{"ip": clientIP(c)}}); err != nil {
 		return err
 	}
 	return c.JSON(requoteURI(url))
@@ -385,7 +385,7 @@ func (s *Server) runTestURLAction(c fiber.Ctx) error {
 	defer cancel()
 	if err := audit.Write(s.DB.WithContext(auditCtx), audit.Entry{Username: username, Agent: agent, AgentID: agentID, ObjectType: object, Action: "url_action",
 		Message:   fmt.Sprintf("%s tested url action: %s on %s: %s", username, url, class, name),
-		DebugInfo: map[string]any{"ip": c.IP(), "body": finalBody, "headers": headers}}); err != nil {
+		DebugInfo: map[string]any{"ip": clientIP(c), "body": finalBody, "headers": headers}}); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"url": finalURL, "result": result, "body": finalBody})

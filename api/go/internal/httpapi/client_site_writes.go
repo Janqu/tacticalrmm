@@ -153,7 +153,7 @@ func (s *Server) registerClientSiteWrites(app *fiber.App) {
 
 func debugInfo(c fiber.Ctx, view string, kwargs map[string]any) map[string]any {
 	return map[string]any{"url": c.Path(), "method": c.Method(), "view_class": view, "view_func": view,
-		"view_args": []any{}, "view_kwargs": kwargs, "ip": c.IP()}
+		"view_args": []any{}, "view_kwargs": kwargs, "ip": clientIP(c)}
 }
 
 // subObject extracts request.data[key], which Django indexes without checking.

@@ -129,6 +129,9 @@ func fakePeer(t *testing.T, mode string, reply []byte) (string, <-chan map[strin
 				if codec.NewDecoderBytes(body[:size], messageHandle()).Decode(&payload) != nil {
 					return
 				}
+				if len(parts) == 4 {
+					payload["_reply_inbox"] = parts[2]
+				}
 				requests <- payload
 				published = true
 				if mode == "publish-disconnect" {
@@ -321,6 +324,10 @@ func TestRequestPythonMessagePack(t *testing.T) {
 	payload := <-requests
 	if payload["func"] != "test" || payload["args"].([]any)[0] != "ü" {
 		t.Fatal("request codec mismatch")
+	}
+	// Agents may publish replies only under _INBOX.<their id>.
+	if inbox, _ := payload["_reply_inbox"].(string); !strings.HasPrefix(inbox, "_INBOX.agent.fixture.") {
+		t.Fatalf("reply inbox %q", inbox)
 	}
 }
 

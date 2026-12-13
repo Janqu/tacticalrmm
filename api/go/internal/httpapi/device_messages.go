@@ -208,7 +208,7 @@ func (s *Server) deviceMessageSend(c fiber.Ctx) error {
 		return audit.Write(tx, audit.Entry{
 			Username: actor, Agent: &agent.Hostname, AgentID: &agent.AgentID, ObjectType: "agent", Action: "device_message",
 			Message:   fmt.Sprintf("%s sent a %s message to %s.", actor, in.Level, agent.Hostname),
-			DebugInfo: map[string]any{"message_id": message.ID, "level": in.Level, "title_length": utf8.RuneCountInString(in.Title), "body_length": utf8.RuneCountInString(in.Body), "ip": c.IP()},
+			DebugInfo: map[string]any{"message_id": message.ID, "level": in.Level, "title_length": utf8.RuneCountInString(in.Title), "body_length": utf8.RuneCountInString(in.Body), "ip": clientIP(c)},
 		})
 	})
 	if err != nil {

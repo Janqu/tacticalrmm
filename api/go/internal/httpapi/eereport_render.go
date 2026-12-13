@@ -372,6 +372,13 @@ func eeRenderTemplate(source string, data map[string]any, templates map[string]s
 	eeTemplateFilters()
 	cfg := config.New()
 	cfg.CommentStartString, cfg.CommentEndString = "{=", "=}"
+	// Report data (hostnames, software names, event texts …) comes from agents
+	// and users: escape it like Django templates. Templates mark deliberate
+	// HTML with |safe; the report CSS is the template author's own.
+	cfg.AutoEscape = true
+	if css, ok := data["css"].(string); ok {
+		data["css"] = exec.AsSafeValue(css)
+	}
 	root := "__qdt_report_root__"
 	shifted, err := loaders.NewShiftedLoader(root, strings.NewReader(source), eeTemplateLoader(templates))
 	if err != nil {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 	"reflect"
 	"strings"
 	"time"
@@ -59,16 +58,7 @@ func loginFields(input map[string]json.RawMessage) (string, string, validationEr
 }
 
 func loginIP(c fiber.Ctx) string {
-	// Like the default IpWare chain, accept the first XFF address supplied by
-	// the reverse proxy. Deployments must strip untrusted forwarding headers.
-	value := c.IP()
-	if forwarded := c.Get("X-Forwarded-For"); forwarded != "" {
-		value = strings.TrimSpace(strings.Split(forwarded, ",")[0])
-	}
-	if ip, err := netip.ParseAddr(value); err == nil {
-		return ip.String()
-	}
-	return ""
+	return clientIP(c)
 }
 
 func loginAudit(tx *gorm.DB, c fiber.Ctx, username, reason string) error {
@@ -253,7 +243,7 @@ func (s *Server) login(c fiber.Ctx) error {
 		// fasthttp emits Max-Age instead of Expires when both are set. Django
 		// emits both; net/http preserves that wire format and validates values.
 		c.Response().Header.Add("Set-Cookie", cookie.String())
-		c.Response().Header.Add("Set-Cookie", (&http.Cookie{Name: "csrftoken", Value: csrf, Path: "/", Domain: s.Login.CookieDomain, MaxAge: 31449600, Expires: time.Now().Add(31449600 * time.Second), SameSite: http.SameSiteLaxMode}).String())
+		c.Response().Header.Add("Set-Cookie", (&http.Cookie{Name: "csrftoken", Value: csrf, Path: "/", Domain: s.Login.CookieDomain, MaxAge: 31449600, Expires: time.Now().Add(31449600 * time.Second), Secure: true, SameSite: http.SameSiteLaxMode}).String())
 		c.Vary("Cookie")
 	}
 	return c.Status(status).JSON(response)

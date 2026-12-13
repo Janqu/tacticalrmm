@@ -166,7 +166,7 @@ location ~ ^/mcp {
     proxy_redirect     off;
     proxy_set_header   Host $host;
     proxy_set_header   X-Real-IP $remote_addr;
-    proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-For $remote_addr;
     proxy_set_header   X-Forwarded-Proto $scheme;
 }
 MCPEOF
@@ -678,7 +678,7 @@ server {
         proxy_redirect     off;
         proxy_set_header   Host \$host;
         proxy_set_header   X-Real-IP \$remote_addr;
-        proxy_set_header   X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-For \$remote_addr;
         proxy_set_header   X-Forwarded-Host \$server_name;
     }
 
@@ -690,7 +690,7 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header X-Forwarded-Host \$host:\$server_port;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
 
@@ -809,6 +809,11 @@ server {
         try_files \$uri \$uri/ /index.html;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
         add_header Pragma "no-cache";
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+        add_header X-Frame-Options SAMEORIGIN always;
+        add_header Referrer-Policy no-referrer always;
+        add_header X-Content-Type-Options nosniff always;
     }
     error_log  /var/log/nginx/frontend-error.log;
     access_log /var/log/nginx/frontend-access.log;

@@ -317,3 +317,46 @@ func TestRustDeskPermissionsAndMigration(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Die RustDesk-ID genügt zum Verbinden: ohne Fernsteuerungsrecht (wie für die
+// Browser-Fernsteuerung) bleibt sie in Status und Geräteliste verborgen.
+func TestRustDeskIDNeedsRemoteControlPermission(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	f.exec(`UPDATE accounts_role SET can_remote_input=false, can_list_agents=true WHERE id=7`)
+	f.s.registerRustDesk(f.app)
+	f.s.registerRustDeskSync(f.app)
+	broker := fakeBroker(t)
+	f.s.NATS = testServer(broker).NATS
+	nc, err := nats.Connect(broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	health := rustDeskHealth{Installed: true, Running: true, Configured: true, ID: "123456789", Version: "1.4.9"}
+	if _, err = nc.Subscribe(writeVisible, func(message *nats.Msg) {
+		var raw []byte
+		_ = codec.NewEncoderBytes(&raw, new(codec.MsgpackHandle)).Encode(health)
+		_ = message.Respond(raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	config := rustDeskSettings{Host: "rd.example:21116", Relay: "rd.example:21117", API: "https://rd.example", Key: "public-key", URL: "https://rd.example/client.exe", SHA256: strings.Repeat("a", 64), APIToken: "secret-api-token-1234"}
+	raw, _ := json.Marshal(config)
+	f.call("PUT", "/core/rustdesk/", "admin-key", string(raw), 200)
+
+	if body := f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "admin-key", "", 200); !strings.Contains(body, "123456789") {
+		t.Fatal(body)
+	}
+	if body := f.call("GET", "/agents/"+writeVisible+"/rustdesk/", "scoped-key", "", 200); strings.Contains(body, "123456789") || !strings.Contains(body, `"can_connect":false`) {
+		t.Fatal(body)
+	}
+	if body := f.call("GET", "/rustdesk/devices/", "admin-key", "", 200); !strings.Contains(body, "123456789") {
+		t.Fatal(body)
+	}
+	if body := f.call("GET", "/rustdesk/devices/", "scoped-key", "", 200); strings.Contains(body, "123456789") || !strings.Contains(body, writeVisible) {
+		t.Fatal(body)
+	}
+}

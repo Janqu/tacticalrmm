@@ -156,6 +156,7 @@ func TestUserUIIgnoresDashboardBlock(t *testing.T) {
 }
 
 func TestLoginThrottleAuthenticatedAndPerUsername(t *testing.T) {
+	trustTestPeer(t)
 	addr := os.Getenv("QDT_SECURITY_TEST_REDIS")
 	if addr == "" {
 		t.Skip("set QDT_SECURITY_TEST_REDIS to a disposable local Redis address")

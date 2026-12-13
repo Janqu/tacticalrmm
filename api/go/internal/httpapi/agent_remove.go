@@ -62,7 +62,7 @@ func (s *Server) queueAgentRemoval(c fiber.Ctx) error {
 		return audit.Write(tx, audit.Entry{
 			Username: user, Agent: &hostname, AgentID: &id, ObjectType: "agent", Action: "modify",
 			Message:   user + " queued uninstall of " + hostname,
-			DebugInfo: map[string]any{"ip": c.IP()},
+			DebugInfo: map[string]any{"ip": clientIP(c)},
 		})
 	})
 	if err != nil {

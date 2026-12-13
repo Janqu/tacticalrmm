@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -132,6 +133,9 @@ func planScanUpdates(raw json.RawMessage, known map[string]bool) ([]scanUpdate, 
 					text, err := scanString(entry, maximum)
 					if err != nil {
 						return nil, nil, validationError{key: {"Invalid array element."}}
+					}
+					if link, _ := text.(string); key == "more_info_urls" && !windowsUpdateInfoURL(link) {
+						continue // shown as a link in the dashboard; drop rather than fail the whole report
 					}
 					parsed = append(parsed, text)
 				}
@@ -407,4 +411,13 @@ func (s *Server) winUpdateCompletionCallback(c fiber.Ctx) error {
 		return s.publishUpdateReboot(c, reboot)
 	}
 	return c.JSON("ok")
+}
+
+// windowsUpdateInfoURL accepts only bounded absolute http(s) links.
+func windowsUpdateInfoURL(raw string) bool {
+	if len(raw) > 2048 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }

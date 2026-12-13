@@ -162,13 +162,14 @@ func (s *Server) agentRemoteWS(c fiber.Ctx, origins []string) error {
 	if err != nil {
 		return errForbidden()
 	}
-	ip := strings.Clone(c.IP())
+	ip := clientIP(c)
 	return wsUpgrade(c, origins, func(w *wsConn) {
 		username := p.User.Username
 		canInput, canClipboard := p.Can("can_remote_input"), p.Can("can_remote_clipboard")
 		s.remoteSession(w, remoteSession{
 			agentID: id, sessionID: ticket.ID, requester: username, userID: p.User.ID,
-			consent: func(ctx context.Context) (remoteConsent, error) { return s.remoteConsentFor(ctx, id) },
+			allowPrivateDesktop: p.Can("can_use_terminal"),
+			consent:             func(ctx context.Context) (remoteConsent, error) { return s.remoteConsentFor(ctx, id) },
 			authorize: func(permission string) bool {
 				return permission == "can_remote_input" && canInput || permission == "can_remote_clipboard" && canClipboard
 			},
@@ -263,10 +264,12 @@ type remoteSession struct {
 	recordAction       func(context.Context, string, map[string]any) error
 	validate           func(context.Context) error
 	authorize          func(string) bool
-	consent            func(context.Context) (remoteConsent, error)
-	requester          string
-	userID             int64
-	revalidateEvery    time.Duration
+	// allowPrivateDesktop: the requester holds can_use_terminal.
+	allowPrivateDesktop bool
+	consent             func(context.Context) (remoteConsent, error)
+	requester           string
+	userID              int64
+	revalidateEvery     time.Duration
 }
 
 func (s *Server) remoteSession(w *wsConn, session remoteSession) {
@@ -359,6 +362,13 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		select {
 		case <-released:
 		case <-ctx.Done():
+			return
+		}
+		if remotePrivateDesktop(frame) && !session.allowPrivateDesktop {
+			// Mode auto may fall back to the private desktop on the agent.
+			endReason.Store("terminal_permission_required")
+			_ = w.send(fiber.Map{"action": "error", "code": "terminal_permission_required", "message": remoteTerminalRequiredMessage})
+			w.ws.Close()
 			return
 		}
 		if frame["action"] == "clipboard" && !clipboardPull.CompareAndSwap(true, false) {
@@ -477,6 +487,10 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 					w.send(fiber.Map{"action": "error", "code": "join_unavailable", "message": "The remote session cannot be joined."})
 					continue
 				}
+				if target.privateDesktop() && !session.allowPrivateDesktop {
+					w.send(fiber.Map{"action": "error", "code": "terminal_permission_required", "message": remoteTerminalRequiredMessage})
+					continue
+				}
 				if !s.recordRemoteAction(ctx, session, "session_joined", map[string]any{"joined_session_id": target.sessionID}) {
 					return
 				}
@@ -495,6 +509,10 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 				mode := jsonString(raw)
 				if !validRemoteDesktopMode(mode) {
 					w.send(fiber.Map{"action": "error", "code": "invalid_desktop_mode", "message": "Invalid desktop mode."})
+					continue
+				}
+				if mode == "private" && !session.allowPrivateDesktop {
+					w.send(fiber.Map{"action": "error", "code": "terminal_permission_required", "message": remoteTerminalRequiredMessage})
 					continue
 				}
 				if mode != "auto" {

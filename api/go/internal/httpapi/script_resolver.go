@@ -71,6 +71,11 @@ func newScriptValueResolver(db *gorm.DB, model string, id int64) ScriptValueReso
 			if err := checkSiteBoundGlobal(db, root, parts[1]); err != nil {
 				return nil, err
 			}
+			if allowed, err := scriptGlobalAllowed(db, parts[1]); err != nil {
+				return nil, err
+			} else if !allowed {
+				return nil, ErrScriptValueMissing // like checkSiteBoundGlobal: no hint that it exists
+			}
 			var rows []struct{ Value string }
 			if err := db.Table("core_globalkvstore").Select("value").Where("name = ?", parts[1]).Limit(2).Find(&rows).Error; err != nil {
 				return nil, err

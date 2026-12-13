@@ -249,7 +249,7 @@ func (s *Server) portalFloorplanSave(c fiber.Ctx) error {
 }
 
 func portalAuditInfo(c fiber.Ctx, contact serviceContact) map[string]any {
-	return map[string]any{"portal_contact_id": contact.ID, "url": c.Path(), "method": c.Method(), "ip": c.IP()}
+	return map[string]any{"portal_contact_id": contact.ID, "url": c.Path(), "method": c.Method(), "ip": clientIP(c)}
 }
 
 func (s *Server) portalFloorplanBackground(c fiber.Ctx) error {

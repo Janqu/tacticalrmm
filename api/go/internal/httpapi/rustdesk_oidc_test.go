@@ -86,10 +86,12 @@ func TestRustDeskOIDCAllowed(t *testing.T) {
 		t.Fatal("remote-control user denied")
 	}
 	for name, p := range map[string]*accounts.Principal{
-		"inactive":  {User: accounts.User{IsActive: false}, Role: &accounts.Role{CanUseMesh: true}},
-		"no mesh":   {User: accounts.User{IsActive: true}, Role: &accounts.Role{}},
-		"installer": {User: accounts.User{IsActive: true, IsInstallerUser: true}, Role: &accounts.Role{CanUseMesh: true}},
-		"no role":   {User: accounts.User{IsActive: true}},
+		"inactive":     {User: accounts.User{IsActive: false}, Role: &accounts.Role{CanUseMesh: true}},
+		"no mesh":      {User: accounts.User{IsActive: true}, Role: &accounts.Role{}},
+		"no input":     {User: accounts.User{IsActive: true}, Role: &accounts.Role{CanUseMesh: true, CanRemoteInput: new(bool)}},
+		"no clipboard": {User: accounts.User{IsActive: true}, Role: &accounts.Role{CanUseMesh: true, CanRemoteClipboard: new(bool)}},
+		"installer":    {User: accounts.User{IsActive: true, IsInstallerUser: true}, Role: &accounts.Role{CanUseMesh: true}},
+		"no role":      {User: accounts.User{IsActive: true}},
 	} {
 		if rustDeskOIDCAllowed(p) {
 			t.Fatalf("%s allowed", name)

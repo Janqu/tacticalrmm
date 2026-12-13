@@ -35,7 +35,7 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 		actor := p.User.Username
 		entry := audit.Entry{Username: actor, ObjectType: "role",
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetUpdateDeleteRole",
-				"view_func": "GetUpdateDeleteRole", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": c.IP()}}
+				"view_func": "GetUpdateDeleteRole", "view_args": []any{}, "view_kwargs": map[string]any{"pk": id}, "ip": clientIP(c)}}
 		if deleting {
 			// Django's collector applies SET_NULL without calling User.save().
 			if err := tx.Model(&accounts.User{}).Where("role_id = ?", id).UpdateColumn("role_id", nil).Error; err != nil {

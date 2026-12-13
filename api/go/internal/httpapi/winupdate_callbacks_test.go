@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -65,5 +66,17 @@ func TestInstallGUIDPayload(t *testing.T) {
 	}
 	if got := installGUIDPayload(nil); got == nil || len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+// more_info_urls become links in the dashboard: only http(s), bounded length.
+func TestPlanScanUpdatesFiltersInfoURLs(t *testing.T) {
+	raw := json.RawMessage(`[{"guid":"new","kb_article_ids":["1"],"title":"t","description":null,"severity":null,"categories":[],"category_ids":[],"more_info_urls":["https://support.microsoft.com/kb/1","javascript:alert(1)","data:text/html,x","//evil","http://` + strings.Repeat("a", 2100) + `"],"support_url":null,"revision_number":1,"installed":false,"downloaded":false}]`)
+	plan, _, err := planScanUpdates(raw, map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if urls := plan[0].Fields["more_info_urls"].([]any); len(urls) != 1 || urls[0] != "https://support.microsoft.com/kb/1" {
+		t.Fatalf("more_info_urls = %v", urls)
 	}
 }
