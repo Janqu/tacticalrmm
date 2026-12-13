@@ -853,6 +853,9 @@ func (s *Server) deleteClient(c fiber.Ctx) error {
 			return err
 		}
 		filter := "SELECT id FROM clients_site WHERE client_id = ?"
+		if err := refuseEmptiedRoleScopes(tx, false, id); err != nil {
+			return err
+		}
 		if err := moveAgents(tx, c, filter, id, "Agents exist under this client. There needs to be a site specified to move existing agents to"); err != nil {
 			return err
 		}
@@ -907,6 +910,9 @@ func (s *Server) deleteSite(c fiber.Ctx) error {
 		if siblings == 1 {
 			return notifyError("A client must have at least 1 site.")
 		}
+		if err := refuseEmptiedRoleScopes(tx, true, id); err != nil {
+			return err
+		}
 		if err := moveAgents(tx, c, "?", id, "There needs to be a site specified to move the agents to"); err != nil {
 			return err
 		}
@@ -923,6 +929,35 @@ func (s *Server) deleteSite(c fiber.Ctx) error {
 		return writeError(c, err)
 	}
 	return c.JSON(name + " was deleted")
+}
+
+// refuseEmptiedRoleScopes returns 409 when deleting the client or site would
+// leave a role without any client/site entry: an empty scope means
+// "unrestricted", so the role would suddenly see everything.
+func refuseEmptiedRoleScopes(tx *gorm.DB, site bool, id int64) error {
+	// Scope entries that disappear with the object: the site itself, or the
+	// client plus all of its sites.
+	gone := `(SELECT role_id FROM accounts_role_can_view_clients WHERE client_id = @id
+		UNION SELECT role_id FROM accounts_role_can_view_sites WHERE site_id IN (SELECT id FROM clients_site WHERE client_id = @id))`
+	remainingClients := "c.client_id <> @id"
+	remainingSites := "t.client_id <> @id"
+	if site {
+		gone = "(SELECT role_id FROM accounts_role_can_view_sites WHERE site_id = @id)"
+		remainingClients, remainingSites = "TRUE", "t.id <> @id"
+	}
+	var names []string
+	if err := tx.Raw(`SELECT r.name FROM accounts_role r WHERE r.id IN `+gone+`
+		AND NOT EXISTS (SELECT 1 FROM accounts_role_can_view_clients c WHERE c.role_id = r.id AND `+remainingClients+`)
+		AND NOT EXISTS (SELECT 1 FROM accounts_role_can_view_sites v JOIN clients_site t ON t.id = v.site_id
+			WHERE v.role_id = r.id AND `+remainingSites+`)
+		ORDER BY r.name`, map[string]any{"id": id}).Scan(&names).Error; err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		return fiber.NewError(409, "Deleting this "+objectType(site)+" would leave these roles without any client or site, which would grant them access to everything: "+
+			strings.Join(names, ", ")+". Assign another client or site to these roles first.")
+	}
+	return nil
 }
 
 // Django raises ProtectedError/RestrictedError (HTTP 500) for these.

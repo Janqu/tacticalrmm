@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -88,4 +90,35 @@ func fakeCtx(t *testing.T, app *fiber.App, p *accounts.Principal) fiber.Ctx {
 	t.Cleanup(func() { app.ReleaseCtx(c) })
 	c.Locals("principal", p)
 	return c
+}
+
+func TestDeleteRefusedWhenRoleScopeWouldEmptyPostgres(t *testing.T) {
+	db := clientScopeDB(t)
+	for _, role := range []accounts.Role{{ID: 7, Name: "site-only"}, {ID: 8, Name: "client-only"}, {ID: 9, Name: "two-clients"}} {
+		if err := db.Create(&role).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("INSERT INTO accounts_role_can_view_sites VALUES (9,10),(9,20)").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		site  bool
+		id    int64
+		roles string
+	}{
+		{true, 10, "site-only"},
+		{true, 11, ""},
+		{false, 1, "client-only, site-only"},
+		{false, 2, ""},
+	} {
+		err := refuseEmptiedRoleScopes(db, step.site, step.id)
+		var fe *fiber.Error
+		switch {
+		case step.roles == "" && err != nil:
+			t.Errorf("%v %d refused: %v", step.site, step.id, err)
+		case step.roles != "" && (!errors.As(err, &fe) || fe.Code != 409 || !strings.Contains(fe.Message, step.roles+".")):
+			t.Errorf("%v %d: got %v, want 409 naming %s", step.site, step.id, err, step.roles)
+		}
+	}
 }
