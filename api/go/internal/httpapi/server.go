@@ -330,6 +330,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerSIEMReads(app)
 	s.registerSIEMExceptions(app)
 	s.registerWazuh(app)
+	s.registerSensors(app)
 	s.registerAlertWrites(app)
 	s.registerAutomationPolicyWrites(app)
 	s.registerAutomationPolicyTasks(app)

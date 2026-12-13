@@ -374,6 +374,22 @@ func run(logger *slog.Logger) error {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, AutomationFlowsEnabled: true, EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled}
 		go worker.RunAutomationFlows(ctx)
 	}
+	if workersEnabled && apiWorker("sensor-events") {
+		var ready bool
+		if err := db.Raw("SELECT to_regclass('qdt_sensor_event') IS NOT NULL").Scan(&ready).Error; err != nil {
+			return err
+		}
+		if ready {
+			worker := &httpapi.Server{DB: db, Logger: logger, AutomationFlowsEnabled: scriptConfig.AutomationFlowsEnabled,
+				EmailDeliveriesEnabled: scriptConfig.EmailDeliveriesEnabled, MatrixDeliveriesEnabled: scriptConfig.MatrixDeliveriesEnabled,
+				SMSDeliveriesEnabled: scriptConfig.SMSDeliveriesEnabled, PushDeliveriesEnabled: scriptConfig.PushDeliveriesEnabled, PushSender: scriptConfig.PushSender}
+			go func() {
+				if err := worker.RunSensorEvents(ctx); err != nil && ctx.Err() == nil {
+					logger.Error("Sensor event worker stopped")
+				}
+			}()
+		}
+	}
 	if workersEnabled && apiWorker("task-dispatch") && scriptConfig.TaskDispatchEnabled {
 		worker := &httpapi.Server{DB: db, Logger: logger, NATS: bus, TaskDispatchEnabled: true}
 		go func() {
@@ -483,7 +499,7 @@ func run(logger *slog.Logger) error {
 
 // apiWorkerNames are the background workers QDT_API_WORKERS can select.
 var apiWorkerNames = []string{"task-dispatch", "matrix", "email", "remediation-outbox", "service-desk-sla",
-	"attachment-scanner", "service-desk-mail", "siem-import", "automation-flows"}
+	"attachment-scanner", "service-desk-mail", "siem-import", "automation-flows", "sensor-events"}
 
 // apiWorkers parses QDT_API_WORKERS, a comma-separated list of apiWorkerNames.
 // Unset or empty starts every one of them (the behaviour before the variable

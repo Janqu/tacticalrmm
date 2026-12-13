@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Janqu/qdt-rmm-go/internal/jobs"
+	"github.com/Janqu/qdt-rmm-go/internal/sensors"
 )
 
 type FlowGraph struct {
@@ -285,9 +286,38 @@ func validateFlowConfig(n FlowNode) error {
 		case "schedule":
 			_, err := FlowSchedule(c)
 			return err
+		case "sensor":
+			if !sensors.ValidSensor(flowText(c, "sensor")) {
+				return errors.New("Für den Sensor-Auslöser ist ein gültiger Sensor erforderlich.")
+			}
+			if err := validFlowSensorFilter(c); err != nil {
+				return err
+			}
+			if raw, set := c["states"]; set {
+				states, ok := raw.([]any)
+				ok = ok && len(states) > 0 && len(states) <= len(sensors.States)
+				for i, v := range states {
+					state, isText := v.(string)
+					if !isText || !sensors.ValidState(state) || slices.Contains(states[:i], v) {
+						ok = false
+					}
+				}
+				if !ok {
+					return errors.New("Die Zustände müssen ok, warning, critical oder unknown sein, jeder höchstens einmal.")
+				}
+			}
+			return flowKeys(c, "trigger", "sensor", "metric", "subject", "states")
 		default:
 			return errors.New("Unbekannter Auslöser.")
 		}
+	case "sensors":
+		if v, set := c["sensor"]; set && !(flowIsText(v, 40, false) && sensors.ValidSensor(v.(string))) {
+			return errors.New("Ungültiger Sensor.")
+		}
+		if err := validFlowSensorFilter(c); err != nil {
+			return err
+		}
+		return flowKeys(c, "sensor", "metric", "subject")
 	case "wait":
 		if _, ok := flowInt(c["seconds"], 1, 86400); !ok {
 			return errors.New("Die Wartezeit muss zwischen 1 und 86400 Sekunden liegen.")
@@ -344,6 +374,18 @@ func validateFlowConfig(n FlowNode) error {
 	}
 }
 
+// validFlowSensorFilter checks the optional metric and subject (glob) of a
+// sensor trigger or "sensors" step.
+func validFlowSensorFilter(c map[string]any) error {
+	if v, set := c["metric"]; set && !(flowIsText(v, 40, false) && sensors.ValidMetric(v.(string))) {
+		return errors.New("Ungültiger Messwert.")
+	}
+	if v, set := c["subject"]; set && !flowIsText(v, 200, false) {
+		return errors.New("Ungültiges Subjekt.")
+	}
+	return nil
+}
+
 func flowAllowedPort(nodeType, port string) bool {
 	switch nodeType {
 	case "start":
@@ -365,7 +407,23 @@ func flowOutputType(n FlowNode, field string) string {
 		if field == "ticket_id" {
 			return "number"
 		}
+	case "sensors":
+		switch field {
+		case "worst_state", "message":
+			return "string"
+		case "readings", "problem_count", "max_value":
+			return "number"
+		}
 	case "start":
+		if n.Config["trigger"] == "sensor" {
+			switch field {
+			case "sensor", "subject", "metric", "from_state", "to_state", "message", "text":
+				return "string"
+			case "value":
+				return "number"
+			}
+			return ""
+		}
 		fields, _ := flowInputDeclaration(n)
 		kind, _ := fields[field].(string)
 		return kind

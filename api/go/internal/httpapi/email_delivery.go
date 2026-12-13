@@ -64,6 +64,10 @@ func loadAlertMail(tx *gorm.DB, alertID int64) (alertMailContext, error) {
 	} else if id := int64(checkResultInt(m.alert["assigned_task_id"])); id > 0 {
 		m.prefix = "task"
 		m.source, err = readRow(tx, "autotasks_automatedtask", id, false)
+	} else if m.alert["alert_type"] == "sensor" {
+		// Sensor alerts follow the template's check settings (always email/text, severities, on resolved).
+		m.prefix = "check"
+		m.source = map[string]any{"sensor": true}
 	} else if m.alert["alert_type"] == "availability" {
 		m.prefix = "agent"
 		m.source = map[string]any{"email_alert": m.agent["overdue_email_alert"]}

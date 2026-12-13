@@ -200,12 +200,17 @@ func flowAuthorizeTargets(tx *gorm.DB, p *accounts.Principal, ids []string, grap
 			permission = "can_manage_alerttemplates"
 		case "service":
 			permission = "can_manage_winsvcs"
+		case "sensors":
+			permission = "can_list_agents"
 		case "start":
 			if n.Config["trigger"] == "alarm" {
 				permission = "can_list_checks"
 			}
 			if n.Config["trigger"] == "schedule" {
 				permission = "can_manage_schedules"
+			}
+			if n.Config["trigger"] == "sensor" {
+				permission = "can_list_agents"
 			}
 		}
 		if permission != "" && !p.Can(permission) {

@@ -29,6 +29,19 @@ func alertMailMessage(tx *gorm.DB, m alertMailContext, recovery bool) (mailer.Me
 	if err != nil {
 		return message, err
 	}
+	if m.source["sensor"] == true {
+		base := fmt.Sprintf("%s, %s, %s - Sensor", client["name"], site["name"], m.agent["hostname"])
+		message.Subject = base + " Failed"
+		if recovery {
+			message.Subject = base + " Resolved"
+		}
+		message.Body = checkResultText(m.alert["message"])
+		message.From = checkResultText(m.template["email_from"])
+		for _, value := range checkResultArray(m.template["email_recipients"]) {
+			message.Recipients = append(message.Recipients, checkResultText(value))
+		}
+		return message, nil
+	}
 	if m.prefix == "agent" {
 		return availabilityMailMessage(m, checkResultText(client["name"]), checkResultText(site["name"]), recovery), nil
 	}
