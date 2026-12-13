@@ -308,7 +308,7 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 	if in.Platform != "windows" && in.Platform != "linux" && in.Platform != "darwin" && in.Platform != "freebsd" {
 		return fiber.NewError(400, "Unsupported platform.")
 	}
-	if !((in.Platform == "windows" && (in.Arch == "amd64" || in.Arch == "386")) || ((in.Platform == "linux" || in.Platform == "darwin") && (in.Arch == "amd64" || in.Arch == "arm64"))) {
+	if !((in.Platform == "windows" && (in.Arch == "amd64" || in.Arch == "386")) || ((in.Platform == "linux" || in.Platform == "darwin" || in.Platform == "freebsd") && (in.Arch == "amd64" || in.Arch == "arm64"))) {
 		return fiber.NewError(501, "No QDT agent artifact is available for this platform and architecture.")
 	}
 	if in.Method == "exe" && (in.Platform != "windows" || in.Arch != "amd64") {
@@ -392,6 +392,9 @@ func (s *Server) agentInstaller(c fiber.Ctx) error {
 	}
 	if in.Method == "powershell" {
 		script = strings.Replace(script, " & $agent", " if ((Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ne '"+hashes[name]+"') { throw 'Agent checksum mismatch' }\n if ((Get-AuthenticodeSignature -LiteralPath $agent).Status -ne 'Valid') { throw 'Agent signature invalid' }\n & $agent", 1)
+	} else if in.Method == "freebsd" {
+		// FreeBSD/OPNsense: sha256(1) is in base; sha256sum is not guaranteed.
+		script = strings.Replace(script, "chmod 700", "actual=$(sha256 -q \"$work/agent\")\n[ \"$actual\" = '"+hashes[name]+"' ] || { echo 'Agent checksum mismatch' >&2; exit 1; }\nchmod 700", 1)
 	} else {
 		script = strings.Replace(script, "chmod 700", "actual=$(sha256sum \"$work/agent\" | cut -d ' ' -f 1)\n[ \"$actual\" = '"+hashes[name]+"' ] || { echo 'Agent checksum mismatch' >&2; exit 1; }\nchmod 700", 1)
 	}
