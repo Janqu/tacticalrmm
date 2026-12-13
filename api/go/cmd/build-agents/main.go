@@ -67,7 +67,12 @@ type buildConfig struct {
 func updatePublicKeys() (string, error) {
 	value := strings.TrimSpace(os.Getenv("QDT_AGENT_UPDATE_PUBKEYS"))
 	if value == "" {
-		return "", nil
+		// Ohne Schlüssel nimmt der Agent jedes Update mit passender SHA-256 an. Das muss
+		// eine bewusste Entscheidung sein (lokale Testbuilds), kein vergessener Wert.
+		if os.Getenv("QDT_AGENT_UPDATE_ALLOW_UNSIGNED") == "1" {
+			return "", nil
+		}
+		return "", errors.New("QDT_AGENT_UPDATE_PUBKEYS is empty: agents built without it accept unsigned updates. Set the public key, or QDT_AGENT_UPDATE_ALLOW_UNSIGNED=1 for a local test build")
 	}
 	for _, key := range strings.Split(value, ",") {
 		if raw, err := base64.StdEncoding.DecodeString(key); err != nil || len(raw) != ed25519.PublicKeySize {

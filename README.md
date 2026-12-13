@@ -32,11 +32,13 @@ Build agent downloads from the sibling `rmmagent` checkout with
 Add `--windows-ui` when building Windows artifacts that should show the native
 Fyne token-entry installer window; this requires a CGO-capable Windows build
 toolchain (`CC`, `x86_64-w64-mingw32-gcc` and `i686-w64-mingw32-gcc`). Without
-that flag, `installui` falls back to the terminal prompt.
+that flag, `installui` falls back to the terminal prompt. Set the update public key
+`QDT_AGENT_UPDATE_PUBKEYS` (see `api/go/deploy/AGENT_RELEASES.md`); without it the build
+stops unless `QDT_AGENT_UPDATE_ALLOW_UNSIGNED=1` marks a local test build.
 
 ```sh
-go run ./api/go/cmd/build-agents/main.go
-go run ./api/go/cmd/build-agents/main.go --windows-ui
+QDT_AGENT_UPDATE_PUBKEYS=<base64-public-key> go run ./api/go/cmd/build-agents/main.go
+QDT_AGENT_UPDATE_ALLOW_UNSIGNED=1 go run ./api/go/cmd/build-agents/main.go --windows-ui
 ```
 
 The frontend's Install Agent dialog can

@@ -100,6 +100,10 @@ release configuration. Several keys (rotation) are comma-separated.
 3. From then on every agent on that build refuses unsigned or tampered updates;
    all later releases must be signed and keep the key in `QDT_AGENT_UPDATE_PUBKEYS`.
 
+build-agents stops when `QDT_AGENT_UPDATE_PUBKEYS` is empty: such agents would accept
+any update whose SHA-256 matches the manifest. Only a local test build may skip the key,
+and only explicitly with `QDT_AGENT_UPDATE_ALLOW_UNSIGNED=1`. Never publish such a build.
+
 ### Every release
 
 After build-agents and before upload/`verify-agent-release.sh`:

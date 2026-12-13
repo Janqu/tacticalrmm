@@ -32,6 +32,7 @@ func fakeTools(t *testing.T) string {
 		"QDT_CODESIGN_PKCS11_PROVIDER", "QDT_CODESIGN_PKCS11_ENGINE", "QDT_TEST_FAIL", "CC", "QDT_AGENT_UPDATE_PUBKEYS"} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("QDT_AGENT_UPDATE_ALLOW_UNSIGNED", "1")
 	script := `#!/bin/sh
 printf '%s\n' "$@" >> "$QDT_TEST_DIR/calls"
 action=$1
@@ -431,6 +432,13 @@ func TestCLIEmbedsUpdatePublicKeys(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "go.mod"), "module test.invalid/agent\n", 0o600)
 	output := filepath.Join(dir, "artifacts")
 	var out bytes.Buffer
+	t.Setenv("QDT_AGENT_UPDATE_ALLOW_UNSIGNED", "")
+	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", ""}, &out); code != 1 || !strings.Contains(out.String(), "QDT_AGENT_UPDATE_ALLOW_UNSIGNED=1") {
+		t.Fatalf("build without update key and without opt-in: exit %d: %s", code, &out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "calls")); err == nil {
+		t.Fatal("agent built although the update key is missing")
+	}
 	t.Setenv("QDT_AGENT_UPDATE_PUBKEYS", "not-a-key")
 	if code := run([]string{"--source", dir, "--output", output, "--snmp-module", ""}, &out); code == 0 {
 		t.Fatal("malformed update key accepted")
