@@ -142,6 +142,7 @@ services:
       - ./api/go/migrations/128_alerts_open_index.sql:/docker-entrypoint-initdb.d/128_alerts_open_index.sql:ro
       - ./api/go/migrations/129_history_log_indexes.sql:/docker-entrypoint-initdb.d/129_history_log_indexes.sql:ro
       - ./api/go/migrations/130_drop_mesh_sync.sql:/docker-entrypoint-initdb.d/130_drop_mesh_sync.sql:ro
+      - ./api/go/migrations/131_backup_profile_follows_site.sql:/docker-entrypoint-initdb.d/131_backup_profile_follows_site.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

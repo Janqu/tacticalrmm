@@ -39,7 +39,7 @@ func TestBackupProtectionReadOnly(t *testing.T) {
 				fmt.Fprint(w, tt.body)
 			}))
 			defer server.Close()
-			cfg := BackupS3Config{Endpoint: server.URL, Region: "test", Bucket: "bucket", AccessKey: "test", SecretKey: "test"}
+			cfg := BackupS3Config{Endpoint: server.URL, Region: "test", Bucket: "bucket", AccessKey: "test", SecretKey: "test", trusted: true}
 			result := cfg.protection(context.Background())
 			if requests != 1 || result.State != tt.state || result.CheckedAt.IsZero() {
 				t.Fatalf("probe: %+v, calls %d", result, requests)

@@ -115,6 +115,9 @@ func (s *Server) backupControlRecovery(c fiber.Ctx) error {
 	if input.Kind == "restore" && !original && !backupControlRestorePath(input.RestorePath) {
 		return fiber.NewError(400, "Absoluter Wiederherstellungsordner erforderlich.")
 	}
+	if input.Kind == "restore" && !original && backupNetworkPath(input.RestorePath) {
+		return backupNetworkPathError()
+	}
 	if input.Kind == "verify" && (input.RestorePath != "" || len(input.Paths) > 0) {
 		return fiber.NewError(400, "Prüfungen benötigen keine Dateiauswahl oder Zielpfade.")
 	}
@@ -272,6 +275,18 @@ func backupControlRestorePath(path string) bool {
 		}
 	}
 	return true
+}
+
+// backupNetworkPath names a share (\\host\share, //host/share, \\?\UNC\, \??\UNC\).
+// The device restores as SYSTEM, so such a target would hand its credentials and the
+// restored data to whoever runs the share. Local backup destinations may still be shares.
+func backupNetworkPath(path string) bool {
+	separator := func(b byte) bool { return b == '\\' || b == '/' }
+	return len(path) >= 2 && separator(path[0]) && (separator(path[1]) || path[1] == '?')
+}
+
+func backupNetworkPathError() error {
+	return fiber.NewError(400, "Wiederherstellung auf Netzwerkfreigaben ist nicht erlaubt; lokalen Ordner wählen.")
 }
 
 func backupControlLocalProof(run backupControlRun) bool {

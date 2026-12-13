@@ -103,6 +103,10 @@ func (s *Server) backupInspect(c fiber.Ctx) error {
 	if len(request.Target) > 200 || (request.View != "" && request.View != "tree") || request.Offset < 0 || len(request.Query) > 1000 || len(request.Path) > 32768 || len(request.Folder) > 32768 || (request.Operation != "list" && request.Operation != "content") {
 		return fiber.NewError(400, "Invalid browser request.")
 	}
+	// The agent reads backed-up files as SYSTEM: their contents are as sensitive as running a script.
+	if request.Operation == "content" && !principal(c).Can("can_run_scripts") {
+		return errForbidden()
+	}
 	agent, payload, err := s.backupRestorePayload(c, request)
 	if err != nil {
 		return err

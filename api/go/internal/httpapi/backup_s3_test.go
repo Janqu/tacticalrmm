@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -17,6 +18,12 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func backupS3AllowLoopback(t *testing.T) {
+	blocked := backupS3BlockedAddr
+	backupS3BlockedAddr = func(addr netip.Addr) bool { return !addr.IsLoopback() && blocked(addr) }
+	t.Cleanup(func() { backupS3BlockedAddr = blocked })
+}
 
 func TestBackupS3ObjectKey(t *testing.T) {
 	cfg := BackupS3Config{Prefix: "/tenant/a/"}
@@ -115,6 +122,7 @@ func TestBackupS3FailedUploadRemovesLocalBlobPostgres(t *testing.T) {
 		}
 		exec(string(sql))
 	}
+	backupS3AllowLoopback(t)
 	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
 			http.NotFound(w, r)
@@ -182,8 +190,8 @@ func TestBackupS3FailedUploadRemovesLocalBlobPostgres(t *testing.T) {
 	}
 	defer res.Body.Close()
 	data, _ = io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusBadGateway {
-		t.Fatalf("manifest status %d want 502: %s", res.StatusCode, data)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("manifest status %d want 409: %s", res.StatusCode, data)
 	}
 	var content []byte
 	if err := tx.Table("qdt_backup_manifest").Select("content").Where("run_id=1").Scan(&content).Error; err != nil {
