@@ -191,6 +191,18 @@ func TestAccountManagerLimitedToOwnRolePostgres(t *testing.T) {
 			securityCall(t, app, step.method, step.path, manager, "", step.input, step.status)
 		})
 	}
+	// N4: sessions of superusers and broader roles stay out of reach.
+	app.Delete("/accounts/users/:pk/sessions/", s.authenticate, s.deleteSessions)
+	app.Delete("/accounts/sessions/:digest/", s.authenticate, s.deleteSession)
+	for _, step := range []struct {
+		user   int64
+		status int
+	}{{2, 403}, {6, 403}, {5, 200}} {
+		digest := mustDigest(t, securitySession(t, db, step.user, false))
+		securityCall(t, app, "DELETE", "/accounts/sessions/"+digest+"/", manager, "", nil, step.status)
+		securityCall(t, app, "DELETE", fmt.Sprintf("/accounts/users/%d/sessions/", step.user), manager, "", nil, step.status)
+	}
+	securityCall(t, app, "DELETE", "/accounts/sessions/unknown/", manager, "", nil, 404)
 }
 
 func TestOAuthGrantsRevokedOnLogoutPostgres(t *testing.T) {

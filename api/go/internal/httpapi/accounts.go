@@ -95,6 +95,9 @@ func (s *Server) deleteSessions(c fiber.Ctx) error {
 		if err := tx.First(&user, id).Error; err != nil {
 			return lookupError(err, "User")
 		}
+		if err := guardSuperuserAccount(tx, principal(c), user); err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ? AND expiry > ?", id, time.Now().UTC()).Delete(&accounts.Token{}).Error; err != nil {
 			return err
 		}
@@ -107,12 +110,22 @@ func (s *Server) deleteSessions(c fiber.Ctx) error {
 }
 
 func (s *Server) deleteSession(c fiber.Ctx) error {
-	result := s.DB.WithContext(c.Context()).Where("digest = ?", c.Params("digest")).Delete(&accounts.Token{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return lookupError(gorm.ErrRecordNotFound, "AuthToken")
+	err := s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		var token accounts.Token
+		if err := tx.Where("digest = ?", c.Params("digest")).First(&token).Error; err != nil {
+			return lookupError(err, "AuthToken")
+		}
+		var owner accounts.User
+		if err := tx.First(&owner, token.UserID).Error; err != nil {
+			return lookupError(err, "AuthToken")
+		}
+		if err := guardSuperuserAccount(tx, principal(c), owner); err != nil {
+			return err
+		}
+		return tx.Where("digest = ?", token.Digest).Delete(&accounts.Token{}).Error
+	})
+	if err != nil {
+		return err
 	}
 	return c.JSON("ok")
 }
