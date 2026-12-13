@@ -1,0 +1,15 @@
+[Unit]
+Description=QDT RMM connector for Wazuh (alerts, inventory, commands)
+After=wazuh-manager.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/var/ossec/framework/python/bin/python3 /usr/local/sbin/qdt-rmm-connector.py
+TimeoutStartSec=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/qdt-rmm-connector
+ReadOnlyPaths=/var/ossec/logs/alerts /etc/qdt-rmm-connector
+PrivateTmp=yes
+ProtectHome=yes
