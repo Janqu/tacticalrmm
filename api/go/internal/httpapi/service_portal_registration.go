@@ -256,7 +256,7 @@ func (s *Server) sendPortalRegistration(ctx context.Context, config ServiceDeskC
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if err := config.Graph.Send(ctx, email, "E-Mail-Adresse für das QDT Kundenportal bestätigen", "Bestätigen Sie Ihre Firmenadresse innerhalb von 15 Minuten über diesen einmaligen Link:\n\n"+link+"\n\nDamit erhalten Sie Zugang zu den freigegebenen Tickets Ihrer Firma. Falls Sie diese Registrierung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
+		if err := config.Graph.Notify(ctx, email, "E-Mail-Adresse für das QDT Kundenportal bestätigen", "Bestätigen Sie Ihre Firmenadresse innerhalb von 15 Minuten über diesen einmaligen Link:\n\n"+link+"\n\nDamit erhalten Sie Zugang zu den freigegebenen Tickets Ihrer Firma. Falls Sie diese Registrierung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
 			s.Logger.Warn("Portal verification email delivery failed")
 		}
 	}()

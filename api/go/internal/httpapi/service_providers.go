@@ -62,7 +62,7 @@ func storeServiceMessage(tx *gorm.DB, row whatsappMessage) error {
 	if err := tx.Table("go_service_record").Where("id=? AND kind='tickets'", prior.RecordID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&record).Error; err != nil {
 		return err
 	}
-	comment := serviceComment{RecordID: record.ID, Body: row.Body, Author: channelName(row.Provider) + " " + row.Sender, Public: false, CreatedAt: time.Now().UTC()}
+	comment := serviceComment{RecordID: record.ID, Body: plainServiceText(row.Body), Author: channelName(row.Provider) + " " + row.Sender, Public: false, CreatedAt: time.Now().UTC()}
 	if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
 		return err
 	}

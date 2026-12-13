@@ -265,7 +265,7 @@ func (s *Server) portalLoginLink(ctx context.Context, config ServiceDeskConfig, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if err := config.Graph.Send(ctx, email, "Ihr Zugang zum QDT Kundenportal", "Mit diesem einmaligen Link können Sie sich innerhalb von 15 Minuten anmelden:\n\n"+link+"\n\nFalls Sie die Anmeldung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
+		if err := config.Graph.Notify(ctx, email, "Ihr Zugang zum QDT Kundenportal", "Mit diesem einmaligen Link können Sie sich innerhalb von 15 Minuten anmelden:\n\n"+link+"\n\nFalls Sie die Anmeldung nicht angefordert haben, ignorieren Sie diese Nachricht."); err != nil && s.Logger != nil {
 			s.Logger.Warn("Portal login email delivery failed")
 		}
 	}()

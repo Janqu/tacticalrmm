@@ -147,6 +147,16 @@ func testServiceChannelsPostgres(t *testing.T, db *gorm.DB) {
 	if !thread.CanReply || len(thread.Results) != 2 {
 		t.Fatal("WhatsApp thread or reply window")
 	}
+	// A customer message cannot smuggle in the staff rich-text marker.
+	richText, _ := json.Marshal("<!--qdt-rich--><img src=x onerror=alert(1)>")
+	rich := strings.Replace(strings.Replace(payload("wamid.rich", w.PhoneID), `"WhatsApp-Anfrage"`, string(richText), 1), `"wamid.next"`, `"wamid.rich"`, 1)
+	call("POST", "/webhook/", rich, "", sign(rich), 200)
+	var richComment serviceComment
+	if err := db.Table("go_service_comment").Where("record_id=? AND body LIKE '%onerror%'", record.ID).Take(&richComment).Error; err != nil || strings.HasPrefix(richComment.Body, servicemail.RichPrefix) || richComment.Body != "<img src=x onerror=alert(1)>" {
+		t.Fatalf("WhatsApp rich marker stored: %q %v", richComment.Body, err)
+	}
+	db.Exec("DELETE FROM go_service_comment WHERE id=?", richComment.ID)
+	db.Exec("DELETE FROM " + whatsappTable + " WHERE provider_id='wamid.rich'")
 	sends := 0
 	w.Client = &http.Client{Transport: serviceTestTransport(func(req *http.Request) (*http.Response, error) {
 		sends++

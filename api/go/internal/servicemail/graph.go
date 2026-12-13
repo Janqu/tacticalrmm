@@ -4,6 +4,7 @@ package servicemail
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/mailer"
 	"golang.org/x/net/html"
 )
 
@@ -34,13 +36,15 @@ func (c Config) Validate() error {
 }
 
 type Graph struct {
-	Config           Config
-	IMAP             *IMAPConfig
-	Client           *http.Client
-	SaveRefreshToken func(previous, next string) error
-	mu               sync.Mutex
-	token            string
-	expires          time.Time
+	Config Config
+	IMAP   *IMAPConfig
+	// Authserv-id of our own receiving server; empty disables SenderVerification.
+	TrustedAuthServID string
+	Client            *http.Client
+	SaveRefreshToken  func(previous, next string) error
+	mu                sync.Mutex
+	token             string
+	expires           time.Time
 }
 
 type Message struct {
@@ -132,6 +136,9 @@ func (g *Graph) validCursor(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Host == "graph.microsoft.com" && u.User == nil && u.Fragment == "" && u.Path == "/v1.0/users/"+g.Config.Mailbox+"/mailFolders/inbox/messages/delta"
 }
 func (g *Graph) request(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
+	return g.requestType(ctx, method, target, "application/json", body)
+}
+func (g *Graph) requestType(ctx context.Context, method, target, contentType string, body []byte) (*http.Response, error) {
 	token, err := g.accessToken(ctx)
 	if err != nil {
 		return nil, err
@@ -141,7 +148,7 @@ func (g *Graph) request(ctx context.Context, method, target string, body []byte)
 		return nil, errors.New("invalid Microsoft request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Prefer", `outlook.body-content-type="text", IdType="ImmutableId", odata.maxpagesize=50`)
 	res, err := g.client().Do(req)
 	if err != nil {
@@ -208,9 +215,20 @@ func (g *Graph) CheckInbox(ctx context.Context) (Inbox, error) {
 }
 
 // Send mails one recipient; cc are extra visible recipients (ticket watchers).
+// Use it for text a person wrote; generated mail goes through Notify.
 func (g *Graph) Send(ctx context.Context, recipient, subject, body string, cc ...string) error {
+	return g.send(ctx, false, recipient, subject, body, cc)
+}
+
+// Notify sends generated mail (acknowledgements, links, surveys) marked
+// Auto-Submitted: auto-generated (RFC 3834), so auto-responders stay quiet.
+func (g *Graph) Notify(ctx context.Context, recipient, subject, body string, cc ...string) error {
+	return g.send(ctx, true, recipient, subject, body, cc)
+}
+
+func (g *Graph) send(ctx context.Context, auto bool, recipient, subject, body string, cc []string) error {
 	if g.IMAP != nil {
-		return g.sendSMTP(ctx, recipient, subject, body, cc)
+		return g.sendSMTP(ctx, auto, recipient, subject, body, cc)
 	}
 	copies := []any{}
 	for _, value := range append([]string{recipient}, cc...) {
@@ -226,15 +244,26 @@ func (g *Graph) Send(ctx context.Context, recipient, subject, body string, cc ..
 		return errors.New("invalid service mail")
 	}
 	contentType := "Text"
-	if strings.HasPrefix(body, RichPrefix) {
+	rich := strings.HasPrefix(body, RichPrefix)
+	if rich {
 		body = strings.TrimPrefix(body, RichPrefix)
 		contentType = "HTML"
 	}
-	payload, err := json.Marshal(map[string]any{"message": map[string]any{"subject": subject, "body": map[string]string{"contentType": contentType, "content": body}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": recipient}}}, "ccRecipients": copies, "internetMessageHeaders": []map[string]string{{"name": "X-Auto-Response-Suppress", "value": "All"}}}, "saveToSentItems": true})
+	var payload []byte
+	var err error
+	mimeType := "application/json"
+	if auto {
+		// Graph only accepts X- custom headers in JSON; Auto-Submitted needs a MIME upload.
+		var raw []byte
+		raw, err = mailer.Encode(mailer.Settings{From: g.Config.Mailbox}, mailer.Message{Subject: subject, Body: body, HTML: rich, Recipients: []string{recipient}, Cc: cc, AutoSubmitted: true})
+		payload, mimeType = []byte(base64.StdEncoding.EncodeToString(raw)), "text/plain"
+	} else {
+		payload, err = json.Marshal(map[string]any{"message": map[string]any{"subject": subject, "body": map[string]string{"contentType": contentType, "content": body}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": recipient}}}, "ccRecipients": copies, "internetMessageHeaders": []map[string]string{{"name": "X-Auto-Response-Suppress", "value": "All"}}}, "saveToSentItems": true})
+	}
 	if err != nil {
 		return err
 	}
-	res, err := g.request(ctx, http.MethodPost, "https://graph.microsoft.com"+g.mailboxPath()+"/sendMail", payload)
+	res, err := g.requestType(ctx, http.MethodPost, "https://graph.microsoft.com"+g.mailboxPath()+"/sendMail", mimeType, payload)
 	if err != nil {
 		return err
 	}

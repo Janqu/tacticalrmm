@@ -11,6 +11,16 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
+// plainServiceText keeps text from customers and channels plain: a leading
+// rich marker would make clients render the rest as HTML. Only the staff
+// editor paths store rich text, and those run normalizeTicketComment.
+func plainServiceText(body string) string {
+	for strings.HasPrefix(strings.TrimSpace(body), servicemail.RichPrefix) {
+		body = strings.TrimPrefix(strings.TrimSpace(body), servicemail.RichPrefix)
+	}
+	return body
+}
+
 func normalizeTicketComment(body string) (string, error) {
 	if !strings.HasPrefix(body, servicemail.RichPrefix) {
 		return body, validateServiceComment(body)

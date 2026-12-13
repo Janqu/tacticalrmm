@@ -59,7 +59,9 @@ type serviceRecord struct {
 	MergedIntoID        *int64          `json:"merged_into_id" gorm:"->;-:migration"`
 	ArticleDraft        bool            `json:"article_draft"`
 	ArticlePosition     int             `json:"article_position" gorm:"->;-:migration"`
-	mediaRefs           []int64         // media embedded in the body (validateArticleContent)
+	// Set only by the mail import (see migration 136): pass, fail, unknown or approved.
+	SenderVerification string  `json:"sender_verification,omitempty" gorm:"->;-:migration"`
+	mediaRefs          []int64 // media embedded in the body (validateArticleContent)
 }
 type serviceComment struct {
 	Minutes   int       `json:"minutes,omitempty"`
@@ -75,6 +77,8 @@ type serviceComment struct {
 	// Avatar lookups: the staff user or portal contact behind Author, if any.
 	AuthorUserID    *int64 `json:"author_user_id,omitempty" gorm:"->"`
 	AuthorContactID *int64 `json:"author_contact_id,omitempty" gorm:"->"`
+	// Set only by the mail import (see migration 136): pass, fail, unknown or approved.
+	SenderVerification string `json:"sender_verification,omitempty" gorm:"->;-:migration"`
 }
 
 const commentAuthorUserID = "(SELECT id FROM accounts_user WHERE username=go_service_comment.author AND go_service_comment.source='staff' LIMIT 1) AS author_user_id"
@@ -392,6 +396,9 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "csat": rating, "portal_agents": portalAgents})
 }
 func validateServiceRecord(r *serviceRecord) error {
+	if r.Kind == "tickets" {
+		r.Body = plainServiceText(r.Body)
+	}
 	r.Title = strings.TrimSpace(r.Title)
 	r.Category = strings.TrimSpace(r.Category)
 	if r.SiteID < 1 || r.Title == "" || utf8.RuneCountInString(r.Title) > 200 || (r.BodyFormat != "tiptap" && utf8.RuneCountInString(r.Body) > 100000) || strings.TrimSpace(r.Body) == "" || utf8.RuneCountInString(r.Category) > 80 || strings.ContainsRune(r.Title+r.Body+r.Category, 0) {

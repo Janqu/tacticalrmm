@@ -71,7 +71,8 @@ func testServiceWatchPostgres(t *testing.T, tx *gorm.DB) {
 			return serviceTestResponse(200, `{"access_token":"test-token","expires_in":3600}`), nil
 		}
 		body, _ := io.ReadAll(req.Body)
-		sent = append(sent, string(body))
+		_, text := serviceTestMIME(string(body))
+		sent = append(sent, text)
 		return serviceTestResponse(202, ""), nil
 	})}
 	s := &Server{DB: tx, ServiceDesk: ServiceDeskConfig{Graph: g, PortalURL: "https://portal.example.test"}}
@@ -133,7 +134,7 @@ func testServiceWatchPostgres(t *testing.T, tx *gorm.DB) {
 	}
 	call("POST", comments, `{"body":"Public answer","public":true}`, 201)
 	deliver()
-	if len(sent) != 1 || !strings.Contains(sent[0], `"ccRecipients":[{"emailAddress":{"address":"`+cc.Email+`"}}]`) || !strings.Contains(sent[0], requester.Email) {
+	if len(sent) != 1 || !strings.Contains(sent[0], `"ccRecipients":[{"emailAddress":{"address":"`+cc.Email+`"}}]`) || !strings.Contains(sent[0], requester.Email) || strings.Contains(sent[0], "Auto-Submitted") {
 		t.Fatalf("reply mail: %v", sent)
 	}
 	// The actor's own public reply queues an event, but the actor is skipped when mailing.
@@ -151,7 +152,7 @@ func testServiceWatchPostgres(t *testing.T, tx *gorm.DB) {
 	exec("UPDATE go_service_record SET status='closed' WHERE id=?", id)
 	deliver()
 	match := regexp.MustCompile(`survey=([A-Za-z0-9_-]{43})`).FindStringSubmatch(strings.Join(sent, ""))
-	if len(sent) != 1 || match == nil || strings.Contains(sent[0], cc.Email) {
+	if len(sent) != 1 || match == nil || strings.Contains(sent[0], cc.Email) || !strings.Contains(sent[0], "Auto-Submitted: auto-generated") {
 		t.Fatalf("survey mail: %v", sent)
 	}
 	token := match[1]
