@@ -114,12 +114,23 @@ func TestSNMPProbeRejectsUnknownTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := snmpProbeTestApp(&Server{SNMPProbeDir: dir})
-	for _, query := range []string{"platform=../../etc&arch=amd64", "platform=windows&arch=../secret", "platform=freebsd&arch=amd64", "platform=windows&arch=riscv64", "", "platform=WINDOWS&arch=amd64"} {
+	for _, query := range []string{"platform=../../etc&arch=amd64", "platform=windows&arch=../secret", "platform=freebsd&arch=386", "platform=windows&arch=riscv64", "", "platform=WINDOWS&arch=amd64"} {
 		for _, endpoint := range []string{"manifest", "download"} {
 			if status, body, _ := snmpProbeGet(t, app, "/api/v3/snmp-probe/"+endpoint+"/?"+query, "1"); status != 400 {
 				t.Fatalf("%s %q: %d %s", endpoint, query, status, body)
 			}
 		}
+	}
+}
+
+func TestSNMPProbeFileNameFreeBSD(t *testing.T) {
+	for arch, want := range map[string]string{"amd64": "qdt-snmp-probe-freebsd-amd64", "arm64": "qdt-snmp-probe-freebsd-arm64"} {
+		if got, err := snmpProbeFileName("freebsd", arch); err != nil || got != want {
+			t.Fatalf("freebsd/%s: %q %v", arch, got, err)
+		}
+	}
+	if _, err := snmpProbeFileName("freebsd", "386"); err == nil {
+		t.Fatal("freebsd/386 accepted")
 	}
 }
 

@@ -237,7 +237,7 @@ func qdtAgentArtifactName(version, platform, arch string) (string, error) {
 			return "", fiber.NewError(400, "Unsupported Windows agent architecture.")
 		}
 		return "tacticalagent-v" + version + "-windows-" + arch + ".exe", nil
-	case "linux", "darwin":
+	case "linux", "darwin", "freebsd":
 		if arch != "amd64" && arch != "arm64" {
 			return "", fiber.NewError(400, "Unsupported agent architecture.")
 		}

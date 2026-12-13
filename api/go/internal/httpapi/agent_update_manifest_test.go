@@ -41,6 +41,20 @@ func TestPublishedAgentArtifact(t *testing.T) {
 	}
 }
 
+func TestPublishedAgentArtifactFreeBSD(t *testing.T) {
+	hashes := map[string]string{"qdt-rmm-agent-freebsd-amd64": strings.Repeat("ab", 32), "qdt-rmm-agent-freebsd-arm64": strings.Repeat("cd", 32)}
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, install := range []bool{true, false} {
+			if name, err := publishedAgentArtifact(hashes, "2.11.1-qdt30", "freebsd", arch, install); err != nil || name != "qdt-rmm-agent-freebsd-"+arch {
+				t.Fatalf("freebsd/%s install=%v: %q %v", arch, install, name, err)
+			}
+		}
+	}
+	if _, err := qdtAgentArtifactName("2.11.1-qdt30", "freebsd", "386"); err == nil {
+		t.Fatal("freebsd/386 accepted")
+	}
+}
+
 func TestArtifactPreflight(t *testing.T) {
 	for _, code := range []int{200, 302, 404, 503} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -193,19 +193,19 @@ func TestCLIAllTargetsAndUnsignedBuilds(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, &out)
 	}
 	entries, err := os.ReadDir(output)
-	if err != nil || len(entries) != 6 {
-		t.Fatal("expected six artifacts")
+	if err != nil || len(entries) != 8 {
+		t.Fatal("expected eight artifacts")
 	}
-	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64"} {
+	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64", "freebsd-amd64", "freebsd-arm64"} {
 		if readFile(t, filepath.Join(output, "qdt-rmm-agent-"+name)) != "unsigned" {
 			t.Fatal("unexpected artifact")
 		}
 	}
-	if strings.Count(out.String(), "unsigned local build") != 6 {
+	if strings.Count(out.String(), "unsigned local build") != 8 {
 		t.Fatal("missing unsigned build notices")
 	}
 	calls := readFile(t, filepath.Join(dir, "calls"))
-	if strings.Contains(calls, "\nsign\n") || strings.Count(calls, "-mod=readonly") != 6 {
+	if strings.Contains(calls, "\nsign\n") || strings.Count(calls, "-mod=readonly") != 8 {
 		t.Fatal("unexpected build commands")
 	}
 }
@@ -291,10 +291,10 @@ func TestCLISNMPProbeBuilds(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, &out)
 	}
 	entries, err := os.ReadDir(output)
-	if err != nil || len(entries) != 12 {
-		t.Fatalf("expected twelve artifacts, got %d", len(entries))
+	if err != nil || len(entries) != 16 {
+		t.Fatalf("expected sixteen artifacts, got %d", len(entries))
 	}
-	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64"} {
+	for _, name := range []string{"linux-amd64", "linux-arm64", "windows-amd64.exe", "windows-386.exe", "darwin-amd64", "darwin-arm64", "freebsd-amd64", "freebsd-arm64"} {
 		if readFile(t, filepath.Join(output, "qdt-rmm-agent-"+name)) != "unsigned" {
 			t.Fatal("unexpected agent artifact")
 		}
@@ -303,7 +303,7 @@ func TestCLISNMPProbeBuilds(t *testing.T) {
 		}
 	}
 	calls := readFile(t, filepath.Join(dir, "calls"))
-	if strings.Count(calls, "./cmd/snmp-probe") != 6 || strings.Count(calls, "-mod=readonly") != 12 {
+	if strings.Count(calls, "./cmd/snmp-probe") != 8 || strings.Count(calls, "-mod=readonly") != 16 {
 		t.Fatal("unexpected snmp probe build commands")
 	}
 }
