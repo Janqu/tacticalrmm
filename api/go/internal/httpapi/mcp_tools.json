@@ -4738,5 +4738,219 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_agent_sensors",
+    "description": "Current sensor readings of one device: disk usage and health (SMART, wearout), disk errors, pending and security updates, critical system events, RAM, CPU, GPU, fans, temperatures, network interfaces, firmware versions, battery, uptime/reboot pending and time sync. Each reading has state ok/warning/critical/unknown (server thresholds applied), value or text, unit, message and since when the state holds; problems come first. Use this for health questions about a device.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "sensor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,39}$",
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warning",
+            "critical",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_sensor_overview",
+    "description": "Fleet-wide sensor health of all devices in scope: counts per sensor and state, number of devices per state, and the warning/critical readings (critical first, max 200) with device, client and site. Use this for questions such as 'which devices have full disks, failing SSDs, missing updates or overheating'.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Optional client ID or exact client name"
+        },
+        "site": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Optional site ID or exact site name"
+        },
+        "sensor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,39}$",
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warning",
+            "critical",
+            "unknown"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_sensor_history",
+    "description": "Hourly history (min, max, avg, samples) of one numeric sensor metric of a device, per subject (e.g. per volume or disk), for trends such as disk filling up or rising temperatures. Default range is the last 7 days, at most 90 days.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "sensor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,39}$",
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+        },
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+          "description": "Metric, e.g. used_percent, free_bytes, health, temperature_c, wearout_percent, pending, count_24h, rpm, version."
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional subject, e.g. C: or /dev/nvme0n1"
+        },
+        "from": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "RFC 3339 time or YYYY-MM-DD."
+        },
+        "to": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "RFC 3339 time or YYYY-MM-DD."
+        }
+      },
+      "required": [
+        "agent_id",
+        "sensor",
+        "metric"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "refresh_agent_sensors",
+    "description": "Ask an online device to collect all sensors now (bypassing its caches), store the result and return the current readings. Changes nothing on the device; takes up to 45 seconds.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_sensor_thresholds",
+    "description": "Server-side sensor thresholds (global, client, site, device). The most specific scope wins (device > site > client > global); without a matching threshold the agent's own judgement applies. consecutive is the number of readings a problem must hold before it counts.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_sensor_threshold",
+    "description": "Create or (with threshold_id) update a sensor threshold. direction above: value >= limit is a problem (usage, temperature); below: value <= limit is a problem (remaining life, free space). For a device threshold pass scope agent and agent_id; for client/site pass scope_id. Requires core settings permission; audited.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "threshold_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global",
+            "client",
+            "site",
+            "agent"
+          ]
+        },
+        "scope_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "sensor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,39}$",
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+        },
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+          "description": "Metric, e.g. used_percent, free_bytes, health, temperature_c, wearout_percent, pending, count_24h, rpm, version."
+        },
+        "subject_pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Glob over the subject, default *"
+        },
+        "warning": {
+          "type": "number"
+        },
+        "critical": {
+          "type": "number"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "above",
+            "below"
+          ]
+        },
+        "consecutive": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scope",
+        "sensor",
+        "metric"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
