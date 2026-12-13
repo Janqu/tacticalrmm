@@ -242,7 +242,7 @@ func TestAISkillsPostgres(t *testing.T) {
 		t.Fatal(tx.Error)
 	}
 	defer tx.Rollback()
-	migration, err := os.ReadFile("../../migrations/142_ai_skills.sql")
+	migration, err := os.ReadFile("../../migrations/143_ai_skills.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
