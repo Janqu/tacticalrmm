@@ -176,6 +176,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		ErrorHandler:                 s.handleError,
 	})
 	app.Use(requestid.New(), recover.New(), compressJSON)
+	app.Use(securityHeaders)
 	app.Use(func(c fiber.Ctx) error {
 		limit := 4 * 1024 * 1024
 		if c.Method() == fiber.MethodPatch && c.Path() == "/api/v3/checkrunner/" {
@@ -603,4 +604,15 @@ func datetime(t *time.Time) *string {
 	}
 	value := t.UTC().Format(format)
 	return &value
+}
+
+// securityHeaders sets defaults before the handler runs; handlers that need
+// their own policy (sandboxed file downloads, OAuth pages) override them
+// with c.Set.
+func securityHeaders(c fiber.Ctx) error {
+	c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
+	c.Set(fiber.HeaderReferrerPolicy, "no-referrer")
+	c.Set(fiber.HeaderXFrameOptions, "DENY")
+	c.Set(fiber.HeaderContentSecurityPolicy, "frame-ancestors 'none'")
+	return c.Next()
 }

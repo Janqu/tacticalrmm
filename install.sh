@@ -809,6 +809,11 @@ server {
         try_files \$uri \$uri/ /index.html;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
         add_header Pragma "no-cache";
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+        add_header X-Frame-Options SAMEORIGIN always;
+        add_header Referrer-Policy no-referrer always;
+        add_header X-Content-Type-Options nosniff always;
     }
     error_log  /var/log/nginx/frontend-error.log;
     access_log /var/log/nginx/frontend-access.log;
