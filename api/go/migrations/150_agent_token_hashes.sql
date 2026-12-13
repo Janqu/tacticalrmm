@@ -8,6 +8,10 @@
 -- callback" flag; rotated_version is the agent version of the last rotation.
 -- Additive and idempotent. Run as table owner; apply BEFORE deploying the matching API.
 -- Grants: table-level privileges of the app role cover the new columns.
+-- Django foreign keys are DEFERRABLE INITIALLY DEFERRED: the backfill UPDATE below would
+-- leave pending trigger events, and CREATE INDEX then fails inside the same transaction.
+SET CONSTRAINTS ALL IMMEDIATE;
+
 ALTER TABLE authtoken_token
  ADD COLUMN IF NOT EXISTS key_hash text,
  ADD COLUMN IF NOT EXISTS nats_password_hash text,
