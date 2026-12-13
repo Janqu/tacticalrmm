@@ -346,6 +346,8 @@ func telemetryNumber(v any) (float64, bool) {
 	}
 }
 
+const maxRemoteCapabilities = 64
+
 func telemetryRemoteControl(v any) (string, bool) {
 	if v == nil {
 		return "", false
@@ -370,7 +372,9 @@ func telemetryRemoteControl(v any) (string, bool) {
 		}
 		out[key] = s
 	}
-	if caps, ok := rc["capabilities"].([]any); ok && len(caps) <= 16 {
+	// Agents report about 20 capabilities and the list grows with each feature;
+	// each entry is still checked below.
+	if caps, ok := rc["capabilities"].([]any); ok && len(caps) <= maxRemoteCapabilities {
 		values := make([]string, 0, len(caps))
 		for _, cap := range caps {
 			s, ok := cap.(string)

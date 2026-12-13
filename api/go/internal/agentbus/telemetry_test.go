@@ -256,3 +256,29 @@ func TestMarkTelemetryCheckin(t *testing.T) {
 		t.Fatal(raw)
 	}
 }
+
+// A current agent reports more than 16 capabilities; none may be lost, but
+// oversized lists and invalid entries are still rejected.
+func TestTelemetryRemoteControlCapabilities(t *testing.T) {
+	caps := []any{"health", "command", "script", "terminal", "files", "wol_relay", "session_lifecycle", "desktop_frames",
+		"desktop_input", "desktop_shortcuts", "clipboard_text", "tcp_tunnel_v1", "vnc_tunnel", "remote_preflight",
+		"desktop_modes_v1", "file_upload_retry", "file_browse_pagination", "file_upload_resume", "file_download_version",
+		"remote_consent", "systemd_services", "telemetry_checkin_subject", "replace_content",
+		strings.Repeat("x", 65), "", "bad\x00", 7}
+	raw, ok := telemetryRemoteControl(map[string]any{"mode": "go_agent", "capabilities": caps})
+	var snapshot struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if !ok || json.Unmarshal([]byte(raw), &snapshot) != nil || len(snapshot.Capabilities) != 23 ||
+		snapshot.Capabilities[22] != "replace_content" || !strings.Contains(raw, "systemd_services") {
+		t.Fatal(raw)
+	}
+	tooMany := make([]any, maxRemoteCapabilities+1)
+	for i := range tooMany {
+		tooMany[i] = "cap"
+	}
+	raw, ok = telemetryRemoteControl(map[string]any{"mode": "go_agent", "capabilities": tooMany})
+	if !ok || strings.Contains(raw, "capabilities") {
+		t.Fatal(raw)
+	}
+}
