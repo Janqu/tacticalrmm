@@ -125,6 +125,7 @@ var migrations = []string{
 	"141_agent_sensors.sql",
 	"142_sensor_rules_probes.sql",
 	"143_ai_skills.sql",
+	"144_service_portal_attachments.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

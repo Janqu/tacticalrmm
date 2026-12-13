@@ -9,6 +9,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"math/bits"
 	"mime"
 	"path/filepath"
 	"strconv"
@@ -138,24 +139,105 @@ func uploadRequestID(raw string) (string, error) {
 	return id.String(), nil
 }
 
+// ebmlVint decodes an EBML variable-length size; n is 0 when b holds no valid vint.
+func ebmlVint(b []byte) (size uint64, n int) {
+	if len(b) == 0 || b[0] == 0 {
+		return 0, 0
+	}
+	n = bits.LeadingZeros8(b[0]) + 1
+	if len(b) < n {
+		return 0, 0
+	}
+	size = uint64(b[0]) & (0xff >> n)
+	for _, x := range b[1:n] {
+		size = size<<8 | uint64(x)
+	}
+	return size, n
+}
+
+// validWebM checks the EBML magic and a DocType "webm" inside the EBML header.
+func validWebM(data []byte) bool {
+	if !bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		return false
+	}
+	size, n := ebmlVint(data[4:])
+	if n == 0 || size > 1024 || uint64(len(data)-4-n) < size {
+		return false
+	}
+	header := data[4+n : 4+n+int(size)]
+	for i := 0; i+2 < len(header); i++ {
+		if header[i] != 0x42 || header[i+1] != 0x82 {
+			continue
+		}
+		size, n := ebmlVint(header[i+2:])
+		if start := i + 2 + n; n > 0 && size == 4 && start+4 <= len(header) && string(header[start:start+4]) == "webm" {
+			return true
+		}
+	}
+	return false
+}
+
+// Name prefixes of the kinds the QDT Hilfe app sends as JSON (migration 144).
+var portalUploadPrefixes = map[string]string{"screenshot": "Screenshot", "video": "Video", "eventlog": "Ereignisprotokoll", "problems": "Probleme"}
+
+// validatePortalAttachment returns the file extension and MIME type for an accepted Hilfe-app upload.
+func validatePortalAttachment(kind string, data []byte) (string, string, error) {
+	switch kind {
+	case "screenshot":
+		format, err := validatePortalScreenshot(data)
+		return format, "image/" + format, err
+	case "video":
+		if len(data) == 0 || len(data) > 8*1024*1024 {
+			return "", "", fiber.NewError(400, "Ein WebM-Video bis 8 MiB senden.")
+		}
+		if !validWebM(data) {
+			return "", "", fiber.NewError(400, "Ungültiges WebM-Video.")
+		}
+		return "webm", "video/webm", nil
+	case "eventlog", "problems":
+		label := "Das Ereignisprotokoll"
+		if kind == "problems" {
+			label = "Der Problembericht"
+		}
+		if len(data) == 0 || len(data) > 2*1024*1024 {
+			return "", "", fiber.NewError(400, label+" muss zwischen 1 Byte und 2 MiB groß sein.")
+		}
+		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+			return "", "", fiber.NewError(400, label+" ist kein gültiger UTF-8-Text.")
+		}
+		return "txt", "text/plain; charset=utf-8", nil
+	}
+	return "", "", fiber.NewError(400, "Unbekannte Dateiart.")
+}
+
+// portalScreenshotUpload takes base64 JSON {data, request_id, kind}; kind defaults to screenshot.
 func (s *Server) portalScreenshotUpload(c fiber.Ctx) error {
 	var input struct {
 		Data      []byte `json:"data"`
 		RequestID string `json:"request_id"`
+		Kind      string `json:"kind"`
 	}
-	if len(c.Body()) > 7*1024*1024 || json.Unmarshal(c.Body(), &input) != nil {
+	// 8 MiB of video is about 10.7 MiB as base64 JSON; the service-desk guard allows 11 MiB.
+	if len(c.Body()) > 11*1024*1024 || json.Unmarshal(c.Body(), &input) != nil {
 		return fiber.ErrBadRequest
+	}
+	if input.Kind == "" {
+		input.Kind = "screenshot"
+	}
+	prefix, ok := portalUploadPrefixes[input.Kind]
+	if !ok {
+		return fiber.NewError(400, "Unbekannte Dateiart.")
 	}
 	requestID, err := uploadRequestID(input.RequestID)
 	if err != nil {
 		return err
 	}
-	format, err := validatePortalScreenshot(input.Data)
+	ext, mimeType, err := validatePortalAttachment(input.Kind, input.Data)
 	if err != nil {
 		return err
 	}
 	now := time.Now().UTC()
-	file := portalScreenshotFile{Kind: "screenshot", Name: "Screenshot-" + now.Format("20060102-150405") + "." + format, MIME: "image/" + format, Data: input.Data}
+	file := portalScreenshotFile{Kind: input.Kind, Name: prefix + "-" + now.Format("20060102-150405") + "." + ext, MIME: mimeType, Data: input.Data}
 	return s.savePortalAttachment(c, requestID, file)
 }
 
@@ -227,7 +309,7 @@ func (s *Server) saveTicketAttachment(c fiber.Ctx, requestID string, file portal
 		var existing portalScreenshotFile
 		err = tx.Table(portalScreenshotTable).Where("request_id=?", requestID).Take(&existing).Error
 		if err == nil {
-			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != actor || existing.Staff != file.Staff {
+			if existing.RecordID == nil || *existing.RecordID != record.ID || existing.Actor != actor || existing.Staff != file.Staff || existing.Kind != file.Kind {
 				return fiber.NewError(409, "Diese Upload-Kennung wurde bereits für eine andere Datei verwendet.")
 			}
 			if existing.Storage == "uploading" {
@@ -334,7 +416,8 @@ func announcePortalAttachment(tx *gorm.DB, actor string, record serviceRecord, f
 			return err
 		}
 	} else {
-		label := map[string]string{"screenshot": "Screenshot gesendet", "file": "Datei angehängt", "diagnosis": "Gerätediagnose angehängt"}[file.Kind]
+		label := map[string]string{"screenshot": "Screenshot gesendet", "file": "Datei angehängt", "diagnosis": "Gerätediagnose angehängt",
+			"video": "Video gesendet", "eventlog": "Ereignisprotokoll gesendet", "problems": "Problembericht gesendet"}[file.Kind]
 		comment := serviceComment{Source: "portal", RecordID: record.ID, Body: fmt.Sprintf("%s: %s", label, file.Name), Author: actor, Public: true, CreatedAt: now}
 		if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
 			return err
@@ -462,8 +545,11 @@ func (s *Server) screenshotRecord(c fiber.Ctx) (serviceRecord, error) {
 	return serviceLoad(db, c, false)
 }
 
-// screenshotsOnly keeps the old screenshots/ paths limited to images for older clients.
+// screenshotsOnly keeps the old screenshots/ paths to what the QDT Hilfe app can show:
+// images, screen videos and text reports, never arbitrary files or diagnoses.
 func screenshotsOnly(c fiber.Ctx) bool { return strings.Contains(c.Path(), "/screenshots/") }
+
+const hilfeKinds = "kind IN ('screenshot','video','eventlog','problems')"
 
 func (s *Server) portalScreenshots(c fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
@@ -478,7 +564,7 @@ func (s *Server) portalScreenshots(c fiber.Ctx) error {
 	}
 	limit := attachmentTicketFiles + 20
 	if screenshotsOnly(c) {
-		q, limit = q.Where("kind='screenshot'"), 20
+		q = q.Where(hilfeKinds)
 	}
 	files := []portalScreenshotFile{}
 	if err := q.Order("id").Limit(limit).Find(&files).Error; err != nil {
@@ -524,7 +610,7 @@ func (s *Server) portalScreenshotDownload(c fiber.Ctx) error {
 		q = q.Where("NOT internal")
 	}
 	if screenshotsOnly(c) {
-		q = q.Where("kind='screenshot'")
+		q = q.Where(hilfeKinds)
 	}
 	var file portalScreenshotFile
 	err = q.Take(&file).Error
