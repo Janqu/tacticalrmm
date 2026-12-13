@@ -144,6 +144,7 @@ services:
       - ./api/go/migrations/130_drop_mesh_sync.sql:/docker-entrypoint-initdb.d/130_drop_mesh_sync.sql:ro
       - ./api/go/migrations/131_backup_profile_follows_site.sql:/docker-entrypoint-initdb.d/131_backup_profile_follows_site.sql:ro
       - ./api/go/migrations/135_installer_tokens.sql:/docker-entrypoint-initdb.d/135_installer_tokens.sql:ro
+      - ./api/go/migrations/136_service_mail_sender_verification.sql:/docker-entrypoint-initdb.d/136_service_mail_sender_verification.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']
