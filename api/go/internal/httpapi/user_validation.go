@@ -170,32 +170,98 @@ func principalSuperuser(p *accounts.Principal) bool {
 	return p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser)
 }
 
-// roleSuperuser reports whether the role grants superuser; a missing role does not.
-func roleSuperuser(tx *gorm.DB, id *int64) (bool, error) {
-	if id == nil {
-		return false, nil
-	}
-	var count int64
-	err := tx.Table("accounts_role").Where("id = ? AND is_superuser", *id).Count(&count).Error
-	return count > 0, err
-}
+const beyondOwnRole = "You can only manage roles and accounts whose permissions and clients/sites lie within your own role."
 
-// guardSuperuserAccount refuses a non-superuser actor touching a superuser account.
-func guardSuperuserAccount(tx *gorm.DB, actor *accounts.Principal, target accounts.User) error {
-	if principalSuperuser(actor) {
+// roleWithinActor enforces that a non-superuser actor only hands out, edits or
+// acts on roles whose permissions and client/site scope are a subset of the
+// actor's own. An unrestricted scope (no clients, no sites) is only within an
+// unrestricted actor. A nil role grants nothing and is always within.
+func roleWithinActor(tx *gorm.DB, actor *accounts.Principal, target *accounts.Role, clients, sites []int64) error {
+	if principalSuperuser(actor) || target == nil {
 		return nil
 	}
-	super, err := roleSuperuser(tx, target.RoleID)
-	if err != nil {
+	if target.IsSuperuser {
+		return fiber.NewError(403, superuserOnly)
+	}
+	if actor.Role == nil {
+		return fiber.NewError(403, beyondOwnRole)
+	}
+	if _, ok := target.WithinPermissions(actor.Role); !ok {
+		return fiber.NewError(403, beyondOwnRole)
+	}
+	var ownClients, ownSites []int64
+	if err := tx.Table("accounts_role_can_view_clients").Where("role_id = ?", actor.Role.ID).Pluck("client_id", &ownClients).Error; err != nil {
 		return err
 	}
-	if target.IsSuperuser || super {
-		return fiber.NewError(403, superuserOnly)
+	if err := tx.Table("accounts_role_can_view_sites").Where("role_id = ?", actor.Role.ID).Pluck("site_id", &ownSites).Error; err != nil {
+		return err
+	}
+	if len(ownClients) == 0 && len(ownSites) == 0 {
+		return nil
+	}
+	if len(clients) == 0 && len(sites) == 0 {
+		return fiber.NewError(403, beyondOwnRole)
+	}
+	allowedClients := map[int64]bool{}
+	for _, id := range ownClients {
+		allowedClients[id] = true
+	}
+	for _, id := range clients {
+		if !allowedClients[id] {
+			return fiber.NewError(403, beyondOwnRole)
+		}
+	}
+	if len(sites) == 0 {
+		return nil
+	}
+	var outside int64
+	if err := tx.Table("clients_site").Where("id IN ?", sites).
+		Where("id NOT IN (SELECT site_id FROM accounts_role_can_view_sites WHERE role_id = ?)", actor.Role.ID).
+		Where("client_id NOT IN (SELECT client_id FROM accounts_role_can_view_clients WHERE role_id = ?)", actor.Role.ID).
+		Count(&outside).Error; err != nil {
+		return err
+	}
+	if outside > 0 {
+		return fiber.NewError(403, beyondOwnRole)
 	}
 	return nil
 }
 
-// guardRoleAssignment refuses giving a superuser role to anyone unless the
+// storedRoleWithinActor loads role id with its scope and applies roleWithinActor.
+func storedRoleWithinActor(tx *gorm.DB, actor *accounts.Principal, id *int64) error {
+	if principalSuperuser(actor) || id == nil {
+		return nil
+	}
+	var role accounts.Role
+	if err := tx.First(&role, *id).Error; err != nil {
+		return lookupError(err, "Role")
+	}
+	var clients, sites []int64
+	if err := tx.Table("accounts_role_can_view_clients").Where("role_id = ?", *id).Pluck("client_id", &clients).Error; err != nil {
+		return err
+	}
+	if err := tx.Table("accounts_role_can_view_sites").Where("role_id = ?", *id).Pluck("site_id", &sites).Error; err != nil {
+		return err
+	}
+	return roleWithinActor(tx, actor, &role, clients, sites)
+}
+
+// guardSuperuserAccount refuses a non-superuser actor touching a superuser
+// account or an account whose role exceeds the actor's own role.
+func guardSuperuserAccount(tx *gorm.DB, actor *accounts.Principal, target accounts.User) error {
+	if principalSuperuser(actor) {
+		return nil
+	}
+	if target.IsSuperuser {
+		return fiber.NewError(403, superuserOnly)
+	}
+	if target.ID == actor.User.ID {
+		return nil
+	}
+	return storedRoleWithinActor(tx, actor, target.RoleID)
+}
+
+// guardRoleAssignment refuses giving a role beyond the actor's own unless the
 // actor is a superuser, and refuses every change of the actor's own role.
 func guardRoleAssignment(tx *gorm.DB, actor *accounts.Principal, target accounts.User, values map[string]any) error {
 	raw, ok := values["role_id"]
@@ -213,15 +279,5 @@ func guardRoleAssignment(tx *gorm.DB, actor *accounts.Principal, target accounts
 	if target.ID == actor.User.ID {
 		return fiber.NewError(403, "You cannot change your own role.")
 	}
-	if principalSuperuser(actor) {
-		return nil
-	}
-	super, err := roleSuperuser(tx, next)
-	if err != nil {
-		return err
-	}
-	if super {
-		return fiber.NewError(403, superuserOnly)
-	}
-	return nil
+	return storedRoleWithinActor(tx, actor, next)
 }

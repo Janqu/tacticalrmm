@@ -147,7 +147,21 @@ func updateUser(tx *gorm.DB, c fiber.Ctx, before accounts.User, view string, val
 	if err := tx.Model(&accounts.User{}).Where("id = ?", before.ID).Updates(values).Error; err != nil {
 		return err
 	}
-	if securityChange {
+	// Blocking, deactivating or changing the role ends existing sessions too.
+	endSessions := securityChange
+	if v, ok := values["block_dashboard_login"].(bool); ok && v != before.BlockDashboardLogin {
+		endSessions = true
+	}
+	if v, ok := values["is_active"].(bool); ok && v != before.IsActive {
+		endSessions = true
+	}
+	if raw, ok := values["role_id"]; ok {
+		next, isID := raw.(int64)
+		if isID != (before.RoleID != nil) || (isID && next != *before.RoleID) {
+			endSessions = true
+		}
+	}
+	if endSessions {
 		if err := tx.Where("user_id = ?", before.ID).Delete(&accounts.Token{}).Error; err != nil {
 			return err
 		}
@@ -208,7 +222,14 @@ func requireAccountReauthentication(tx *gorm.DB, c fiber.Ctx) error {
 	if user.TOTPKey != nil {
 		secret = *user.TOTPKey
 	}
-	if !user.IsActive || !valid || !accounts.VerifyTOTP(secret, input.TOTP, time.Now()) {
+	if !user.IsActive || !valid {
+		return fiber.NewError(403, "Current password and two-factor code are required.")
+	}
+	ok, err := accounts.ConsumeTOTP(tx, user.ID, secret, input.TOTP, time.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return fiber.NewError(403, "Current password and two-factor code are required.")
 	}
 	return nil

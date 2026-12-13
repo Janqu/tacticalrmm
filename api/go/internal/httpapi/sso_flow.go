@@ -648,6 +648,8 @@ func (h *ssoHandlers) socialLogin(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identit
 	return &user, "", nil
 }
 
+// ssoPrivilegedUser: any role beyond read access (manage, execute, keystore,
+// server scripts, remote control) is never linked by e-mail match.
 func ssoPrivilegedUser(tx *gorm.DB, user *accounts.User) (bool, error) {
 	if user.IsSuperuser {
 		return true, nil
@@ -659,7 +661,7 @@ func ssoPrivilegedUser(tx *gorm.DB, user *accounts.User) (bool, error) {
 	if err := tx.First(&role, *user.RoleID).Error; err != nil {
 		return false, err
 	}
-	return role.IsSuperuser || role.Allows("can_manage_accounts") || role.Allows("can_manage_roles"), nil
+	return role.Privileged(), nil
 }
 
 // ssoUsersByEmail ports filter_users_by_email (exact lowercase matches).

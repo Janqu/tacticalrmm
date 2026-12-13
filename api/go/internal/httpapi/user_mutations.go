@@ -146,12 +146,8 @@ func (s *Server) addAccount(c fiber.Ctx) error {
 			if len(messages) > 0 {
 				return validationError{"role": messages}
 			}
-			var role accounts.Role
-			if err := tx.First(&role, id).Error; err != nil {
-				return lookupError(err, "Role")
-			}
-			if role.IsSuperuser && !principalSuperuser(principal(c)) {
-				return fiber.NewError(403, superuserOnly)
+			if err := storedRoleWithinActor(tx, principal(c), &id); err != nil {
+				return err
 			}
 			values["role_id"] = id
 		}

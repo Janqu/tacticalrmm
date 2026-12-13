@@ -32,6 +32,9 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 		if !super && p.Role != nil && p.Role.ID == id {
 			return fiber.NewError(403, "You cannot change your own role.")
 		}
+		if err := storedRoleWithinActor(tx, p, &id); err != nil {
+			return err
+		}
 		actor := p.User.Username
 		entry := audit.Entry{Username: actor, ObjectType: "role",
 			DebugInfo: map[string]any{"url": c.Path(), "method": c.Method(), "view_class": "GetUpdateDeleteRole",
@@ -66,8 +69,22 @@ func (s *Server) mutateRole(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
-			if after.IsSuperuser && !super {
-				return fiber.NewError(403, superuserOnly)
+			if !super {
+				// Omitted scopes stay as stored, so check the effective ones.
+				effectiveClients, effectiveSites := clients, sites
+				if effectiveClients == nil {
+					if err := tx.Table("accounts_role_can_view_clients").Where("role_id = ?", id).Pluck("client_id", &effectiveClients).Error; err != nil {
+						return err
+					}
+				}
+				if effectiveSites == nil {
+					if err := tx.Table("accounts_role_can_view_sites").Where("role_id = ?", id).Pluck("site_id", &effectiveSites).Error; err != nil {
+						return err
+					}
+				}
+				if err := roleWithinActor(tx, p, &after, effectiveClients, effectiveSites); err != nil {
+					return err
+				}
 			}
 			entry.BeforeValue, err = roleAuditValue(tx, before)
 			if err != nil {

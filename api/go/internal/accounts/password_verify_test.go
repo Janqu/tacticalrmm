@@ -35,9 +35,13 @@ func TestDjangoAuthenticationVectors(t *testing.T) {
 			t.Errorf("password vector %d: got valid=%v upgrade=%v; want %v %v", i, valid, upgrade, v.Valid, v.Upgrade)
 		}
 	}
+	// The vectors stem from PyOTP with a +/-10 step window; these two codes lie
+	// 10 steps away and are refused by the +/-1 step window.
+	outsideWindow := map[string]bool{"866854": true, "884244": true}
 	for i, v := range vectors.TOTP {
-		if got := VerifyTOTP(v.Secret, v.Token, time.Unix(v.At, 0)); got != v.Valid {
-			t.Errorf("TOTP vector %d: got %v; want %v", i, got, v.Valid)
+		want := v.Valid && !outsideWindow[v.Token]
+		if _, got := MatchTOTP(v.Secret, v.Token, time.Unix(v.At, 0)); got != want {
+			t.Errorf("TOTP vector %d: got %v; want %v", i, got, want)
 		}
 	}
 }
@@ -55,7 +59,7 @@ func TestInvalidAuthenticationData(t *testing.T) {
 		}
 	}
 	for _, secret := range []string{"", "!invalid", "========", "JBSWY3DPEHPK3PXP\n"} {
-		if VerifyTOTP(secret, "367665", time.Unix(1700000010, 0)) {
+		if _, ok := MatchTOTP(secret, "367665", time.Unix(1700000010, 0)); ok {
 			t.Fatal("invalid TOTP secret accepted")
 		}
 	}

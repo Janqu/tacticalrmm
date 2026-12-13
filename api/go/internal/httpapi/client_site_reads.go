@@ -34,13 +34,15 @@ type siteReadRow struct {
 	ClientName    string `json:"client_name"`
 }
 
-// List scoping is the union of allowed clients and sites. Django's client
-// detail permission deliberately checks only the client restriction.
-func clientSiteScope(db *gorm.DB, c fiber.Ctx, client, detail bool) *gorm.DB {
-	return clientSiteScopeForPrincipal(db, principal(c), client, detail)
+// Scoping is the union of allowed clients and sites (a client is visible when
+// it contains an allowed site). Django's client detail check ignored the site
+// restriction, which let site-only roles read every client; detail now uses
+// the same scope as the list.
+func clientSiteScope(db *gorm.DB, c fiber.Ctx, client, _ bool) *gorm.DB {
+	return clientSiteScopeForPrincipal(db, principal(c), client, false)
 }
 
-func clientSiteScopeForPrincipal(db *gorm.DB, p *accounts.Principal, client, detail bool) *gorm.DB {
+func clientSiteScopeForPrincipal(db *gorm.DB, p *accounts.Principal, client, _ bool) *gorm.DB {
 	if p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser) {
 		return db
 	}
@@ -49,9 +51,6 @@ func clientSiteScopeForPrincipal(db *gorm.DB, p *accounts.Principal, client, det
 	}
 	clients := "SELECT client_id FROM accounts_role_can_view_clients WHERE role_id = ?"
 	sites := "SELECT site_id FROM accounts_role_can_view_sites WHERE role_id = ?"
-	if client && detail {
-		return db.Where("NOT EXISTS ("+clients+") OR x.id IN ("+clients+")", p.Role.ID, p.Role.ID)
-	}
 	clientMatch, siteMatch := "x.client_id", "x.id"
 	if client {
 		clientMatch = "x.id"

@@ -13,26 +13,30 @@ import (
 	"time"
 
 	"golang.org/x/text/unicode/norm"
+	"gorm.io/gorm"
 )
 
-// VerifyTOTP matches PyOTP's six digits, 30-second step and the login view's
-// +/-10-step window. An absent secret always fails, including during setup.
-func VerifyTOTP(secret, token string, at time.Time) bool {
+// totpWindow allows one 30-second step of clock drift in either direction.
+const totpWindow = 1
+
+// MatchTOTP matches PyOTP's six digits and 30-second step within +/-1 step and
+// returns the matched step. An absent secret always fails, including during setup.
+func MatchTOTP(secret, token string, at time.Time) (int64, bool) {
 	if secret == "" || len(secret) > 256 || strings.ContainsAny(secret, "\r\n") || len(token) > 64 || at.Unix() < 0 {
-		return false
+		return 0, false
 	}
 	secret = strings.ToUpper(secret)
 	secret += strings.Repeat("=", (8-len(secret)%8)%8)
 	key, err := base32.StdEncoding.DecodeString(secret)
 	if err != nil || len(key) == 0 {
-		return false
+		return 0, false
 	}
 	token = norm.NFKC.String(token)
 	if len(token) != 6 {
-		return false
+		return 0, false
 	}
-	matched := 0
-	for offset := int64(-10); offset <= 10; offset++ {
+	matched, step := 0, int64(0)
+	for offset := int64(-totpWindow); offset <= totpWindow; offset++ {
 		counter := at.Unix()/30 + offset
 		if counter < 0 {
 			continue
@@ -44,9 +48,22 @@ func VerifyTOTP(secret, token string, at time.Time) bool {
 		digest := mac.Sum(nil)
 		start := digest[len(digest)-1] & 15
 		code := (binary.BigEndian.Uint32(digest[start:start+4]) & 0x7fffffff) % 1000000
-		matched |= subtle.ConstantTimeCompare([]byte(token), []byte(fmt.Sprintf("%06d", code)))
+		if subtle.ConstantTimeCompare([]byte(token), []byte(fmt.Sprintf("%06d", code))) == 1 {
+			matched, step = 1, counter
+		}
 	}
-	return matched == 1
+	return step, matched == 1
+}
+
+// ConsumeTOTP verifies token and records its step for the user; a step at or
+// before the last accepted one is rejected, so every code works only once.
+func ConsumeTOTP(db *gorm.DB, userID int64, secret, token string, at time.Time) (bool, error) {
+	step, ok := MatchTOTP(secret, token, at)
+	if !ok {
+		return false, nil
+	}
+	result := db.Exec("UPDATE accounts_user SET totp_last_counter = ? WHERE id = ? AND (totp_last_counter IS NULL OR totp_last_counter < ?)", step, userID, step)
+	return result.RowsAffected == 1, result.Error
 }
 
 func GenerateTOTPKey() (string, error) {

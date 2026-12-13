@@ -116,6 +116,11 @@ func (a *Authenticator) authenticate(ctx context.Context, authorization, apiKey 
 	if !principal.User.IsActive {
 		return nil, &AuthError{"User inactive or deleted."}
 	}
+	// Dashboard sessions (Knox) end with block_dashboard_login; API keys stay
+	// valid. The installer user is blocked by design and uses Knox tokens.
+	if principal.Token != nil && principal.User.BlockDashboardLogin && !principal.User.IsInstallerUser {
+		return nil, &AuthError{"Dashboard login is blocked for this user."}
+	}
 	if principal.User.RoleID != nil {
 		var role Role
 		if err := db.First(&role, *principal.User.RoleID).Error; err != nil {
