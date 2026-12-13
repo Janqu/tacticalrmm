@@ -801,6 +801,15 @@ rm -f /tmp/${webtar}
 
 nginxfrontend="$(
   cat <<EOF
+# CSP des Dashboards; Schalter und Begründung je Quelle: docker/qdt-rmm/nginx.conf.
+# "report-only" meldet nur, "enforce" blockiert.
+map \$host \$qdt_csp_mode { default "report-only"; }
+map \$host \$qdt_csp_policy {
+    default "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://${rmmdomain}; font-src 'self' data:; connect-src 'self' https://${rmmdomain} wss://${rmmdomain}; worker-src 'self'; frame-src 'self' blob: https://${rmmdomain}; media-src 'self' blob: https://${rmmdomain}; object-src 'none'; base-uri 'self'; form-action 'self' https://${rmmdomain}; frame-ancestors 'none'";
+}
+map \$qdt_csp_mode \$qdt_csp_enforce { enforce \$qdt_csp_policy; default ""; }
+map \$qdt_csp_mode \$qdt_csp_report_only { report-only \$qdt_csp_policy; default ""; }
+
 server {
     server_name ${frontenddomain};
     charset utf-8;
@@ -809,6 +818,8 @@ server {
         try_files \$uri \$uri/ /index.html;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
         add_header Pragma "no-cache";
+        add_header Content-Security-Policy \$qdt_csp_enforce always;
+        add_header Content-Security-Policy-Report-Only \$qdt_csp_report_only always;
     }
     error_log  /var/log/nginx/frontend-error.log;
     access_log /var/log/nginx/frontend-access.log;
