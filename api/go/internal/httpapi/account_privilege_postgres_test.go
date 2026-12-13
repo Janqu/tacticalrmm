@@ -52,7 +52,6 @@ func TestSuperuserGuardsPostgres(t *testing.T) {
 		}
 	}
 	s := securityServer(db)
-	h := &ssoHandlers{Server: s}
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	app.Post("/accounts/users/", s.authenticate, s.addAccount)
 	app.Put("/accounts/:pk/users/", s.authenticate, s.updateAccount)
@@ -60,7 +59,7 @@ func TestSuperuserGuardsPostgres(t *testing.T) {
 	app.Post("/accounts/users/reset/", s.authenticate, s.userAction)
 	app.Post("/accounts/roles/", s.authenticate, s.addRole)
 	app.Add([]string{"PUT", "DELETE"}, "/accounts/roles/:pk/", s.authenticate, s.mutateRole)
-	app.Post("/accounts/ssoproviders/", s.authenticate, h.addProvider)
+	s.registerSSO(app)
 	manager, admin := securitySession(t, db, 4, false), securitySession(t, db, 2, false)
 	reauth := func(id int) map[string]any {
 		return map[string]any{"id": id, "password": "Another-test-password", "current_password": securityPassword, "twofactor": securityCode(securityTOTP)}
@@ -104,6 +103,95 @@ func TestSuperuserGuardsPostgres(t *testing.T) {
 }
 
 func ptrInt64(v int64) *int64 { return &v }
+
+// Account managers may only hand out and act on roles within their own role.
+func TestAccountManagerLimitedToOwnRolePostgres(t *testing.T) {
+	db := accountSecurityDB(t)
+	for _, sql := range []string{
+		"SELECT setval(pg_get_serial_sequence('accounts_role','id'), 100)",
+		"CREATE TABLE clients_client (id bigint, name text)",
+		"CREATE TABLE clients_site (id bigint, client_id bigint, name text)",
+		"CREATE TABLE accounts_role_can_view_clients (role_id bigint, client_id bigint)",
+		"CREATE TABLE accounts_role_can_view_sites (role_id bigint, site_id bigint)",
+		"INSERT INTO clients_client VALUES (1,'own'),(2,'foreign')",
+		"INSERT INTO clients_site VALUES (10,1,'own'),(20,2,'foreign')",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	password := securityPassword
+	hash, err := accounts.PasswordHash(&password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []accounts.Role{
+		{ID: 2, Name: "manager", CanListAgents: true, CanListAccounts: true, CanManageAccounts: true, CanListRoles: true, CanManageRoles: true},
+		{ID: 3, Name: "scripter", CanListAgents: true, CanRunScripts: true},
+		{ID: 4, Name: "viewer", CanListAgents: true},
+		{ID: 5, Name: "viewer-foreign", CanListAgents: true},
+		{ID: 6, Name: "viewer-all", CanListAgents: true},
+	} {
+		if err := db.Create(&role).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sql := range []string{
+		"INSERT INTO accounts_role_can_view_clients VALUES (2,1),(4,1),(5,2)",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, user := range []accounts.User{
+		{ID: 4, Username: "manager", IsActive: true, Password: hash, TOTPKey: ptrSecurity(securityTOTP), RoleID: ptrInt64(2)},
+		{ID: 5, Username: "plain", IsActive: true, Password: hash},
+		{ID: 6, Username: "scripter", IsActive: true, Password: hash, RoleID: ptrInt64(3)},
+	} {
+		if err := db.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := securityServer(db)
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Post("/accounts/users/", s.authenticate, s.addAccount)
+	app.Put("/accounts/:pk/users/", s.authenticate, s.updateAccount)
+	app.Delete("/accounts/:pk/users/", s.authenticate, s.deleteUser)
+	app.Add([]string{"POST", "PUT"}, "/accounts/users/reset/", s.authenticate, s.userAction)
+	app.Post("/accounts/roles/", s.authenticate, s.addRole)
+	app.Add([]string{"PUT", "DELETE"}, "/accounts/roles/:pk/", s.authenticate, s.mutateRole)
+	s.registerSSO(app)
+	manager := securitySession(t, db, 4, false)
+	reauth := func(id int) map[string]any {
+		return map[string]any{"id": id, "password": "Another-test-password", "current_password": securityPassword, "twofactor": securityCode(securityTOTP)}
+	}
+	for _, step := range []struct {
+		name, method, path string
+		input              any
+		status             int
+	}{
+		{"assign broader permissions", "PUT", "/accounts/5/users/", map[string]any{"role": 3}, 403},
+		{"assign unrestricted scope", "PUT", "/accounts/5/users/", map[string]any{"role": 6}, 403},
+		{"assign foreign client", "PUT", "/accounts/5/users/", map[string]any{"role": 5}, 403},
+		{"create user with broader role", "POST", "/accounts/users/", map[string]any{"username": "x", "email": "x@example.com", "password": "p", "role": 3}, 403},
+		{"edit broader user", "PUT", "/accounts/6/users/", map[string]any{"first_name": "x"}, 403},
+		{"reset broader user password", "POST", "/accounts/users/reset/", reauth(6), 403},
+		{"reset broader user totp", "PUT", "/accounts/users/reset/", reauth(6), 403},
+		{"delete broader user", "DELETE", "/accounts/6/users/", nil, 403},
+		{"create broader role", "POST", "/accounts/roles/", map[string]any{"name": "r", "can_run_scripts": true, "can_view_clients": []int{1}}, 403},
+		{"create unrestricted role", "POST", "/accounts/roles/", map[string]any{"name": "r"}, 403},
+		{"widen other role", "PUT", "/accounts/roles/4/", map[string]any{"name": "viewer", "can_run_scripts": true}, 403},
+		{"edit broader role", "PUT", "/accounts/roles/3/", map[string]any{"name": "scripter2"}, 403},
+		{"move role to foreign site", "PUT", "/accounts/roles/4/", map[string]any{"name": "viewer", "can_view_sites": []int{20}}, 403},
+		{"create sso provider", "POST", "/accounts/ssoproviders/", map[string]any{"name": "x", "client_id": "c", "server_url": "https://x", "role": 4}, 403},
+		{"assign subset role", "PUT", "/accounts/5/users/", map[string]any{"role": 4}, 200},
+		{"create subset role", "POST", "/accounts/roles/", map[string]any{"name": "r2", "can_list_agents": true, "can_view_sites": []int{10}}, 200},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			securityCall(t, app, step.method, step.path, manager, "", step.input, step.status)
+		})
+	}
+}
 
 func TestOAuthGrantsRevokedOnLogoutPostgres(t *testing.T) {
 	db := accountSecurityDB(t)

@@ -516,6 +516,14 @@ func timeoutForRequest(method, path string) time.Duration {
 
 func principal(c fiber.Ctx) *accounts.Principal { return c.Locals("principal").(*accounts.Principal) }
 
+// requireSuperuser admits only superuser accounts or superuser roles.
+func requireSuperuser(c fiber.Ctx) error {
+	if !principalSuperuser(principal(c)) {
+		return fiber.NewError(403, superuserOnly)
+	}
+	return c.Next()
+}
+
 func require(permission string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if !principal(c).Can(permission) {

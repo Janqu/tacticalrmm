@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -55,14 +54,16 @@ func (s *Server) registerSSO(app *fiber.App) {
 	// AccountsPerms: GET lists, every other method (HEAD included) manages.
 	read := []fiber.Handler{s.authenticate, requireRead("can_list_accounts", "can_manage_accounts")}
 	manage := []fiber.Handler{s.authenticate, require("can_manage_accounts")}
+	// SSO providers decide who may sign in and with which role: superusers only.
+	super := []fiber.Handler{s.authenticate, requireSuperuser}
 	rm := []string{fiber.MethodGet, fiber.MethodHead}
 	pk := "/accounts/ssoproviders/:pk<regex(^[0-9]+$)>/"
 	app.Add(rm, "/accounts/ssoproviders/", read[0], read[1], h.listProviders)
-	app.Post("/accounts/ssoproviders/", manage[0], manage[1], h.addProvider)
-	app.Put(pk, manage[0], manage[1], h.updateProvider)
-	app.Delete(pk, manage[0], manage[1], h.deleteProvider)
+	app.Post("/accounts/ssoproviders/", super[0], super[1], h.addProvider)
+	app.Put(pk, super[0], super[1], h.updateProvider)
+	app.Delete(pk, super[0], super[1], h.deleteProvider)
 	app.Add(rm, "/accounts/ssoproviders/settings/", read[0], read[1], h.getSSOSettings)
-	app.Post("/accounts/ssoproviders/settings/", manage[0], manage[1], h.updateSSOSettings)
+	app.Post("/accounts/ssoproviders/settings/", super[0], super[1], h.updateSSOSettings)
 	app.Delete("/accounts/ssoproviders/account/", manage[0], manage[1], h.disconnectAccount)
 	h.registerFlow(app)
 }
@@ -159,26 +160,6 @@ func ssoSettingsInput(input map[string]json.RawMessage) (string, error) {
 	return string(settings), err
 }
 
-// ssoRoleGuard keeps non-superusers from making SSO sign-ups superusers. The
-// role is read as ssoProviderRole reads it; an unparsable role grants nothing.
-func ssoRoleGuard(tx *gorm.DB, c fiber.Ctx, raw json.RawMessage) error {
-	if principalSuperuser(principal(c)) {
-		return nil
-	}
-	id, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
-	if err != nil {
-		return nil
-	}
-	super, err := roleSuperuser(tx, &id)
-	if err != nil {
-		return err
-	}
-	if super {
-		return fiber.NewError(403, superuserOnly)
-	}
-	return nil
-}
-
 func (h *ssoHandlers) addProvider(c fiber.Ctx) error {
 	input, err := jsonObject(c)
 	if err != nil {
@@ -186,9 +167,6 @@ func (h *ssoHandlers) addProvider(c fiber.Ctx) error {
 	}
 	settings, err := ssoSettingsInput(input)
 	if err != nil {
-		return err
-	}
-	if err := ssoRoleGuard(h.DB.WithContext(c.Context()), c, input["role"]); err != nil {
 		return err
 	}
 	problems := validationError{}
@@ -241,9 +219,6 @@ func (h *ssoHandlers) updateProvider(c fiber.Ctx) error {
 		}
 		settings, err := ssoSettingsInput(input)
 		if err != nil {
-			return err
-		}
-		if err := ssoRoleGuard(tx, c, input["role"]); err != nil {
 			return err
 		}
 		values := map[string]any{"settings": gorm.Expr("?::jsonb", settings)}
