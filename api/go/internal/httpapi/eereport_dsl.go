@@ -626,6 +626,9 @@ func eeDSLCSV(rows []*eeOrderedMap, rename *eeOrderedMap) (string, error) {
 		for i, key := range header {
 			if v := row.values[key]; v != nil {
 				record[i] = eePyStr(v)
+				if _, text := v.(string); text {
+					record[i] = csvFormulaSafe(record[i])
+				}
 			}
 		}
 		if err := w.Write(record); err != nil {
@@ -634,4 +637,16 @@ func eeDSLCSV(rows []*eeOrderedMap, rename *eeOrderedMap) (string, error) {
 	}
 	w.Flush()
 	return buf.String(), w.Error()
+}
+
+var csvFormulaStart = regexp.MustCompile(`^(?:[\s\x00-\x1f]*[=+@-]|[\t\r\n])`)
+
+// csvFormulaSafe neutralizes spreadsheet formulas in text cells (agent data
+// such as hostnames or software names) like csvContent in the web client;
+// numbers stay untouched.
+func csvFormulaSafe(text string) string {
+	if csvFormulaStart.MatchString(text) {
+		return "'" + text
+	}
+	return text
 }

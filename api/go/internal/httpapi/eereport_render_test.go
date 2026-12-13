@@ -278,3 +278,19 @@ func TestEERenderTemplateEscapesData(t *testing.T) {
 		t.Fatalf("unexpected output: %s", out)
 	}
 }
+
+func TestEEDSLCSVNeutralizesFormulas(t *testing.T) {
+	row := newEEOrderedMap()
+	row.set("id", int64(1))
+	row.set("hostname", "=HYPERLINK(\"http://evil\")")
+	row.set("note", " @SUM(A1)")
+	row.set("delta", int64(-5))
+	row.set("plain", "pc-01")
+	out, err := eeDSLCSV([]*eeOrderedMap{row}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "hostname,note,delta,plain\n\"'=HYPERLINK(\"\"http://evil\"\")\",' @SUM(A1),-5,pc-01\n"; out != want {
+		t.Fatalf("csv = %q, want %q", out, want)
+	}
+}
