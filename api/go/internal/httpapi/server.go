@@ -192,7 +192,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 			AllowOrigins:     origins,
 			AllowCredentials: true,
 			ExposeHeaders:    []string{"Content-Disposition"},
-			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "MCP-Protocol-Version", "X-File-Offset", "X-File-SHA256", "X-Portal-Request", "Idempotency-Key"},
+			AllowHeaders:     []string{"Authorization", "Content-Type", "X-API-KEY", "X-CSRFToken", "X-QDT-CSRF", "MCP-Protocol-Version", "X-File-Offset", "X-File-SHA256", "X-Portal-Request", "Idempotency-Key"},
 			AllowMethods:     []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 			MaxAge:           600,
 		}))
@@ -203,6 +203,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 		c.SetContext(ctx)
 		return c.Next()
 	})
+	app.Use(s.dashboardCookieMiddleware)
 	app.Get("/", s.optionalAuth, func(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "ok"})
 	})
@@ -214,6 +215,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	app.Post("/v2/checkcreds/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/v2/login/", s.optionalAuth, s.loginThrottle, s.login)
 	app.Post("/logoutall/", s.tokenAuthentication, s.logoutAll)
+	s.registerDashboardSession(app)
 	app.Get("/_allauth/browser/v1/config/", s.allauthConfig)
 	s.registerDashboard(app, config.Origins)
 	s.registerAgentCmdWS(app, config.Origins)

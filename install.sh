@@ -801,6 +801,15 @@ rm -f /tmp/${webtar}
 
 nginxfrontend="$(
   cat <<EOF
+# CSP des Dashboards; Schalter und Begründung je Quelle: docker/qdt-rmm/nginx.conf.
+# "report-only" meldet nur, "enforce" blockiert.
+map \$host \$qdt_csp_mode { default "report-only"; }
+map \$host \$qdt_csp_policy {
+    default "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://${rmmdomain}; font-src 'self' data:; connect-src 'self' https://${rmmdomain} wss://${rmmdomain}; worker-src 'self'; frame-src 'self' blob: https://${rmmdomain}; media-src 'self' blob: https://${rmmdomain}; object-src 'none'; base-uri 'self'; form-action 'self' https://${rmmdomain}; frame-ancestors 'self'";
+}
+map \$qdt_csp_mode \$qdt_csp_enforce { enforce \$qdt_csp_policy; default ""; }
+map \$qdt_csp_mode \$qdt_csp_report_only { report-only \$qdt_csp_policy; default ""; }
+
 server {
     server_name ${frontenddomain};
     charset utf-8;
@@ -810,7 +819,9 @@ server {
         add_header Cache-Control "no-store, no-cache, must-revalidate";
         add_header Pragma "no-cache";
         add_header Strict-Transport-Security "max-age=31536000" always;
-        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+        # Leere Werte sendet nginx nicht: genau einer der beiden CSP-Header geht raus.
+        add_header Content-Security-Policy \$qdt_csp_enforce always;
+        add_header Content-Security-Policy-Report-Only \$qdt_csp_report_only always;
         add_header X-Frame-Options SAMEORIGIN always;
         add_header Referrer-Policy no-referrer always;
         add_header X-Content-Type-Options nosniff always;
