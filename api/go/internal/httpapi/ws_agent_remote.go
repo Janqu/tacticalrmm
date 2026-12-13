@@ -58,8 +58,9 @@ const (
 // viewer claims its ticket within seconds, one per window or reconnect, so 16 per
 // user and 8 per agent leave room for several monitors/windows and reconnect bursts.
 var remotePendingLimits = map[string]struct{ user, agent int }{
-	remoteSessionKindDesktop: {16, 8},
-	remoteSessionKindProxy:   {8, 4},
+	remoteSessionKindDesktop:  {16, 8},
+	remoteSessionKindProxy:    {8, 4},
+	remoteSessionKindTerminal: {8, 4},
 }
 
 func (s *Server) newRemoteSessionTicket(agentID, hostname string, userID int64, username, tokenDigest string, now time.Time) (remoteSessionTicket, bool) {
