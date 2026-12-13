@@ -250,7 +250,7 @@ func (s *Server) SendServiceWatchEvents(ctx context.Context) error {
 				continue
 			}
 			sent[user.Email] = true
-			message := mailer.Message{Subject: fmt.Sprintf("QDT RMM · Ticket #%d aktualisiert", r.ID), Body: strings.Join(lines, "\n") + fmt.Sprintf("\n\nTicket #%d: %s", r.ID, r.Title), Recipients: []string{user.Email}}
+			message := mailer.Message{Subject: fmt.Sprintf("QDT RMM · Ticket #%d aktualisiert", r.ID), Body: strings.Join(lines, "\n") + fmt.Sprintf("\n\nTicket #%d: %s", r.ID, r.Title), Recipients: []string{user.Email}, AutoSubmitted: true}
 			if err := mailer.Send(ctx, settings, message); err != nil && s.Logger != nil {
 				s.Logger.Error("Ticket watcher mail failed", "ticket", r.ID)
 			}

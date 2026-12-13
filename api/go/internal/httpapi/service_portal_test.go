@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/quotedprintable"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +26,22 @@ type serviceTestTransport func(*http.Request) (*http.Response, error)
 func (f serviceTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func serviceTestResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+}
+
+// serviceTestMIME decodes a Graph MIME upload (Notify): Auto-Submitted, and
+// the header block followed by the decoded text; other bodies pass through.
+func serviceTestMIME(body string) (bool, string) {
+	raw, err := base64.StdEncoding.DecodeString(body)
+	if err != nil {
+		return false, body
+	}
+	parsed, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return false, body
+	}
+	text, _ := io.ReadAll(quotedprintable.NewReader(parsed.Body))
+	head, _, _ := strings.Cut(string(raw), "\r\n\r\n")
+	return parsed.Header.Get("Auto-Submitted") == "auto-generated", head + "\r\n\r\n" + string(text)
 }
 
 func testServicePortalPostgres(t *testing.T, db *gorm.DB) {
@@ -299,7 +319,11 @@ func testServicePortalPostgres(t *testing.T, db *gorm.DB) {
 	}
 	select {
 	case message := <-mailSent:
-		if !strings.Contains(message, "https://portal.example.test/#login=") {
+		auto, text := serviceTestMIME(message)
+		if !auto {
+			t.Fatal("login mail not marked auto-generated")
+		}
+		if !strings.Contains(text, "https://portal.example.test/#login=") {
 			t.Fatal("login mail missing fragment credential")
 		}
 	case <-time.After(time.Second):
@@ -321,6 +345,7 @@ func testServiceMailPostgres(t *testing.T, db *gorm.DB, s *Server, alice, other 
 	mailbox := "support@example.test"
 	now := time.Now().UTC()
 	sends := 0
+	var autoSends []bool
 	g := &servicemail.Graph{Config: servicemail.Config{TenantID: "tenant", ClientID: "client", ClientSecret: "test-secret", Mailbox: mailbox}}
 	page := map[string]any{"value": []any{
 		map[string]any{"id": "message-1", "conversationId": "conversation-1", "subject": "New email", "from": map[string]any{"emailAddress": map[string]string{"address": alice.Email}}, "receivedDateTime": now, "body": map[string]string{"contentType": "text", "content": "Message body"}},
@@ -336,6 +361,9 @@ func testServiceMailPostgres(t *testing.T, db *gorm.DB, s *Server, alice, other 
 		}
 		if strings.HasSuffix(req.URL.Path, "/sendMail") {
 			sends++
+			body, _ := io.ReadAll(req.Body)
+			auto, _ := serviceTestMIME(string(body))
+			autoSends = append(autoSends, auto)
 			return serviceTestResponse(202, ""), nil
 		}
 		return serviceTestResponse(200, string(encoded)), nil
@@ -407,6 +435,10 @@ func testServiceMailPostgres(t *testing.T, db *gorm.DB, s *Server, alice, other 
 	}
 	if sends != 1 {
 		t.Fatalf("duplicate delivery: %d", sends)
+	}
+	// Acknowledgements are generated; a technician's public reply is not.
+	if len(autoSends) != 3 || !autoSends[0] || !autoSends[1] || autoSends[2] {
+		t.Fatalf("Auto-Submitted marking: %v", autoSends)
 	}
 	if err := db.Exec("INSERT INTO go_service_outbound(record_id,recipient_id,body) VALUES(?,?,?)", ticketID, alice.ID, "Revoked visibility").Error; err != nil {
 		t.Fatal(err)
@@ -489,5 +521,166 @@ func testServiceMailPostgres(t *testing.T, db *gorm.DB, s *Server, alice, other 
 	var original serviceMailbox
 	if err := db.Table("go_service_mailbox").Where("mailbox=?", mailbox).Take(&original).Error; err != nil || original.Cursor != checkpoint.Cursor {
 		t.Fatal("additional inbox changed primary checkpoint")
+	}
+	testServiceMailRichMarkerPostgres(t, db, s, mailbox, threaded)
+	testServiceMailVerificationPostgres(t, db, s, alice, now)
+}
+
+// Mail bodies are plain text: the staff rich marker is stripped, never rendered.
+func testServiceMailRichMarkerPostgres(t *testing.T, db *gorm.DB, s *Server, mailbox string, threaded serviceInbound) {
+	t.Helper()
+	if threaded.SenderVerification != "unknown" {
+		t.Fatalf("inbox without trusted authserv-id: %q", threaded.SenderVerification)
+	}
+	var reply serviceComment
+	if err := db.Table("go_service_comment").Where("record_id=? AND body='Thread reply'", *threaded.RecordID).Take(&reply).Error; err != nil || reply.SenderVerification != "unknown" {
+		t.Fatalf("unverified comment not marked: %q %v", reply.SenderVerification, err)
+	}
+	for _, row := range []serviceInbound{
+		{MessageID: "rich-new", Subject: "Rich", Body: "<!--qdt-rich--><img src=x onerror=alert(1)>"},
+		{MessageID: "rich-reply", Subject: threaded.Subject, ConversationID: threaded.ConversationID, Body: " <!--qdt-rich--><!--qdt-rich--><img src=x onerror=alert(1)>"},
+	} {
+		row.Mailbox, row.Sender, row.ReceivedAt, row.State = mailbox, threaded.Sender, time.Now().UTC(), "pending"
+		if err := db.Table("go_service_inbound").Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.importServiceMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	db.Raw("SELECT body FROM go_service_record WHERE body LIKE '%onerror%' UNION ALL SELECT body FROM go_service_comment WHERE body LIKE '%onerror%'").Scan(&bodies)
+	if len(bodies) != 2 {
+		t.Fatalf("rich mails not imported: %q", bodies)
+	}
+	for _, body := range bodies {
+		if strings.Contains(body, servicemail.RichPrefix) {
+			t.Fatalf("mail stored as rich text: %q", body)
+		}
+	}
+}
+
+func testServiceMailVerificationPostgres(t *testing.T, db *gorm.DB, s *Server, alice serviceContact, now time.Time) {
+	t.Helper()
+	box := "verified@example.test"
+	msg := func(id, results string) map[string]any {
+		m := map[string]any{"id": id, "conversationId": "conv-" + id, "subject": "Verify " + id, "from": map[string]any{"emailAddress": map[string]string{"address": alice.Email}}, "receivedDateTime": now, "body": map[string]string{"contentType": "text", "content": "Body " + id}}
+		if results != "" {
+			m["internetMessageHeaders"] = []map[string]string{{"name": "Authentication-Results", "value": results}}
+		}
+		return m
+	}
+	page, _ := json.Marshal(map[string]any{"value": []any{
+		msg("forged", ""),
+		msg("foreign", "evil.example; dmarc=pass header.from=example.test"),
+		msg("trusted", "mx.example.test; spf=pass smtp.mailfrom=example.test; dmarc=pass (p=reject) header.from=example.test"),
+		msg("failed", "mx.example.test; dkim=pass header.d=attacker.example; dmarc=fail header.from=example.test"),
+	}, "@odata.deltaLink": "https://graph.microsoft.com/v1.0/users/verified@example.test/mailFolders/inbox/messages/delta?$deltatoken=x"})
+	vg := &servicemail.Graph{Config: servicemail.Config{TenantID: "tenant", ClientID: "client", ClientSecret: "test-secret", Mailbox: box}, TrustedAuthServID: "mx.example.test"}
+	vg.Client = &http.Client{Transport: serviceTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "login.microsoftonline.com" {
+			return serviceTestResponse(200, `{"access_token":"test-token","expires_in":3600}`), nil
+		}
+		return serviceTestResponse(200, string(page)), nil
+	})}
+	vs := &Server{DB: db, Logger: s.Logger, ServiceDesk: ServiceDeskConfig{Graph: vg}}
+	if err := db.Exec("INSERT INTO go_service_mailbox(mailbox,started_at) VALUES(?,?)", box, now.Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	var outboundBefore int64
+	db.Table("go_service_outbound").Count(&outboundBefore)
+	if err := vs.syncServiceMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := vs.importServiceMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	state := func(id string) serviceInbound {
+		t.Helper()
+		var in serviceInbound
+		if err := db.Table("go_service_inbound").Where("mailbox=? AND message_id=?", box, id).Take(&in).Error; err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	want := map[string][2]string{"forged": {"review", "unknown"}, "foreign": {"review", "unknown"}, "trusted": {"imported", "pass"}, "failed": {"review", "fail"}}
+	for id, w := range want {
+		if in := state(id); in.State != w[0] || in.SenderVerification != w[1] || !in.VerificationEnforced {
+			t.Fatalf("%s: state %q verification %q", id, in.State, in.SenderVerification)
+		}
+	}
+	var outboundAfter int64
+	db.Table("go_service_outbound").Count(&outboundAfter)
+	if outboundAfter != outboundBefore+1 {
+		t.Fatalf("unverified mail sent acknowledgements: %d", outboundAfter-outboundBefore)
+	}
+	var trustedRecord serviceRecord
+	if err := db.Table("go_service_record").Where("id=?", *state("trusted").RecordID).Take(&trustedRecord).Error; err != nil || trustedRecord.SenderVerification != "pass" {
+		t.Fatalf("verified ticket not marked: %+v %v", trustedRecord.SenderVerification, err)
+	}
+	app := fiber.New(fiber.Config{ErrorHandler: vs.handleError})
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("principal", &accounts.Principal{User: accounts.User{Username: "mail-admin", IsSuperuser: c.Get("X-Role") == "admin"}, Role: &accounts.Role{}})
+		return c.Next()
+	})
+	app.Get("/service_desk/mail/review/", serviceDeskAdminPermission, vs.serviceMailReviewList)
+	app.Post("/service_desk/mail/review/:pk/approve/", serviceDeskAdminPermission, vs.serviceMailReviewDecide(true))
+	app.Post("/service_desk/mail/review/:pk/reject/", serviceDeskAdminPermission, vs.serviceMailReviewDecide(false))
+	call := func(method, path, role string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("X-Role", role)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("%s %s: %d want %d %s", method, path, res.StatusCode, want, data)
+		}
+		return data
+	}
+	call("GET", "/service_desk/mail/review/", "reader", 403)
+	var queue struct{ Results []serviceMailReview }
+	json.Unmarshal(call("GET", "/service_desk/mail/review/", "admin", 200), &queue)
+	if len(queue.Results) != 3 {
+		t.Fatalf("review queue: %+v", queue.Results)
+	}
+	ids := map[string]int64{}
+	for _, r := range queue.Results {
+		if r.ContactID == nil || *r.ContactID != alice.ID || r.Sender != alice.Email || r.ReceivedAt.IsZero() {
+			t.Fatalf("review row incomplete: %+v", r)
+		}
+		ids[r.Subject] = r.ID
+	}
+	call("POST", fmt.Sprintf("/service_desk/mail/review/%d/approve/", ids["Verify forged"]), "reader", 403)
+	var approved struct {
+		State    string `json:"state"`
+		RecordID *int64 `json:"record_id"`
+	}
+	json.Unmarshal(call("POST", fmt.Sprintf("/service_desk/mail/review/%d/approve/", ids["Verify forged"]), "admin", 200), &approved)
+	if approved.State != "imported" || approved.RecordID == nil {
+		t.Fatalf("approval did not import: %+v", approved)
+	}
+	var approvedRecord serviceRecord
+	if err := db.Table("go_service_record").Where("id=?", *approved.RecordID).Take(&approvedRecord).Error; err != nil || approvedRecord.SenderVerification != "approved" {
+		t.Fatal("approved ticket not marked")
+	}
+	call("POST", fmt.Sprintf("/service_desk/mail/review/%d/approve/", ids["Verify forged"]), "admin", 404)
+	call("POST", fmt.Sprintf("/service_desk/mail/review/%d/reject/", ids["Verify foreign"]), "admin", 200)
+	if in := state("foreign"); in.State != "rejected" || in.RecordID != nil {
+		t.Fatal("rejected mail imported")
+	}
+	if err := vs.importServiceMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if in := state("failed"); in.State != "review" {
+		t.Fatal("queued mail imported without approval")
+	}
+	var audits int64
+	db.Table("logs_auditlog").Where("username='mail-admin' AND message LIKE 'Unverified inbound email%'").Count(&audits)
+	if audits != 2 {
+		t.Fatalf("review decisions not audited: %d", audits)
 	}
 }

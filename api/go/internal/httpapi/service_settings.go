@@ -32,9 +32,11 @@ type serviceDeskDocument struct {
 	IMAP              servicemail.IMAPConfig `json:"imap"`
 	// Credentials of the additional inboxes in IMAP mode, keyed by address.
 	IMAPInboxes map[string]servicemail.IMAPConfig `json:"imap_inboxes,omitempty"`
-	WhatsApp    whatsappDocument                  `json:"whatsapp"`
-	Telegram    telegramDocument                  `json:"telegram"`
-	Twilio      twilioDocument                    `json:"twilio_whatsapp"`
+	// Authserv-id of our receiving server per inbox address (sender verification).
+	TrustedAuthServIDs map[string]string `json:"trusted_authserv_ids,omitempty"`
+	WhatsApp           whatsappDocument  `json:"whatsapp"`
+	Telegram           telegramDocument  `json:"telegram"`
+	Twilio             twilioDocument    `json:"twilio_whatsapp"`
 }
 
 // Like AndroidSettings, credentials stay in a server-owned 0700 directory.
@@ -83,6 +85,18 @@ func (d *serviceDeskDocument) normalize() error {
 		}
 	}
 	d.IMAPInboxes = imapInboxes
+	trusted := map[string]string{}
+	for address, id := range d.TrustedAuthServIDs {
+		address, id = strings.ToLower(strings.TrimSpace(address)), strings.TrimSpace(id)
+		if id == "" || !seen[address] {
+			continue
+		}
+		if len(id) > 255 || strings.ContainsAny(id, " ;()\"\t\r\n\x00") {
+			return fiber.NewError(400, "Vertrauenswürdige authserv-id für "+address+" prüfen.")
+		}
+		trusted[address] = id
+	}
+	d.TrustedAuthServIDs = trusted
 	d.TenantID = strings.TrimSpace(d.TenantID)
 	d.ClientID = strings.TrimSpace(d.ClientID)
 	if d.MailProvider == "" {
@@ -146,21 +160,21 @@ func (d serviceDeskDocument) config() ServiceDeskConfig {
 		c.TwilioWhatsApp = d.Twilio.client()
 	}
 	if d.MailEnabled {
-		c.Graph = &servicemail.Graph{Config: d.mailConfig()}
+		c.Graph = &servicemail.Graph{Config: d.mailConfig(), TrustedAuthServID: d.TrustedAuthServIDs[d.Mailbox]}
 		if d.MailProvider == "imap" {
 			c.Graph.IMAP = &d.IMAP
 			for _, address := range d.Inboxes {
 				cfg := d.mailConfig()
 				cfg.Mailbox = address
 				imapCfg := d.IMAPInboxes[address]
-				c.Inboxes = append(c.Inboxes, &servicemail.Graph{Config: cfg, IMAP: &imapCfg})
+				c.Inboxes = append(c.Inboxes, &servicemail.Graph{Config: cfg, IMAP: &imapCfg, TrustedAuthServID: d.TrustedAuthServIDs[address]})
 			}
 			return c
 		}
 		for _, address := range d.Inboxes {
 			cfg := d.mailConfig()
 			cfg.Mailbox = address
-			c.Inboxes = append(c.Inboxes, &servicemail.Graph{Config: cfg})
+			c.Inboxes = append(c.Inboxes, &servicemail.Graph{Config: cfg, TrustedAuthServID: d.TrustedAuthServIDs[address]})
 		}
 	}
 	return c
@@ -254,10 +268,12 @@ type serviceDeskSettingsInput struct {
 	ClientSecret    string                        `json:"client_secret"`
 	IMAP            *serviceIMAPInput             `json:"imap"`
 	IMAPInboxes     []serviceIMAPInboxInput       `json:"imap_inboxes"`
-	ClearSecret     bool                          `json:"clear_secret"`
-	ExpectedVersion int64                         `json:"expected_version"`
-	WhatsApp        *whatsappSettingsInput        `json:"whatsapp"`
-	Provider        *messengerSettingsInput       `json:"provider_settings"`
+	// nil keeps the stored map; an empty map clears it.
+	TrustedAuthServIDs map[string]string       `json:"trusted_authserv_ids"`
+	ClearSecret        bool                    `json:"clear_secret"`
+	ExpectedVersion    int64                   `json:"expected_version"`
+	WhatsApp           *whatsappSettingsInput  `json:"whatsapp"`
+	Provider           *messengerSettingsInput `json:"provider_settings"`
 }
 
 type serviceIMAPInput struct {
@@ -277,12 +293,19 @@ type serviceIMAPInboxInput struct {
 }
 
 // apply keeps stored passwords unless new ones are given or clearing is requested.
+// A stored password only stays with the server and account it was entered for:
+// changing host, port or username without a new password clears it, so the
+// credential cannot be redirected to another server.
 func (in serviceIMAPInput) apply(c servicemail.IMAPConfig) servicemail.IMAPConfig {
+	old := c
 	c.Host, c.Port, c.Username = strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Username)
 	c.Folders = in.Folders
 	c.SMTPHost, c.SMTPPort, c.SMTPUsername = strings.TrimSpace(in.SMTPHost), in.SMTPPort, strings.TrimSpace(in.SMTPUsername)
-	if in.ClearPasswords {
-		c.Password, c.SMTPPassword = "", ""
+	if in.ClearPasswords || !strings.EqualFold(c.Host, old.Host) || c.Port != old.Port || c.Username != old.Username {
+		c.Password = ""
+	}
+	if in.ClearPasswords || !strings.EqualFold(c.SMTPHost, old.SMTPHost) || c.SMTPPort != old.SMTPPort || c.SMTPUsername != old.SMTPUsername {
+		c.SMTPPassword = ""
 	}
 	if in.Password != "" {
 		c.Password = in.Password
@@ -315,7 +338,10 @@ func (s *ServiceDeskSettings) save(input serviceDeskSettingsInput) error {
 	if input.ExpectedVersion != s.document.Version {
 		return fiber.NewError(409, "Die Einstellungen wurden geändert. Bitte neu laden; Ihre Eingaben bleiben erhalten.")
 	}
-	next := serviceDeskDocument{Version: s.document.Version + 1, PortalURL: input.PortalURL, MailEnabled: input.MailEnabled, MailProvider: input.MailProvider, Mailbox: input.Mailbox, TenantID: input.TenantID, ClientID: input.ClientID, ClientSecret: s.document.ClientSecret, IMAP: s.document.IMAP, IMAPInboxes: s.document.IMAPInboxes}
+	next := serviceDeskDocument{Version: s.document.Version + 1, PortalURL: input.PortalURL, MailEnabled: input.MailEnabled, MailProvider: input.MailProvider, Mailbox: input.Mailbox, TenantID: input.TenantID, ClientID: input.ClientID, ClientSecret: s.document.ClientSecret, IMAP: s.document.IMAP, IMAPInboxes: s.document.IMAPInboxes, TrustedAuthServIDs: s.document.TrustedAuthServIDs}
+	if input.TrustedAuthServIDs != nil {
+		next.TrustedAuthServIDs = input.TrustedAuthServIDs
+	}
 	if next.MailProvider == "" {
 		next.MailProvider = s.document.MailProvider
 	}
@@ -526,5 +552,5 @@ func (s *Server) serviceDeskSettings(c fiber.Ctx) error {
 			imapInboxes = append(imapInboxes, view)
 		}
 	}
-	return c.JSON(fiber.Map{"version": doc.Version, "portal_url": doc.PortalURL, "mail_enabled": doc.MailEnabled, "mail_provider": doc.MailProvider, "mailbox": doc.Mailbox, "inboxes": doc.Inboxes, "tenant_id": doc.TenantID, "client_id": doc.ClientID, "secret_configured": doc.ClientSecret != "", "oauth_connected": doc.OAuthRefreshToken != "", "oauth_callback_url": strings.TrimRight(os.Getenv("AGENT_API_URL"), "/") + serviceMicrosoftOAuthCallback, "secret_expires_at": doc.SecretExpiresAt, "imap": imapSettingsView(doc.IMAP), "imap_inboxes": imapInboxes, "can_configure": store != nil, "portal_microsoft": fiber.Map{"enabled": doc.PortalMicrosoft.Enabled, "client_id": doc.PortalMicrosoft.ClientID, "secret_configured": doc.PortalMicrosoft.ClientSecret != "", "callback_url": doc.PortalURL + portalMicrosoftCallback}})
+	return c.JSON(fiber.Map{"version": doc.Version, "portal_url": doc.PortalURL, "mail_enabled": doc.MailEnabled, "mail_provider": doc.MailProvider, "mailbox": doc.Mailbox, "inboxes": doc.Inboxes, "tenant_id": doc.TenantID, "client_id": doc.ClientID, "secret_configured": doc.ClientSecret != "", "oauth_connected": doc.OAuthRefreshToken != "", "oauth_callback_url": strings.TrimRight(os.Getenv("AGENT_API_URL"), "/") + serviceMicrosoftOAuthCallback, "secret_expires_at": doc.SecretExpiresAt, "imap": imapSettingsView(doc.IMAP), "imap_inboxes": imapInboxes, "trusted_authserv_ids": doc.TrustedAuthServIDs, "can_configure": store != nil, "portal_microsoft": fiber.Map{"enabled": doc.PortalMicrosoft.Enabled, "client_id": doc.PortalMicrosoft.ClientID, "secret_configured": doc.PortalMicrosoft.ClientSecret != "", "callback_url": doc.PortalURL + portalMicrosoftCallback}})
 }

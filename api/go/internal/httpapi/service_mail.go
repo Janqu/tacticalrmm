@@ -33,6 +33,10 @@ type serviceInbound struct {
 	RecordID       *int64    `json:"record_id"`
 	State          string    `json:"state"`
 	ImportError    string    `json:"import_error"`
+	// See migration 136 and servicemail.SenderVerification.
+	SenderVerification   string `json:"sender_verification" gorm:"default:unknown"`
+	VerificationEnforced bool   `json:"verification_enforced"`
+	ReviewApproved       bool   `json:"review_approved"`
 }
 type serviceMailbox struct {
 	Mailbox       string     `json:"mailbox"`
@@ -49,6 +53,7 @@ func (s *Server) registerServiceMail(app *fiber.App) {
 	app.Post("/service_desk/mail/sync/", s.authenticate, serviceDeskAdminPermission, rate, s.serviceMailAction)
 	app.Get("/service_desk/mail/folders/", s.authenticate, serviceDeskAdminPermission, rate, s.serviceMailFolders)
 	app.Post("/service_desk/mail/:pk<regex(^[0-9]+$)>/import/", s.authenticate, serviceDeskAdminPermission, s.serviceMailImport)
+	s.registerServiceMailReview(app)
 }
 
 func (s *Server) serviceMailFolders(c fiber.Ctx) error {
@@ -325,7 +330,8 @@ func (s *Server) syncServiceMail(ctx context.Context) error {
 					state = "ignored"
 				}
 			}
-			in := serviceInbound{Mailbox: box.Mailbox, MessageID: msg.ID, ConversationID: msg.ConversationID, Sender: sender, Subject: msg.Subject, Body: msg.Text(), HasAttachments: msg.HasAttachments, ReceivedAt: msg.ReceivedAt, State: state}
+			in := serviceInbound{Mailbox: box.Mailbox, MessageID: msg.ID, ConversationID: msg.ConversationID, Sender: sender, Subject: msg.Subject, Body: msg.Text(), HasAttachments: msg.HasAttachments, ReceivedAt: msg.ReceivedAt, State: state,
+				SenderVerification: msg.SenderVerification(g.TrustedAuthServID, g.IMAP == nil), VerificationEnforced: g.TrustedAuthServID != ""}
 			if err := tx.Table("go_service_inbound").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "mailbox"}, {Name: "message_id"}}, DoNothing: true}).Create(&in).Error; err != nil {
 				return err
 			}
@@ -339,6 +345,10 @@ func (s *Server) syncServiceMail(ctx context.Context) error {
 }
 
 var serviceTicketMarker = regexp.MustCompile(`\[QDT #([1-9][0-9]*)\]`)
+
+func serviceAckBody(id int64) string {
+	return "Ihre Anfrage wurde als Ticket #" + strconv.FormatInt(id, 10) + " erfasst. Antworten Sie auf diese E-Mail, um weitere Informationen zu ergänzen."
+}
 
 func serviceReplyID(subject string) int64 {
 	match := serviceTicketMarker.FindStringSubmatch(subject)
@@ -370,7 +380,7 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 			if err := tx.Table("clients_site").Where("id=? AND client_id=?", contact.SiteID, contact.ClientID).Clauses(clause.Locking{Strength: "SHARE"}).Take(&site).Error; err != nil {
 				return err
 			}
-			body := strings.TrimSpace(in.Body)
+			body := strings.TrimSpace(plainServiceText(in.Body))
 			if in.HasAttachments {
 				body += "\n\n[Anhänge dieser E-Mail befinden sich im Supportpostfach.]"
 			}
@@ -394,6 +404,13 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 			if strings.ContainsRune(body, 0) || utf8.RuneCountInString(body) > 100000 || (record.ID != 0 && utf8.RuneCountInString(body) > 10000) {
 				return tx.Table("go_service_inbound").Where("id=?", in.ID).Update("import_error", "E-Mail überschreitet die Ticket-/Kommentarlänge oder enthält ungültige Zeichen; manuell im Postfach prüfen.").Error
 			}
+			verification := in.SenderVerification
+			if in.ReviewApproved {
+				verification = "approved"
+			} else if in.VerificationEnforced && verification != servicemail.VerifyPass {
+				// A forged From must not reach a ticket, reopen it or trigger an acknowledgement.
+				return serviceQueueMailReview(tx, in, body, contact, record.ID)
+			}
 			now := time.Now().UTC()
 			if record.ID == 0 {
 				title := strings.TrimSpace(strings.ReplaceAll(in.Subject, "\x00", ""))
@@ -407,15 +424,21 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 				if err := tx.Table("go_service_record").Create(&record).Error; err != nil {
 					return err
 				}
+				if err := tx.Table("go_service_record").Where("id=?", record.ID).Update("sender_verification", verification).Error; err != nil {
+					return err
+				}
 				if err := serviceAutoAssign(tx, record.ID, "email"); err != nil {
 					return err
 				}
-				if err := tx.Exec("INSERT INTO go_service_outbound(record_id,recipient_id,body) VALUES(?,?,?)", record.ID, contact.ID, "Ihre Anfrage wurde als Ticket #"+strconv.FormatInt(record.ID, 10)+" erfasst. Antworten Sie auf diese E-Mail, um weitere Informationen zu ergänzen.").Error; err != nil {
+				if err := tx.Exec("INSERT INTO go_service_outbound(record_id,recipient_id,body) VALUES(?,?,?)", record.ID, contact.ID, serviceAckBody(record.ID)).Error; err != nil {
 					return err
 				}
 			} else {
 				comment := serviceComment{Source: "email", RecordID: record.ID, Body: body, Author: contact.Email, Public: true, CreatedAt: now}
 				if err := tx.Table("go_service_comment").Create(&comment).Error; err != nil {
+					return err
+				}
+				if err := tx.Table("go_service_comment").Where("id=?", comment.ID).Update("sender_verification", verification).Error; err != nil {
 					return err
 				}
 				status := record.Status
@@ -432,7 +455,7 @@ func (s *Server) importServiceMail(ctx context.Context) error {
 			if err := tx.Table("go_service_inbound").Where("id=?", in.ID).Updates(map[string]any{"record_id": record.ID, "state": "imported"}).Error; err != nil {
 				return err
 			}
-			return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "add", Message: "Microsoft 365 message imported", AfterValue: map[string]any{"id": record.ID, "inbound_id": in.ID}})
+			return audit.Write(tx, audit.Entry{Username: contact.Email, ObjectType: "service_desk", Action: "add", Message: "Microsoft 365 message imported", AfterValue: map[string]any{"id": record.ID, "inbound_id": in.ID, "sender_verification": verification}})
 		})
 		if err != nil {
 			return err
@@ -530,7 +553,12 @@ func (s *Server) deliverServiceMail(ctx context.Context) (bool, error) {
 			body += "\n\nKundenportal: " + portalLink
 		}
 	}
-	deliveryErr := deliveryGraph.Send(ctx, contact.Email, serviceMailSubject(record.ID, record.Title), body, cc...)
+	send := deliveryGraph.Send
+	if out.Survey || out.Body == serviceAckBody(record.ID) {
+		// Generated mail; public staff comments share this queue and stay unmarked.
+		send = deliveryGraph.Notify
+	}
+	deliveryErr := send(ctx, contact.Email, serviceMailSubject(record.ID, record.Title), body, cc...)
 	state := "sent"
 	if deliveryErr != nil {
 		state = "failed"

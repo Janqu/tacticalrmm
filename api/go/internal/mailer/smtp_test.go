@@ -347,3 +347,15 @@ func TestHTMLWithInlineImage(t *testing.T) {
 		t.Fatal("related missing", err)
 	}
 }
+
+func TestAutoSubmittedHeader(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		raw, err := Encode(Settings{From: "support@example.test"}, Message{Subject: "s", Body: "b", Recipients: []string{"c@example.test"}, AutoSubmitted: auto})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "\r\nAuto-Submitted: auto-generated\r\n") != auto {
+			t.Fatalf("auto=%v: %s", auto, raw)
+		}
+	}
+}

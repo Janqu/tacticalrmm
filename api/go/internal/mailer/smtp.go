@@ -50,6 +50,8 @@ type Message struct {
 	// Inline images of an HTML body, referenced as src="cid:<ContentID>"
 	// (multipart/related around the HTML part).
 	Inline []InlineImage
+	// Generated mail (RFC 3834): auto-responders must not answer it.
+	AutoSubmitted bool
 }
 
 type InlineImage struct {
@@ -183,6 +185,12 @@ func (a *loginAuth) Next(_ []byte, more bool) ([]byte, error) {
 	}
 }
 
+// Encode renders the RFC 5322 message that Send would transmit.
+func Encode(settings Settings, message Message) ([]byte, error) {
+	raw, _, _, err := encode(settings, message)
+	return raw, err
+}
+
 func encode(settings Settings, message Message) ([]byte, string, []string, error) {
 	from := message.From
 	if from == "" {
@@ -232,6 +240,9 @@ func encode(settings Settings, message Message) ([]byte, string, []string, error
 	}
 	if len(cc) > 0 {
 		fmt.Fprintf(&out, "Cc: %s\r\n", strings.Join(cc, ", "))
+	}
+	if message.AutoSubmitted {
+		out.WriteString("Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n")
 	}
 	writeQP := func(w io.Writer, text string) error {
 		qp := quotedprintable.NewWriter(w)

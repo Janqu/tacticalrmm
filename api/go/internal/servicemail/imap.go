@@ -355,6 +355,13 @@ func parseIMAPMessage(raw []byte, received time.Time) (Message, error) {
 			}{Name: name, Value: value})
 		}
 	}
+	// All of them, topmost first, for SenderVerification.
+	for _, value := range parsed.Header["Authentication-Results"] {
+		m.Headers = append(m.Headers, struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		}{Name: "Authentication-Results", Value: value})
+	}
 	plain, html, attachments, err := readMIMEPart(textproto.MIMEHeader(parsed.Header), parsed.Body, 0)
 	if err != nil {
 		return Message{}, errors.New("invalid IMAP MIME message; cursor retained")
@@ -430,11 +437,11 @@ func readMIMEPart(header textproto.MIMEHeader, body io.Reader, depth int) (plain
 	return string(data), "", false, nil
 }
 
-func (g *Graph) sendSMTP(ctx context.Context, recipient, subject, body string, cc []string) error {
+func (g *Graph) sendSMTP(ctx context.Context, auto bool, recipient, subject, body string, cc []string) error {
 	c := g.IMAP
 	rich := strings.HasPrefix(body, RichPrefix)
 	if rich {
 		body = strings.TrimPrefix(body, RichPrefix)
 	}
-	return mailer.Send(ctx, mailer.Settings{Host: c.SMTPHost, Port: c.SMTPPort, Username: c.SMTPUsername, Password: c.SMTPPassword, From: g.Config.Mailbox, RequiresAuth: true}, mailer.Message{Subject: subject, Body: body, HTML: rich, Recipients: []string{recipient}, Cc: cc})
+	return mailer.Send(ctx, mailer.Settings{Host: c.SMTPHost, Port: c.SMTPPort, Username: c.SMTPUsername, Password: c.SMTPPassword, From: g.Config.Mailbox, RequiresAuth: true}, mailer.Message{Subject: subject, Body: body, HTML: rich, Recipients: []string{recipient}, Cc: cc, AutoSubmitted: auto})
 }

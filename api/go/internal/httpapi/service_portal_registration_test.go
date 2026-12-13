@@ -83,7 +83,11 @@ func testServicePortalRegistrationPostgres(t *testing.T, db *gorm.DB) {
 	graph := &servicemail.Graph{Config: servicemail.Config{Mailbox: "support@example.test", TenantID: "tenant", ClientID: "mail-app", ClientSecret: "mail-secret"}, Client: &http.Client{Transport: serviceTestTransport(func(r *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(r.URL.Path, "/sendMail") {
 			body, _ := io.ReadAll(r.Body)
-			mail <- string(body)
+			auto, text := serviceTestMIME(string(body))
+			if !auto {
+				t.Error("registration mail not marked auto-generated")
+			}
+			mail <- text
 			return serviceTestResponse(202, ""), nil
 		}
 		return serviceTestResponse(200, `{"access_token":"test-token","expires_in":3600}`), nil

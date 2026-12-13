@@ -290,7 +290,7 @@ func (s *Server) escalateServiceTicket(ctx context.Context, r serviceRecord, sta
 	}
 	if settings := coreMailSettings(core); settings.Configured() && len(emails) > 0 {
 		// ponytail: at most once; a failed send is only logged, the stage stays recorded.
-		message := mailer.Message{Subject: fmt.Sprintf("QDT RMM · SLA Ticket #%d", r.ID), Body: fmt.Sprintf("%s\n\nTicket #%d: %s", serviceSLAMessage(stage), r.ID, r.Title), Recipients: emails}
+		message := mailer.Message{Subject: fmt.Sprintf("QDT RMM · SLA Ticket #%d", r.ID), Body: fmt.Sprintf("%s\n\nTicket #%d: %s", serviceSLAMessage(stage), r.ID, r.Title), Recipients: emails, AutoSubmitted: true}
 		if err := mailer.Send(ctx, settings, message); err != nil && s.Logger != nil {
 			s.Logger.Error("SLA escalation mail failed", "ticket", r.ID)
 		}
