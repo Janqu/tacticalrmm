@@ -21,8 +21,8 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 		`{"id":"m2","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"Neustart vorbereitet."},{"type":"tool_use","id":"tu_2","name":"reboot_agent","input":{"agent_id":"abc"}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}`,
 	}
 	openaiReplies := []string{
-		`{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"list_clients","arguments":"{}"}}]}}]}`,
-		`{"choices":[{"finish_reason":"tool_calls","message":{"content":"Neustart vorbereitet.","tool_calls":[{"id":"c2","type":"function","function":{"name":"reboot_agent","arguments":"{\"agent_id\":\"abc\"}"}}]}}]}`,
+		`{"id":"resp_1","output":[{"type":"reasoning","summary":[]},{"type":"function_call","call_id":"c1","name":"list_clients","arguments":"{}"}]}`,
+		`{"id":"resp_2","output":[{"type":"message","content":[{"type":"output_text","text":"Neustart vorbereitet."}]},{"type":"function_call","call_id":"c2","name":"reboot_agent","arguments":"{\"agent_id\":\"abc\"}"}]}`,
 	}
 	fake := func(replies []string, resultMarker string) (*httptest.Server, *[]string) {
 		var bodies []string
@@ -41,7 +41,7 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 	claude := newAIClaude()
 	claude.client = anthropic.NewClient(option.WithAPIKey("test-key"), option.WithBaseURL(claudeServer.URL), option.WithMaxRetries(0))
 
-	openaiServer, openaiBodies := fake(openaiReplies, `"role":"tool"`)
+	openaiServer, openaiBodies := fake(openaiReplies, `"previous_response_id":"resp_1"`)
 	defer openaiServer.Close()
 	openai := &aiOpenAITools{url: openaiServer.URL, token: "test-key", model: "m"}
 
@@ -49,7 +49,7 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 		provider aiNativeChat
 		bodies   *[]string
 		marker   string
-	}{"claude": {claude, claudeBodies, "tool_result"}, "openai": {openai, openaiBodies, `"role":"tool"`}} {
+	}{"claude": {claude, claudeBodies, "tool_result"}, "openai": {openai, openaiBodies, `"function_call_output"`}} {
 		var ran []string
 		run := func(tool string, args map[string]any) (map[string]any, error) {
 			ran = append(ran, tool)
@@ -76,6 +76,14 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 	_ = json.Unmarshal([]byte((*openaiBodies)[0]), &sent)
 	if tools, _ := sent["tools"].([]any); len(tools) != len(aiChatTools) {
 		t.Fatal("OpenAI request must carry every chat tool")
+	}
+	if tool, _ := sent["tools"].([]any)[0].(map[string]any); tool["strict"] != false || tool["name"] == nil {
+		t.Fatalf("Responses tools must be flat and non-strict: %v", tool)
+	}
+	var second map[string]any
+	_ = json.Unmarshal([]byte((*openaiBodies)[1]), &second)
+	if second["previous_response_id"] != "resp_1" || !strings.Contains((*openaiBodies)[1], `"call_id":"c1"`) {
+		t.Fatalf("second round must chain on the first response: %s", (*openaiBodies)[1])
 	}
 	if turns := aiNativeTurns([]aiMessage{{"user", "a"}, {"assistant", "b <tool_call>{\"name\":\"x\"}</tool_call>"}}); len(turns) != 3 || turns[2].Role != "user" || strings.Contains(turns[1].Content, "<tool_call>") {
 		t.Fatalf("confirmation transcript must end with a user turn and no tags: %v", turns)
