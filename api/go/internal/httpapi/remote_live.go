@@ -20,7 +20,11 @@ const (
 	remoteControlPaused = "paused"
 
 	remoteKeyframeInterval = 500 * time.Millisecond
-	remoteMaxViewers       = 8
+	// Joined viewers per session, the owner not counted.
+	remoteMaxViewers = 4
+	// Messages queued per joined viewer; a slower viewer loses pictures instead of
+	// stalling the agent stream (and so the controller).
+	remoteViewerQueue = 8
 )
 
 var (
@@ -34,6 +38,66 @@ type remoteViewer struct {
 	owner    bool // the starting browser relays frames itself
 	userID   int64
 	username string
+
+	// Joined viewers only: queue feeds the writer goroutine, done stops it.
+	queue  chan fiber.Map
+	done   chan struct{}
+	stop   sync.Once
+	resync bool // guarded by remoteLive.mu: a video picture was dropped, wait for a key frame
+}
+
+func (v *remoteViewer) run() {
+	for {
+		select {
+		case <-v.done:
+			return
+		case frame := <-v.queue:
+			if v.w.sendRemote(frame, v.binary) != nil {
+				v.w.ws.Close()
+				return
+			}
+		}
+	}
+}
+
+func (v *remoteViewer) halt() {
+	v.stop.Do(func() { close(v.done) })
+}
+
+// enqueue never blocks. It reports whether a key frame should be requested.
+// Caller holds remoteLive.mu.
+func (v *remoteViewer) enqueue(frame fiber.Map) bool {
+	picture := false
+	switch frame["action"] {
+	case "frame", "tiles":
+		picture = true
+	case "video":
+		picture = true
+		if v.resync && frame["key"] != true {
+			return false // undecodable until the next key frame
+		}
+		if frame["key"] == true {
+			v.resync = false
+		}
+	}
+	select {
+	case v.queue <- frame:
+		return false
+	default:
+	}
+	if !picture {
+		// Too far behind for a state message (ready, control_state, end): drop the viewer.
+		go v.w.ws.Close()
+		return false
+	}
+	v.resync = v.resync || frame["action"] == "video"
+	return true
+}
+
+// viewOnly: viewers of a technician's session only watch. Viewers of an AI session
+// keep the supervision rights of contract section 7 (pause, takeover).
+func (l *remoteLive) viewOnly() bool {
+	return !l.ai
 }
 
 type remoteLive struct {
@@ -134,8 +198,11 @@ func (s *Server) unregisterRemoteLive(live *remoteLive) {
 	live.mu.Unlock()
 	for viewer := range viewers {
 		if !viewer.owner {
-			viewer.w.send(fiber.Map{"action": "end", "reason": "session_ended"})
-			viewer.w.ws.Close()
+			viewer.halt()
+			go func(viewer *remoteViewer) {
+				viewer.w.send(fiber.Map{"action": "end", "reason": "session_ended", "message": "Die steuernde Sitzung wurde beendet."})
+				viewer.w.ws.Close()
+			}(viewer)
 		}
 	}
 }
@@ -145,7 +212,21 @@ func (s *Server) unregisterRemoteLive(live *remoteLive) {
 func (l *remoteLive) joinAllowed(userID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return (l.consent == "off" || userID == l.ownerID) && len(l.viewers) < remoteMaxViewers
+	return l.joinAllowedLocked(userID)
+}
+
+func (l *remoteLive) joinAllowedLocked(userID int64) bool {
+	return (l.consent == "off" || userID == l.ownerID) && l.viewerCountLocked() < remoteMaxViewers
+}
+
+func (l *remoteLive) viewerCountLocked() int {
+	count := 0
+	for viewer := range l.viewers {
+		if !viewer.owner {
+			count++
+		}
+	}
+	return count
 }
 
 // remoteLiveSessions lists the sessions on agentID that userID could join.
@@ -162,12 +243,7 @@ func (s *Server) remoteLiveSessions(agentID string, userID int64) []fiber.Map {
 	out := []fiber.Map{}
 	for _, live := range sessions {
 		live.mu.Lock()
-		viewers := 0
-		for viewer := range live.viewers {
-			if !viewer.owner {
-				viewers++
-			}
-		}
+		viewers := live.viewerCountLocked()
 		if live.consent == "off" || userID == live.ownerID {
 			out = append(out, fiber.Map{"session_id": live.sessionID, "actor": remoteControlActor(live), "state": live.state,
 				"started_by": live.ownerName, "started_at": live.started.UTC().Format(time.RFC3339), "viewers": viewers})
@@ -183,17 +259,29 @@ func (l *remoteLive) privateDesktop() bool {
 	return remotePrivateDesktop(l.ready)
 }
 
-func (l *remoteLive) join(viewer *remoteViewer) (fiber.Map, string) {
+// join adds a viewer; a joined (non-owner) viewer is checked against consent and
+// the viewer cap under the same lock, so concurrent joins cannot exceed it.
+func (l *remoteLive) join(viewer *remoteViewer) (fiber.Map, string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !viewer.owner {
+		if !l.joinAllowedLocked(viewer.userID) {
+			return nil, "", false
+		}
+		viewer.queue, viewer.done = make(chan fiber.Map, remoteViewerQueue), make(chan struct{})
+		go viewer.run()
+	}
 	l.viewers[viewer] = struct{}{}
-	return l.ready, l.state
+	return l.ready, l.state, true
 }
 
 func (l *remoteLive) leave(viewer *remoteViewer) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	delete(l.viewers, viewer)
+	l.mu.Unlock()
+	if !viewer.owner {
+		viewer.halt()
+	}
 }
 
 // capability reports a stream_caps flag of the agent's last ready message.
@@ -221,17 +309,15 @@ func (l *remoteLive) observe(frame fiber.Map) {
 	if frame["action"] == "ready" {
 		l.ready = frame
 	}
-	viewers := make([]*remoteViewer, 0, len(l.viewers))
+	behind := false
 	for viewer := range l.viewers {
-		if !viewer.owner {
-			viewers = append(viewers, viewer)
+		if !viewer.owner && viewer.enqueue(frame) {
+			behind = true
 		}
 	}
 	l.mu.Unlock()
-	for _, viewer := range viewers {
-		if viewer.w.sendRemote(frame, viewer.binary) != nil {
-			viewer.w.ws.Close()
-		}
+	if behind {
+		l.keyframe(time.Now()) // rate limited; repaints what the slow viewer missed
 	}
 }
 
@@ -325,9 +411,14 @@ func (l *remoteLive) control(action, actor, by string) (string, bool) {
 		return previous, false
 	}
 	l.state = next
-	viewers := make([]*remoteViewer, 0, len(l.viewers))
+	var owners []*remoteViewer
+	message := fiber.Map{"action": "control_state", "state": next, "actor": actor, "by": by}
 	for viewer := range l.viewers {
-		viewers = append(viewers, viewer)
+		if viewer.owner {
+			owners = append(owners, viewer)
+		} else if next != previous {
+			viewer.enqueue(message)
+		}
 	}
 	l.mu.Unlock()
 	if next == previous {
@@ -335,8 +426,7 @@ func (l *remoteLive) control(action, actor, by string) (string, bool) {
 	}
 	// Whoever loses control must not leave keys or buttons pressed.
 	_ = l.releaseHeld()
-	message := fiber.Map{"action": "control_state", "state": next, "actor": actor, "by": by}
-	for _, viewer := range viewers {
+	for _, viewer := range owners {
 		viewer.w.send(message)
 	}
 	return next, true

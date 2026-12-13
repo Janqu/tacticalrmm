@@ -223,7 +223,7 @@ func TestRemoteSessionStreamV2AndJoin(t *testing.T) {
 	if ready := recvJSON(t, viewer); ready["action"] != "ready" {
 		t.Fatalf("join ready replay %#v", ready)
 	}
-	if state := recvJSON(t, viewer); state["action"] != "control_state" || state["state"] != remoteControlHuman || state["actor"] != "user" {
+	if state := recvJSON(t, viewer); state["action"] != "control_state" || state["state"] != remoteControlHuman || state["actor"] != "user" || state["owner"] != "owner" || state["view_only"] != true {
 		t.Fatalf("join state %#v", state)
 	}
 	if keyframe := agent.next(); keyframe["func"] != "remote_session_keyframe" || keyframe["payload"].(map[string]any)["session_id"] != sessionID {
@@ -236,18 +236,25 @@ func TestRemoteSessionStreamV2AndJoin(t *testing.T) {
 	if header, _ := recvWS(t, owner); header["seq"] != float64(4) {
 		t.Fatalf("owner frame %#v", header)
 	}
-	// Viewer input goes to the shared session.
-	sendJSON(t, viewer, map[string]any{"action": "input", "event": map[string]any{"type": "key", "event": "keydown", "code": "ShiftLeft"}})
-	input := agent.next()
-	if input["func"] != "remote_session_input" || input["payload"].(map[string]any)["session_id"] != sessionID {
-		t.Fatalf("viewer input %#v", input)
+	// A viewer of a technician's session only watches: input, clipboard, shortcuts,
+	// display changes and control actions never reach the device.
+	for _, message := range []map[string]any{
+		{"action": "input", "event": map[string]any{"type": "key", "event": "keydown", "code": "ShiftLeft"}},
+		{"action": "input", "event": map[string]any{"type": "release"}},
+		{"action": "clipboard", "operation": "push", "text": "secret"},
+		{"action": "clipboard", "operation": "pull"},
+		{"action": "shortcut", "name": "ctrl_alt_delete"},
+		{"action": "display", "monitor_id": 1},
+		{"action": "resize", "width": 800, "height": 600, "dpr": 1},
+		{"action": "control", "state": "pause"},
+		{"action": "control", "state": "takeover"},
+	} {
+		sendJSON(t, viewer, message)
 	}
-	// Pausing reaches both browsers and releases the held key.
-	sendJSON(t, viewer, map[string]any{"action": "control", "state": "pause"})
-	if release := agent.next(); release["payload"].(map[string]any)["event"] != `{"type":"release"}` {
-		t.Fatalf("pause release %#v", release)
-	}
-	if state := recvJSON(t, viewer); state["state"] != remoteControlPaused || state["by"] != "viewer" {
+	agent.none()
+	// The owner still controls: pausing reaches both browsers.
+	sendJSON(t, owner, map[string]any{"action": "control", "state": "pause"})
+	if state := recvJSON(t, viewer); state["state"] != remoteControlPaused || state["by"] != "owner" {
 		t.Fatalf("viewer control_state %#v", state)
 	}
 	if state, _ := recvWS(t, owner); state["action"] != "control_state" || state["state"] != remoteControlPaused {
@@ -268,7 +275,7 @@ func TestRemoteSessionStreamV2AndJoin(t *testing.T) {
 	waitDone(t, ownerDone)
 	mu.Lock()
 	defer mu.Unlock()
-	if joined := strings.Join(actions, ","); !strings.Contains(joined, "session_joined") || !strings.Contains(joined, "control_pause") {
+	if joined := strings.Join(actions, ","); !strings.Contains(joined, "session_joined") || !strings.Contains(joined, "session_left") || !strings.Contains(joined, "control_pause") {
 		t.Fatalf("audit %s", joined)
 	}
 }

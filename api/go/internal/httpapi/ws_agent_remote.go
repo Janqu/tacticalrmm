@@ -279,6 +279,7 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 	var endReason atomic.Value
 	endReason.Store("connection_closed")
 	started := false
+	var joined *remoteLive // set when this browser watches another session
 	defer func() {
 		if !started {
 			return
@@ -289,7 +290,14 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		}
 		auditCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
 		defer done()
-		s.recordRemoteAction(auditCtx, session, "session_ended", map[string]any{"reason": reason, "duration_seconds": int64(time.Since(opened).Seconds())})
+		details := map[string]any{"reason": reason, "duration_seconds": int64(time.Since(opened).Seconds())}
+		if joined != nil {
+			// A viewer leaving is its own audit event; the watched session goes on.
+			details["joined_session_id"] = joined.sessionID
+			s.recordRemoteAction(auditCtx, session, "session_left", details)
+			return
+		}
+		s.recordRemoteAction(auditCtx, session, "session_ended", details)
 	}()
 	go func() {
 		if session.validate == nil {
@@ -334,7 +342,6 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 		return stream.Publish(pctx, session.agentID, map[string]any{"func": fn, "payload": payload})
 	})
 	live.ownerName = session.requester
-	var joined *remoteLive // set when this browser watches another session
 	var stopOnce sync.Once
 	stop := func() {
 		if joined != nil {
@@ -412,6 +419,11 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 			return
 		}
 		action := jsonString(content["action"])
+		if joined != nil && joined.viewOnly() && !remoteViewerAction(action) {
+			// Watching a technician's session: nothing but liveness, key frames and leaving
+			// reaches the device, whatever the viewer's role would otherwise allow.
+			continue
+		}
 		permission := remoteActionPermission(action)
 		if action == "input" && remoteReleaseInput(content["event"]) {
 			// Releasing held keys remains safe after input permission is revoked.
@@ -495,13 +507,17 @@ func (s *Server) remoteSession(w *wsConn, session remoteSession) {
 					return
 				}
 				viewer := &remoteViewer{w: w, binary: v2.binary, userID: session.userID, username: session.requester}
-				ready, state := target.join(viewer)
+				ready, state, ok := target.join(viewer)
+				if !ok { // the cap filled up since the check above
+					w.send(fiber.Map{"action": "error", "code": "join_unavailable", "message": "The remote session cannot be joined."})
+					return
+				}
 				defer target.leave(viewer)
 				joined, started = target, true
 				if ready != nil {
 					w.send(ready)
 				}
-				w.send(fiber.Map{"action": "control_state", "state": state, "actor": remoteControlActor(target), "by": ""})
+				w.send(fiber.Map{"action": "control_state", "state": state, "actor": remoteControlActor(target), "by": "", "owner": target.ownerName, "view_only": target.viewOnly()})
 				target.keyframe(time.Now())
 				continue
 			}
@@ -889,6 +905,11 @@ func (s *Server) recordRemoteStart(ctx context.Context, session remoteSession) b
 		return false
 	}
 	return true
+}
+
+// remoteViewerAction lists what a view-only viewer may send.
+func remoteViewerAction(action string) bool {
+	return action == "ping" || action == "keyframe" || action == "stop"
 }
 
 func remoteActionPermission(action string) string {
