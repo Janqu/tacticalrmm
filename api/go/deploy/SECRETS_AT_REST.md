@@ -56,6 +56,8 @@ API keys). NATS uses `nats_password_hash` (bcrypt) and no longer needs the plain
   `key_hash` for rows that an older API binary still inserts with plaintext.
 - **Device sessions** are bound to `key_hash`. They end when the token changes. They do not end
   on bookkeeping updates.
+  A device session requested with the old token during the grace window is refused with 409;
+  the agent requests it again with its new token.
 
 ### Rotation
 

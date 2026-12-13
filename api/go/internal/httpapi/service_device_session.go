@@ -38,6 +38,11 @@ func (s *Server) issueServiceDeviceSession(c fiber.Ctx) error {
 	if actor.AgentID == nil {
 		return errForbidden()
 	}
+	// Die Sitzung hängt am key_hash des Tokens. Das alte Token der Schonfrist ist schon ersetzt;
+	// eine damit gebundene Sitzung wäre sofort ungültig.
+	if actor.Match == "previous" {
+		return fiber.NewError(409, "Das Agent-Token wurde ersetzt. Gerätesitzung bitte mit dem neuen Token anfordern.")
+	}
 	var device struct {
 		SiteID   int64
 		ClientID int64

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -229,4 +230,27 @@ func testServiceDevicePortal(t *testing.T, db *gorm.DB, personal, otherCustomer 
 	exec("UPDATE go_service_device_session SET expires_at=now()-interval '1 second' WHERE digest=?", portalDigest(tokenA))
 	call("GET", path, "", authA, "", 401)
 	call("GET", base+"me/", "", "", personal, 200)
+}
+
+// Eine Gerätesitzung mit dem alten Token der Schonfrist wäre sofort beendet (sie hängt am
+// key_hash); die API lehnt sie deshalb klar ab, bevor sie etwas speichert.
+func TestServiceDeviceSessionRefusesPreviousToken(t *testing.T) {
+	s := &Server{}
+	agent := int64(1)
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Post("/", func(c fiber.Ctx) error {
+		c.Locals(agentCallbackPrincipalKey{}, &accounts.AgentTokenPrincipal{UserID: 10, AgentID: &agent, IsActive: true, Match: "previous"})
+		return c.Next()
+	}, s.issueServiceDeviceSession)
+	req := httptest.NewRequest("POST", "/", nil)
+	req.Header.Set("Authorization", "Token old-token")
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 409 || !strings.Contains(string(body), "neuen Token") {
+		t.Fatalf("previous token: %d %s", res.StatusCode, body)
+	}
 }
