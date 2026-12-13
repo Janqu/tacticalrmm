@@ -457,6 +457,7 @@ func mcpInternalAPI(app *fiber.App) http.Handler {
 	const header = "X-Qdt-Mcp-Internal-Credential"
 	inner := fiber.New(fiber.Config{BodyLimit: app.Config().BodyLimit})
 	inner.Use(func(c fiber.Ctx) error {
+		c.RequestCtx().SetUserValue(mcpInternalRequestKey{}, true)
 		if credential := c.Get(header); credential != "" {
 			c.RequestCtx().SetUserValue(mcpInternalCredentialKey{}, credential)
 		}

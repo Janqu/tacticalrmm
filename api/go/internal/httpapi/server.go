@@ -358,6 +358,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerAIChat(app)
 	s.registerAIOpenAI(app)
 	s.registerMCP(app, config.Origins)
+	s.registerMCPRemote(app)
 	s.registerAgentWrites(app)
 	s.registerCodeSignWrites(app)
 	app.Use(func(c fiber.Ctx) error { return fiber.NewError(404, "Not found.") })
@@ -404,6 +405,12 @@ func (s *Server) authenticateWith(c fiber.Ctx, tokenOnly bool) error {
 // Agent operations have different bounded reply times. Extend only exact routes,
 // leaving every other request under the default deadline.
 func timeoutForRequest(method, path string) time.Duration {
+	if method == fiber.MethodPost && path == "/remote-control/ai/remote_open/" {
+		return 190 * time.Second // agent start plus up to 120 s device consent
+	}
+	if method == fiber.MethodPost && strings.HasPrefix(path, "/remote-control/ai/") {
+		return 60 * time.Second // remote_wait waits up to 25 s
+	}
 	if method == fiber.MethodPost && path == "/core/openai/generate/" {
 		return 65 * time.Second
 	}

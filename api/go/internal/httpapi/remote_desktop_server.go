@@ -18,7 +18,7 @@ func NewRemoteDesktop(db *gorm.DB, logger *slog.Logger, config Config) *fiber.Ap
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login,
 		RootUser: config.RootUser, NATS: config.NATS, tickets: newServerState()}
 	app := fiber.New(fiber.Config{AppName: "QDT Remote Desktop", StrictRouting: true, CaseSensitive: true,
-		BodyLimit: 32 << 10, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, ErrorHandler: s.handleError})
+		BodyLimit: 128 << 10, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, ErrorHandler: s.handleError})
 	app.Use(requestid.New(), recover.New())
 	if len(config.Origins) > 0 {
 		app.Use(cors.New(cors.Config{AllowOrigins: config.Origins, AllowCredentials: true,
@@ -28,5 +28,6 @@ func NewRemoteDesktop(db *gorm.DB, logger *slog.Logger, config Config) *fiber.Ap
 	app.Post("/agents/:agent_id/remote-control/session/", s.tokenAuthentication, require("can_use_mesh"), s.startRemoteControlSession)
 	app.Delete("/agents/:agent_id/remote-control/session/:session_id/", s.authenticate, require("can_use_mesh"), s.stopRemoteControlSession)
 	s.registerAgentRemoteWS(app, config.Origins)
+	s.registerRemoteDesktopBridge(app)
 	return app
 }
