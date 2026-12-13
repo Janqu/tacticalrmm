@@ -49,7 +49,8 @@ weiterhin erreichbarem Agenten. Vorhandene Geräte-Offline-Alarme bleiben aktiv.
 
 1. Aktuellen Datenbankstand sichern; Migration `028_hardware_checks.sql` anwenden.
 2. Passendes Go-Backend und Frontend gemeinsam veröffentlichen. Die Implementierung
-   liegt sowohl unter `api/go` als auch im Produktionsrepository `output/qdt-rmm-go`.
+   liegt unter `api/go`. Die frühere Kopie `output/qdt-rmm-go` ist veraltet und
+   nicht mehr eingebunden; gebaut und ausgerollt wird nur `api/go`.
 3. Den aktualisierten Go-Agenten zunächst auf einem Testgerät je Plattform
    installieren. Erst danach Hardware-Prüfungen zuweisen: alte Agenten führen
    diesen Prüfungstyp nicht aus.
