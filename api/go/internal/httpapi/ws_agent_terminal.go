@@ -18,9 +18,12 @@ import (
 )
 
 // Port of agents.consumers.TerminalStreamConsumer
-// (/ws/agent/<agent_id>/terminal/<session_id>/). Like Django it writes no audit entry.
+// (/ws/agent/<agent_id>/terminal/<session_id>/). Anders als Django protokolliert es
+// Beginn und Ende jeder Shell (ohne Ein- und Ausgaben) und startet nicht, solange für
+// das Gerät eine Einwilligung vorgeschrieben ist.
 func (s *Server) registerAgentTerminalWS(app *fiber.App, origins []string) {
-	app.Get("/ws/agent/:agent_id/terminal/:session_id/", s.wsAuthenticate, func(c fiber.Ctx) error { return s.agentTerminalWS(c, origins) })
+	app.Post("/agents/:agent_id/terminal/session/", s.tokenAuthentication, require("can_use_terminal"), s.startTerminalSession)
+	app.Get("/ws/agent/:agent_id/terminal/:session_id/", s.terminalWSAuthenticate(origins), func(c fiber.Ctx) error { return s.agentTerminalWS(c, origins) })
 }
 
 // validators.uuid
@@ -29,6 +32,7 @@ var terminalSessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a
 type terminalSession struct {
 	agentID, sessionID, plat, defaultShell string
 	validate                               func(context.Context) error
+	record                                 func(context.Context, string, map[string]any) error
 }
 
 func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
@@ -46,9 +50,12 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	var agent struct{ Plat, DefaultShell, DefaultShellCustom string }
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
+	var agent struct{ Hostname, Plat, DefaultShell, DefaultShellCustom string }
 	db := s.DB.WithContext(c.Context())
-	if err := db.Table("agents_agent").Select("plat,default_shell,default_shell_custom").Where("agent_id = ?", id).Take(&agent).Error; err != nil {
+	if err := db.Table("agents_agent").Select("hostname,plat,default_shell,default_shell_custom").Where("agent_id = ?", id).Take(&agent).Error; err != nil {
 		return lookupError(err, "Agent")
 	}
 	var core terminalCore
@@ -63,7 +70,17 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 	if agent.Plat != "windows" && agent.Plat != "linux" && agent.Plat != "darwin" {
 		shell = "cmd" // _resolve_default_shell
 	}
-	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: s.agentSessionValidator(c, id, "can_use_terminal")}
+	validate := s.agentSessionValidator(c, id, "can_use_terminal")
+	if ticket, ok := c.Locals(terminalTicketLocal).(remoteSessionTicket); ok {
+		validate = func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_, err := s.terminalTicketPrincipal(ctx, ticket, time.Now())
+			return err
+		}
+	}
+	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: validate,
+		record: s.terminalAuditor(principal(c).User.Username, agent.Hostname, id, strings.Clone(sessionID), strings.Clone(c.IP()))}
 	return wsUpgrade(c, origins, func(w *wsConn) { s.terminalSession(w, t) })
 }
 
@@ -105,7 +122,22 @@ func (s *Server) terminalSession(w *wsConn, t terminalSession) {
 		started   atomic.Bool
 		killed    bool
 		messageID int64 // NATS delivers one subscription's messages sequentially
+		startedAt time.Time
+		shells    []string
 	)
+	record := func(event string, metadata map[string]any) {
+		if t.record == nil {
+			return
+		}
+		if err := t.record(context.Background(), event, metadata); err != nil {
+			s.Logger.Error("terminal audit failed", "agent_id", t.agentID, "event", event, "error", err)
+		}
+	}
+	defer func() {
+		if !startedAt.IsZero() {
+			record("end", map[string]any{"duration_seconds": int64(time.Since(startedAt).Seconds()), "shells": shells})
+		}
+	}()
 	publish := func(fn string, payload map[string]any, extra map[string]any) error {
 		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
 		defer pcancel()
@@ -200,8 +232,16 @@ func (s *Server) terminalSession(w *wsConn, t terminalSession) {
 					err = stream.Subscribe(t.agentID+".terminal."+wireID, onOutput)
 				}
 			}
+			runAsUser := t.plat == "windows" && pyTruthy(jsonValue(content["run_as_user"]))
 			if err == nil {
-				err = publish("terminal_start", map[string]any{"shell": shell}, map[string]any{"run_as_user": t.plat == "windows" && pyTruthy(jsonValue(content["run_as_user"]))})
+				err = publish("terminal_start", map[string]any{"shell": shell}, map[string]any{"run_as_user": runAsUser})
+			}
+			if err == nil {
+				if startedAt.IsZero() {
+					startedAt = time.Now()
+				}
+				shells = append(shells, shell)
+				record("start", map[string]any{"shell": shell, "run_as_user": runAsUser})
 			}
 			if err != nil {
 				s.Logger.Error("terminal start failed", "agent_id", t.agentID, "error", err)

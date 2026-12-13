@@ -39,13 +39,30 @@ func (s *Server) registerAgentFileBrowser(app *fiber.App) {
 	app.Get("/agents/:agent_id/files/download/", s.authenticate, require("can_use_mesh"), s.agentFileDownload)
 	app.Post("/agents/:agent_id/files/download/", s.tokenAuthentication, require("can_use_mesh"), s.createAgentFileDownload)
 	app.Get("/agents/:agent_id/files/download/:ticket_id/", s.claimAgentFileDownload)
-	app.Post("/agents/:agent_id/files/upload/start/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.startAgentFileUpload)
-	app.Put("/agents/:agent_id/files/upload/:transfer_id/chunk/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.writeAgentFileUpload)
-	app.Post("/agents/:agent_id/files/upload/:transfer_id/finish/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.finishAgentFileUpload)
-	app.Delete("/agents/:agent_id/files/upload/:transfer_id/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.abortAgentFileUpload)
-	app.Post("/agents/:agent_id/files/mkdir/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.agentFileMkdir)
-	app.Patch("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.agentFileRename)
-	app.Delete("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.agentFileDelete)
+	app.Post("/agents/:agent_id/files/upload/start/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.startAgentFileUpload)
+	app.Put("/agents/:agent_id/files/upload/:transfer_id/chunk/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.writeAgentFileUpload)
+	app.Post("/agents/:agent_id/files/upload/:transfer_id/finish/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.finishAgentFileUpload)
+	app.Delete("/agents/:agent_id/files/upload/:transfer_id/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.abortAgentFileUpload)
+	app.Post("/agents/:agent_id/files/mkdir/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.agentFileMkdir)
+	app.Patch("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.agentFileRename)
+	app.Delete("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.fileWriteConsent, s.agentFileDelete)
+}
+
+// fileWriteConsent sperrt die Schreibwege, solange für das Gerät eine Einwilligung
+// vorgeschrieben ist: der Dateimanager fragt am Gerät nicht nach. Das Standortrecht wird
+// vorher geprüft, damit Fremde die Einwilligungseinstellung nicht erfragen können.
+func (s *Server) fileWriteConsent(c fiber.Ctx) error {
+	id, err := agentID(c)
+	if err != nil {
+		return err
+	}
+	if err := s.hasPermOnAgent(c, id); err != nil {
+		return err
+	}
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return err
+	}
+	return c.Next()
 }
 
 func (s *Server) agentFileBrowser(c fiber.Ctx) error {
