@@ -3,7 +3,11 @@ package httpapi
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,12 +16,16 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -41,6 +49,187 @@ func firewallTestConfig(xml string) (map[string]any, string) {
 	sha := hex.EncodeToString(sum[:])
 	return map[string]any{"supported": true, "sha256": sha, "modified": "2026-12-13T10:00:00Z", "size": int64(len(xml)),
 		"unchanged": false, "data_b64": base64.StdEncoding.EncodeToString(gz.Bytes()), "error": ""}, sha
+}
+
+func firewallTestKeys(t *testing.T, seed byte) *attachcrypt.Keyring {
+	t.Helper()
+	keys, err := attachcrypt.NewKeyring(bytes.Repeat([]byte{seed}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
+func TestFirewallConfigSealOpen(t *testing.T) {
+	const xml = "<opnsense>\n<system><hostname>fw</hostname></system>\n</opnsense>\n"
+	reply, sha := firewallTestConfig(xml)
+	capture, err := decodeFirewallConfig(reply, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := firewallTestKeys(t, 1)
+	keyID, wrapped, data, err := sealFirewallConfig(keys, 7, capture)
+	if err != nil || keyID != keys.ActiveID() {
+		t.Fatal(err)
+	}
+	if bytes.HasPrefix(data, []byte{0x1f, 0x8b}) || bytes.Contains(data, []byte("opnsense")) || !bytes.HasPrefix(data, []byte("QDTA")) {
+		t.Fatal("sealed data is not ciphertext")
+	}
+	row := firewallConfigMeta{ID: 1, SHA256: sha, Size: len(xml), KeyID: keyID, WrappedKey: wrapped, Data: data}
+	if plain, err := openFirewallConfig(keys, 7, row); err != nil || string(plain) != xml {
+		t.Fatalf("round trip: %q %v", plain, err)
+	}
+	// Retired keys still open old rows.
+	rotated, _ := attachcrypt.NewKeyring(bytes.Repeat([]byte{2}, 32), bytes.Repeat([]byte{1}, 32))
+	if _, err := openFirewallConfig(rotated, 7, row); err != nil {
+		t.Fatalf("rotated keyring: %v", err)
+	}
+	tampered := bytes.Clone(data)
+	tampered[len(tampered)-1] ^= 1
+	otherSHA := strings.Repeat("0", 64)
+	for name, bad := range map[string]struct {
+		keys *attachcrypt.Keyring
+		pk   int64
+		row  firewallConfigMeta
+	}{
+		"tampered data": {keys, 7, firewallConfigMeta{SHA256: sha, Size: len(xml), KeyID: keyID, WrappedKey: wrapped, Data: tampered}},
+		"other agent":   {keys, 8, row},
+		"other sha256":  {keys, 7, firewallConfigMeta{SHA256: otherSHA, Size: len(xml), KeyID: keyID, WrappedKey: wrapped, Data: data}},
+		"wrong size":    {keys, 7, firewallConfigMeta{SHA256: sha, Size: len(xml) + 1, KeyID: keyID, WrappedKey: wrapped, Data: data}},
+		"wrong key":     {firewallTestKeys(t, 3), 7, row},
+	} {
+		if _, err := openFirewallConfig(bad.keys, bad.pk, bad.row); err == nil {
+			t.Errorf("%s: opened", name)
+		}
+	}
+	// No keyring: nothing is stored, neither by the route nor by the job.
+	if _, _, _, err := sealFirewallConfig(nil, 7, capture); err == nil || !strings.Contains(err.Error(), "Verschlüsselung nicht eingerichtet") {
+		t.Fatalf("seal without keyring: %v", err)
+	}
+	if _, _, err := storeFirewallConfig(nil, nil, 7, capture, "schedule", time.Now()); err == nil {
+		t.Fatal("store without keyring")
+	}
+	if _, err := (&Server{}).FirewallConfigBackup(t.Context(), time.Now(), false); err == nil || !strings.Contains(err.Error(), "QDT_ATTACHMENT_KEY") {
+		t.Fatalf("job without keyring: %v", err)
+	}
+}
+
+// opnsenseDecrypt follows OPNsense\Backup\Base::decrypt: every line with a
+// colon is a header, BEGIN/END lines are dropped, the rest is base64 of the
+// `openssl enc` output.
+func opnsenseDecrypt(t *testing.T, data []byte, password string) []byte {
+	t.Helper()
+	cipherName, hash, iter := "aes-256-cbc", "md5", 0
+	var body []string
+	for _, line := range strings.Split(string(data), "\n") {
+		switch {
+		case strings.Contains(line, ":"):
+			k, v, _ := strings.Cut(line, ":")
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "cipher":
+				cipherName = strings.ToLower(strings.TrimSpace(v))
+			case "hash":
+				hash = strings.ToLower(strings.TrimSpace(v))
+			case "pbkdf2":
+				iter, _ = strconv.Atoi(strings.TrimSpace(v))
+			}
+		case strings.Contains(line, "---- BEGIN config.xml ----"), strings.Contains(line, "---- END config.xml ----"):
+		default:
+			body = append(body, line)
+		}
+	}
+	if cipherName != "aes-256-cbc" || hash != "sha512" || iter != 100000 {
+		t.Fatalf("header: %s %s %d", cipherName, hash, iter)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.Join(body, ""))
+	if err != nil || len(raw) < 32 || string(raw[:8]) != "Salted__" || (len(raw)-16)%aes.BlockSize != 0 {
+		t.Fatalf("openssl envelope: %v", err)
+	}
+	dk, _ := pbkdf2.Key(sha512.New, password, raw[8:16], iter, 48)
+	block, _ := aes.NewCipher(dk[:32])
+	plain := raw[16:]
+	cipher.NewCBCDecrypter(block, dk[32:]).CryptBlocks(plain, plain)
+	pad := int(plain[len(plain)-1])
+	if pad < 1 || pad > aes.BlockSize || !bytes.Equal(plain[len(plain)-pad:], bytes.Repeat([]byte{byte(pad)}, pad)) {
+		t.Fatal("bad padding: wrong password")
+	}
+	return plain[:len(plain)-pad]
+}
+
+func TestOPNsenseEncrypt(t *testing.T) {
+	const password = "correct horse battery"
+	for _, size := range []int{0, 15, 16, 4000} {
+		plain := []byte("<opnsense>" + strings.Repeat("x", size) + "</opnsense>\n")
+		out, err := opnsenseEncrypt(plain, password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+		head := "---- BEGIN config.xml ----\nVersion: QDT RMM\nCipher: AES-256-CBC\nPBKDF2: 100000\nHash: SHA512\n\n"
+		if !strings.HasPrefix(string(out), head) || lines[len(lines)-1] != "---- END config.xml ----" {
+			t.Fatalf("frame:\n%s", out)
+		}
+		for _, line := range lines[6 : len(lines)-1] {
+			if len(line) == 0 || len(line) > 76 || strings.Contains(line, ":") {
+				t.Fatalf("base64 line %q", line)
+			}
+		}
+		if got := opnsenseDecrypt(t, out, password); !bytes.Equal(got, plain) {
+			t.Fatalf("size %d: decrypt mismatch", size)
+		}
+	}
+	other, _ := opnsenseEncrypt([]byte("<opnsense/>"), password)
+	again, _ := opnsenseEncrypt([]byte("<opnsense/>"), password)
+	if bytes.Equal(other, again) {
+		t.Fatal("salt not random")
+	}
+}
+
+// TestOPNsenseEncryptOpenSSL runs the command OPNsense's decrypt runs.
+func TestOPNsenseEncryptOpenSSL(t *testing.T) {
+	bin, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Skip("openssl not installed")
+	}
+	const password = "Fw-Restore pass 2026 äö"
+	plain := []byte("<?xml version=\"1.0\"?>\n<opnsense>\n" + strings.Repeat("<rule>pass</rule>\n", 300) + "</opnsense>\n")
+	out, err := opnsenseEncrypt(plain, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, ":") && !strings.HasPrefix(line, "---- ") {
+			body = append(body, line)
+		}
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.Join(body, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	enc, pass, dec := filepath.Join(dir, "c.enc"), filepath.Join(dir, "pass"), filepath.Join(dir, "c.dec")
+	os.WriteFile(enc, raw, 0o600)
+	os.WriteFile(pass, []byte(password), 0o600)
+	cmd := exec.Command(bin, "enc", "-d", "-aes-256-cbc", "-md", "sha512", "-pbkdf2", "-iter=100000", "-in", enc, "-out", dec, "-pass", "file:"+pass)
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("openssl: %v %s", err, msg)
+	}
+	if got, _ := os.ReadFile(dec); !bytes.Equal(got, plain) {
+		t.Fatal("openssl output differs")
+	}
+}
+
+func TestFirewallHost(t *testing.T) {
+	for xml, want := range map[string]string{
+		"<opnsense><system><hostname>fw1</hostname><domain>example.lan</domain></system></opnsense>": "fw1.example.lan",
+		"<opnsense><system><hostname>fw\"/../x</hostname></system></opnsense>":                       "fw..x",
+		"<opnsense/>": "opnsense",
+	} {
+		if got := firewallHost([]byte(xml)); got != want {
+			t.Errorf("%s: %q, want %q", xml, got, want)
+		}
+	}
 }
 
 func TestDecodeFirewallStatus(t *testing.T) {
@@ -257,6 +446,7 @@ func TestFirewallConfigPostgres(t *testing.T) {
 		}
 	}
 	base := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	keys := firewallTestKeys(t, 9)
 	store := func(agentPK int64, xml string, at time.Time) (int64, bool) {
 		t.Helper()
 		reply, _ := firewallTestConfig(xml)
@@ -264,7 +454,7 @@ func TestFirewallConfigPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, created, err := storeFirewallConfig(tx, agentPK, capture, "schedule", at)
+		id, created, err := storeFirewallConfig(tx, keys, agentPK, capture, "schedule", at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +488,18 @@ func TestFirewallConfigPostgres(t *testing.T) {
 		t.Fatal("reverted config is not the newest")
 	}
 
-	s := &Server{DB: tx}
+	// Stored bytes are ciphertext, neither gzip nor XML.
+	var stored struct {
+		KeyID      string
+		WrappedKey []byte
+		Data       []byte
+	}
+	tx.Raw("SELECT key_id, wrapped_key, data FROM qdt_firewall_config WHERE id=?", again).Scan(&stored)
+	if stored.KeyID != keys.ActiveID() || len(stored.WrappedKey) == 0 || bytes.HasPrefix(stored.Data, []byte{0x1f, 0x8b}) || bytes.Contains(stored.Data, []byte("<rev>")) {
+		t.Fatal("stored config is not encrypted")
+	}
+
+	s := &Server{DB: tx, CredentialKeys: keys}
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
 		user := accounts.User{ID: 1, Username: "admin", IsSuperuser: c.Get("X-Admin") != ""}
@@ -308,6 +509,10 @@ func TestFirewallConfigPostgres(t *testing.T) {
 	app.Get("/agents/:agent_id/firewall/configs/", s.firewallConfigs)
 	app.Get("/agents/:agent_id/firewall/configs/:id/", s.firewallConfig)
 	app.Get("/agents/:agent_id/firewall/configs/:id/diff/", s.firewallDiff)
+	app.Post("/agents/:agent_id/firewall/configs/:id/export/", s.firewallExport)
+	noKey := &Server{DB: tx}
+	app.Post("/nokey/:agent_id/capture/", noKey.firewallCapture)
+	app.Get("/nokey/:agent_id/configs/:id/", noKey.firewallConfig)
 	get := func(path string, admin bool, status int) string {
 		t.Helper()
 		req := httptest.NewRequest("GET", path, nil)
@@ -352,10 +557,64 @@ func TestFirewallConfigPostgres(t *testing.T) {
 		t.Fatalf("default diff (against previous):\n%s", diff)
 	}
 	get(fmt.Sprintf("%s%d/diff/?against=%d", prefix, again, foreign), true, 404)
+	// Encrypted export in OPNsense's own format.
+	export := func(path, body string, admin bool, status int) ([]byte, string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if admin {
+			req.Header.Set("X-Admin", "1")
+		}
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(res.Body)
+		if res.StatusCode != status {
+			t.Fatalf("POST %s: %d, want %d: %s", path, res.StatusCode, status, out)
+		}
+		if status == 200 && res.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("POST %s: cacheable", path)
+		}
+		return out, res.Header.Get("Content-Disposition")
+	}
+	exportPath := fmt.Sprintf("%s%d/export/", prefix, again)
+	export(exportPath, `{"password":"long enough password"}`, false, 403)
+	export(exportPath, `{"password":"short"}`, true, 400)
+	export(exportPath, `{"password":"long enough\npassword"}`, true, 400)
+	export(fmt.Sprintf("%s%d/export/", prefix, foreign), `{"password":"long enough password"}`, true, 404)
+	file, disposition := export(exportPath, `{"password":"long enough password"}`, true, 200)
+	if got := opnsenseDecrypt(t, file, "long enough password"); string(got) != "<opnsense>\n<rev>10</rev>\n</opnsense>\n" {
+		t.Fatalf("export: %q", got)
+	}
+	if !strings.HasPrefix(disposition, `attachment; filename="config-opnsense-`) || !strings.HasSuffix(disposition, `.xml"`) {
+		t.Fatalf("Content-Disposition %q", disposition)
+	}
 	var audits int64
 	tx.Raw("SELECT count(*) FROM logs_auditlog WHERE action='view' AND agent_id=? AND username='admin'", fw).Scan(&audits)
-	if audits != 2 {
-		t.Fatalf("%d audit entries, want 2", audits)
+	if audits != 3 {
+		t.Fatalf("%d audit entries, want 3", audits)
+	}
+
+	// Without a keyring capture refuses before asking the agent, reads answer 503.
+	req := httptest.NewRequest("POST", "/nokey/"+fw+"/capture/", nil)
+	req.Header.Set("X-Admin", "1")
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := io.ReadAll(res.Body); res.StatusCode != 503 || !strings.Contains(string(msg), "nicht unverschlüsselt") {
+		t.Fatalf("capture without keyring: %d %s", res.StatusCode, msg)
+	}
+	req = httptest.NewRequest("GET", fmt.Sprintf("/nokey/%s/configs/%d/", fw, again), nil)
+	req.Header.Set("X-Admin", "1")
+	if res, err = app.Test(req); err != nil || res.StatusCode != 503 {
+		t.Fatalf("read without keyring: %v %v", res.StatusCode, err)
+	}
+	// A tampered row is a generic 500 that leaks nothing.
+	tx.Exec("UPDATE qdt_firewall_config SET data = overlay(data placing '\\x00'::bytea from 40 for 1) WHERE id=?", again)
+	if body := get(fmt.Sprintf("%s%d/", prefix, again), true, 500); strings.Contains(body, "rev") || !strings.Contains(body, firewallUnreadable) {
+		t.Fatalf("tampered read: %s", body)
 	}
 
 	// The job only asks online FreeBSD agents; dry run touches nothing.

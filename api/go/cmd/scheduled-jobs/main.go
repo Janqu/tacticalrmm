@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/Janqu/qdt-rmm-go/internal/database"
 	"github.com/Janqu/qdt-rmm-go/internal/httpapi"
 	"github.com/Janqu/qdt-rmm-go/internal/jobs"
@@ -128,6 +129,10 @@ func run() error {
 		} else if *job == "firewall-config-backup" {
 			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
 				worker.NATS = natsClient(address)
+			}
+			// Configs are sealed with the attachment keyring; without it the job refuses.
+			if worker.CredentialKeys, err = attachcrypt.FromEnv(os.Getenv); err != nil {
+				return errors.New("QDT_ATTACHMENT_KEY: " + err.Error())
 			}
 			report, err = worker.FirewallConfigBackup(ctx, now, *dryRun)
 		} else if *job == "core-maintenance" {

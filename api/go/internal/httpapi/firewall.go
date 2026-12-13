@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +22,22 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Janqu/qdt-rmm-go/internal/agentbus"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // OPNsense firewalls (agent plat "freebsd"): live status, config.xml versions
 // and a small set of service/firmware actions. config.xml carries secrets, so
 // every config route is admin-only, audited and never cached or logged.
+// Stored versions are the agent's gzip stream sealed with the attachment
+// keyring (QDT_ATTACHMENT_KEY); without that key nothing is captured.
 
 const (
 	firewallConfigMax      = 10 << 20
@@ -40,6 +52,8 @@ const (
 	firewallInvalidReply   = "Invalid firewall reply from agent."
 	firewallListLimit      = 1000
 	firewallAgentErrorSize = 500
+	firewallNoKey          = "Verschlüsselung nicht eingerichtet (QDT_ATTACHMENT_KEY). Firewall-Konfigurationen werden nicht unverschlüsselt gespeichert."
+	firewallUnreadable     = "Stored firewall configuration cannot be read."
 )
 
 var (
@@ -55,6 +69,7 @@ func (s *Server) registerFirewall(app *fiber.App) {
 	app.Post("/agents/:agent_id/firewall/configs/capture/", s.authenticate, s.firewallCapture)
 	app.Get("/agents/:agent_id/firewall/configs/:id/", s.authenticate, s.firewallConfig)
 	app.Get("/agents/:agent_id/firewall/configs/:id/diff/", s.authenticate, s.firewallDiff)
+	app.Post("/agents/:agent_id/firewall/configs/:id/export/", s.authenticate, s.firewallExport)
 	app.Post("/agents/:agent_id/firewall/actions/", s.authenticate, s.firewallAction)
 }
 
@@ -267,9 +282,26 @@ func firewallGunzip(gz []byte) ([]byte, error) {
 
 // ---------------------------------------------------------------- storage
 
+// firewallConfigContext binds a sealed version to its agent and content hash.
+// (agent_id, sha256) is unique, so this names exactly one row; the row id is
+// not part of it because the upsert only learns the id after writing.
+func firewallConfigContext(agentPK int64, sum string) []byte {
+	return []byte("firewallconfig\x00" + strconv.FormatInt(agentPK, 10) + "\x00" + sum)
+}
+
+// firewallSilent keeps ciphertext and wrapped keys out of SQL error logs.
+func firewallSilent(db *gorm.DB) *gorm.DB {
+	return db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+}
+
 // storeFirewallConfig keeps one row per (agent, hash): a config that returns
 // to an earlier state moves that row to the top instead of duplicating it.
-func storeFirewallConfig(tx *gorm.DB, agentPK int64, c *firewallCaptureResult, by string, now time.Time) (int64, bool, error) {
+// The gzip stream is sealed first; there is no plaintext path.
+func storeFirewallConfig(tx *gorm.DB, keys *attachcrypt.Keyring, agentPK int64, c *firewallCaptureResult, by string, now time.Time) (int64, bool, error) {
+	keyID, wrapped, sealed, err := sealFirewallConfig(keys, agentPK, c)
+	if err != nil {
+		return 0, false, err
+	}
 	var modified *time.Time
 	if !c.Modified.IsZero() {
 		modified = &c.Modified
@@ -278,14 +310,23 @@ func storeFirewallConfig(tx *gorm.DB, agentPK int64, c *firewallCaptureResult, b
 		ID      int64
 		Created bool
 	}
-	if err := tx.Raw(`INSERT INTO qdt_firewall_config(agent_id, sha256, size, modified, captured_at, captured_by, data) VALUES (?,?,?,?,?,?,?)
+	if err := tx.Raw(`INSERT INTO qdt_firewall_config(agent_id, sha256, size, modified, captured_at, captured_by, key_id, wrapped_key, data) VALUES (?,?,?,?,?,?,?,?,?)
  ON CONFLICT (agent_id, sha256) DO UPDATE SET captured_at=excluded.captured_at, captured_by=excluded.captured_by, modified=excluded.modified
- RETURNING id, (xmax = 0) AS created`, agentPK, c.SHA256, c.Size, modified, now, by, c.gz).Scan(&row).Error; err != nil {
+ RETURNING id, (xmax = 0) AS created`, agentPK, c.SHA256, c.Size, modified, now, by, keyID, wrapped, sealed).Scan(&row).Error; err != nil {
 		return 0, false, err
 	}
-	err := tx.Exec(`DELETE FROM qdt_firewall_config WHERE agent_id=? AND id NOT IN
+	err = tx.Exec(`DELETE FROM qdt_firewall_config WHERE agent_id=? AND id NOT IN
  (SELECT id FROM qdt_firewall_config WHERE agent_id=? ORDER BY captured_at DESC, id DESC LIMIT ?)`, agentPK, agentPK, firewallConfigKeep).Error
 	return row.ID, row.Created, err
+}
+
+func sealFirewallConfig(keys *attachcrypt.Keyring, agentPK int64, c *firewallCaptureResult) (string, []byte, []byte, error) {
+	if keys == nil {
+		return "", nil, nil, errors.New(firewallNoKey)
+	}
+	var sealed bytes.Buffer
+	keyID, wrapped, err := keys.Seal(&sealed, bytes.NewReader(c.gz), firewallConfigContext(agentPK, c.SHA256))
+	return keyID, wrapped, sealed.Bytes(), err
 }
 
 func newestFirewallSHA(db *gorm.DB, agentPK int64) (string, error) {
@@ -298,7 +339,10 @@ func newestFirewallSHA(db *gorm.DB, agentPK int64) (string, error) {
 // ponytail: agents are asked one after another; parallelise once there are
 // more firewalls than fit into the job's 10 minutes.
 func (s *Server) FirewallConfigBackup(ctx context.Context, now time.Time, dryRun bool) (map[string]any, error) {
-	db := s.DB.WithContext(ctx)
+	if !dryRun && s.CredentialKeys == nil {
+		return nil, errors.New(firewallNoKey)
+	}
+	db := firewallSilent(s.DB.WithContext(ctx))
 	var agents []struct {
 		ID      int64
 		AgentID string
@@ -332,7 +376,7 @@ func (s *Server) FirewallConfigBackup(ctx context.Context, now time.Time, dryRun
 			unchanged++
 		default:
 			err = db.Transaction(func(tx *gorm.DB) error {
-				_, _, err := storeFirewallConfig(tx, a.ID, capture, "schedule", now)
+				_, _, err := storeFirewallConfig(tx, s.CredentialKeys, a.ID, capture, "schedule", now)
 				return err
 			})
 			if err != nil {
@@ -394,7 +438,9 @@ type firewallConfigMeta struct {
 	Modified   *time.Time `json:"modified"`
 	CapturedAt time.Time  `json:"captured_at"`
 	CapturedBy string     `json:"captured_by"`
-	Data       []byte     `json:"-"` // gzip, only loaded for one version
+	KeyID      string     `json:"-"`
+	WrappedKey []byte     `json:"-"`
+	Data       []byte     `json:"-"` // sealed gzip, only loaded for one version
 }
 
 const firewallMetaColumns = "id, sha256, size, modified, captured_at, captured_by"
@@ -419,21 +465,49 @@ func firewallConfigID(raw string) (int64, error) {
 	return id, nil
 }
 
-// loadFirewallConfig returns the metadata and decompressed XML of one version.
+// loadFirewallConfig returns the metadata and decrypted, decompressed XML of
+// one version. A wrong key, tampering or a hash mismatch is a generic 500;
+// the log names the row, never its content.
 func (s *Server) loadFirewallConfig(db *gorm.DB, pk, id int64) (firewallConfigMeta, []byte, error) {
 	var row firewallConfigMeta
-	res := db.Raw("SELECT "+firewallMetaColumns+", data FROM qdt_firewall_config WHERE id=? AND agent_id=?", id, pk).Scan(&row)
+	res := db.Raw("SELECT "+firewallMetaColumns+", key_id, wrapped_key, data FROM qdt_firewall_config WHERE id=? AND agent_id=?", id, pk).Scan(&row)
 	if res.Error != nil {
 		return row, nil, res.Error
 	}
 	if res.RowsAffected == 0 {
 		return row, nil, fiber.NewError(404, "Not found.")
 	}
-	plain, err := firewallGunzip(row.Data)
+	if s.CredentialKeys == nil {
+		return row, nil, fiber.NewError(503, firewallNoKey)
+	}
+	plain, err := openFirewallConfig(s.CredentialKeys, pk, row)
 	if err != nil {
-		return row, nil, errors.New("stored firewall config is corrupt")
+		if s.Logger != nil {
+			s.Logger.Error("firewall config unreadable", "agent_pk", pk, "config_id", row.ID, "key_id", row.KeyID, "reason", err.Error())
+		}
+		return row, nil, fiber.NewError(500, firewallUnreadable)
 	}
 	return row, plain, nil
+}
+
+// openFirewallConfig decrypts, decompresses and checks size and sha256.
+func openFirewallConfig(keys *attachcrypt.Keyring, pk int64, row firewallConfigMeta) ([]byte, error) {
+	reader, err := keys.Open(bytes.NewReader(row.Data), row.KeyID, row.WrappedKey, firewallConfigContext(pk, row.SHA256))
+	if err != nil {
+		return nil, err
+	}
+	gz, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := firewallGunzip(gz)
+	if err != nil {
+		return nil, errors.New("gzip stream invalid")
+	}
+	if sum := sha256.Sum256(plain); hex.EncodeToString(sum[:]) != row.SHA256 || len(plain) != row.Size {
+		return nil, errors.New("sha256 or size mismatch")
+	}
+	return plain, nil
 }
 
 func (s *Server) firewallConfig(c fiber.Ctx) error {
@@ -445,7 +519,7 @@ func (s *Server) firewallConfig(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	db := s.DB.WithContext(c.Context())
+	db := s.attachmentDB(c)
 	meta, plain, err := s.loadFirewallConfig(db, pk, id)
 	if err != nil {
 		return err
@@ -466,7 +540,7 @@ func (s *Server) firewallDiff(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	db := s.DB.WithContext(c.Context())
+	db := s.attachmentDB(c)
 	newMeta, newXML, err := s.loadFirewallConfig(db, pk, id)
 	if err != nil {
 		return err
@@ -505,10 +579,13 @@ func (s *Server) firewallCapture(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if s.CredentialKeys == nil {
+		return fiber.NewError(503, firewallNoKey)
+	}
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
 	}
-	db := s.DB.WithContext(c.Context())
+	db := s.attachmentDB(c)
 	known, err := newestFirewallSHA(db, pk)
 	if err != nil {
 		return err
@@ -529,7 +606,7 @@ func (s *Server) firewallCapture(c fiber.Ctx) error {
 			return tx.Raw("SELECT id FROM qdt_firewall_config WHERE agent_id=? AND sha256=?", pk, known).Scan(&id).Error
 		}
 		var err error
-		if id, created, err = storeFirewallConfig(tx, pk, capture, user, time.Now().UTC()); err != nil {
+		if id, created, err = storeFirewallConfig(tx, s.CredentialKeys, pk, capture, user, time.Now().UTC()); err != nil {
 			return err
 		}
 		return audit.Write(tx, audit.Entry{Username: user, AgentID: &agent, ObjectType: "agent", Action: "execution",
@@ -539,6 +616,105 @@ func (s *Server) firewallCapture(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(fiber.Map{"id": id, "sha256": capture.SHA256, "changed": !capture.Unchanged, "created": created})
+}
+
+// firewallExport returns one version encrypted exactly like OPNsense's own
+// "Encrypt this configuration file" download, restorable on the firewall
+// with the given password.
+func (s *Server) firewallExport(c fiber.Ctx) error {
+	agent, pk, err := s.firewallConfigAgent(c)
+	if err != nil {
+		return err
+	}
+	id, err := firewallConfigID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if json.Unmarshal(c.Body(), &in) != nil {
+		return fiber.NewError(400, "Invalid request.")
+	}
+	// openssl -pass file: reads only the first line, so line breaks would silently cut the password.
+	if n := utf8.RuneCountInString(in.Password); n < 12 || n > 1024 || !utf8.ValidString(in.Password) || strings.ContainsAny(in.Password, "\r\n\x00") {
+		return fiber.NewError(400, "Password must be 12 to 1024 characters without line breaks.")
+	}
+	db := s.attachmentDB(c)
+	meta, plain, err := s.loadFirewallConfig(db, pk, id)
+	if err != nil {
+		return err
+	}
+	out, err := opnsenseEncrypt(plain, in.Password)
+	if err != nil {
+		return err
+	}
+	if err := audit.Write(db, audit.Entry{Username: principal(c).User.Username, AgentID: &agent, ObjectType: "agent", Action: "view",
+		Message: fmt.Sprintf("Firewall configuration %d (%s) exported encrypted", meta.ID, meta.SHA256)}); err != nil {
+		return err
+	}
+	c.Set(fiber.HeaderContentType, "application/octet-stream")
+	c.Set(fiber.HeaderContentDisposition, fmt.Sprintf(`attachment; filename="config-%s-%s.xml"`, firewallHost(plain), meta.CapturedAt.UTC().Format("20060102150405")))
+	return c.Send(out)
+}
+
+// firewallHost is hostname.domain from config.xml, like OPNsense names its
+// downloads, restricted to filename-safe characters.
+func firewallHost(plain []byte) string {
+	var cfg struct {
+		Hostname string `xml:"system>hostname"`
+		Domain   string `xml:"system>domain"`
+	}
+	_ = xml.Unmarshal(plain, &cfg)
+	host := strings.Trim(cfg.Hostname+"."+cfg.Domain, ".")
+	host = strings.Map(func(r rune) rune {
+		if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '-') {
+			return r
+		}
+		return -1
+	}, host)
+	if host == "" || len(host) > 200 {
+		return "opnsense"
+	}
+	return host
+}
+
+// opnsenseEncrypt mirrors OPNsense\Backup\Base::encrypt (opnsense/core,
+// src/opnsense/mvc/app/library/OPNsense/Backup/Base.php): `openssl enc -e
+// -aes-256-cbc -md sha512 -pbkdf2 -iter 100000`, i.e. "Salted__", an 8-byte
+// salt and AES-256-CBC with PKCS#7 padding, key and IV from
+// PBKDF2-HMAC-SHA512 (48 bytes), base64 in 76-character lines between the
+// BEGIN/END config.xml markers. Base::decrypt skips the Version header.
+func opnsenseEncrypt(plain []byte, password string) ([]byte, error) {
+	const iter = 100000
+	salt := make([]byte, 8)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	dk, err := pbkdf2.Key(sha512.New, password, salt, iter, 48)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(dk[:32])
+	if err != nil {
+		return nil, err
+	}
+	pad := aes.BlockSize - len(plain)%aes.BlockSize
+	raw := make([]byte, 16, 16+len(plain)+pad)
+	copy(raw, "Salted__")
+	copy(raw[8:], salt)
+	raw = append(append(raw, plain...), bytes.Repeat([]byte{byte(pad)}, pad)...)
+	cipher.NewCBCEncrypter(block, dk[32:]).CryptBlocks(raw[16:], raw[16:])
+	b64 := base64.StdEncoding.EncodeToString(raw)
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "---- BEGIN config.xml ----\nVersion: QDT RMM\nCipher: AES-256-CBC\nPBKDF2: %d\nHash: SHA512\n\n", iter)
+	for len(b64) > 0 { // PHP chunk_split(..., 76, "\n")
+		n := min(76, len(b64))
+		out.WriteString(b64[:n] + "\n")
+		b64 = b64[n:]
+	}
+	out.WriteString("---- END config.xml ----\n")
+	return out.Bytes(), nil
 }
 
 func (s *Server) firewallAction(c fiber.Ctx) error {

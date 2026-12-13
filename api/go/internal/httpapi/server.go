@@ -59,7 +59,7 @@ type Server struct {
 	ServiceDesk                ServiceDeskConfig
 	Scanner                    *avscan.Scanner      // nil: attachments stay unscanned
 	Attachments                *AttachmentStore     // nil: ticket attachments stay in PostgreSQL
-	CredentialKeys             *attachcrypt.Keyring // nil: device credential endpoints answer 503
+	CredentialKeys             *attachcrypt.Keyring // nil: device credential and firewall config endpoints answer 503
 	passwordExchange           *servicePasswordExchange
 	microsoftSetup             *serviceMicrosoftSetup
 	RootUser                   string
