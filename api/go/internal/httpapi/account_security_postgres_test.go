@@ -151,6 +151,7 @@ func securityServer(db *gorm.DB) *Server {
 
 func TestAccountSecuritySetupPostgres(t *testing.T) {
 	db := accountSecurityDB(t)
+	testSecretKeys(t) // the TOTP key is sealed on setup (migration 151)
 	s := securityServer(db)
 	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
 	app.Post("/v2/checkcreds/", s.login)
@@ -534,7 +535,7 @@ func TestTOTPReplayRejectedPostgres(t *testing.T) {
 	}
 	login(securityCodeAt(securityTOTP, -2), 400) // outside the window
 	login(securityCodeAt(securityTOTP, 0), 200)
-	login(securityCodeAt(securityTOTP, 0), 400) // replay
+	login(securityCodeAt(securityTOTP, 0), 400)  // replay
 	login(securityCodeAt(securityTOTP, -1), 400) // older step than the last one
 	login(securityCodeAt(securityTOTP, 1), 200)
 }

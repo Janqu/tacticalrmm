@@ -102,9 +102,17 @@ func TestMCPPhoneApprovalPostgres(t *testing.T) {
 	if got := tool(oauth, `{"site_id":7}`); !strings.Contains(got, "Pair your phone") {
 		t.Fatal(got)
 	}
+	// Every TOTP code works once (migration 152); the test reuses the current step.
+	freshTOTP := func() string {
+		t.Helper()
+		if err := db.Exec("UPDATE accounts_user SET totp_last_counter = NULL").Error; err != nil {
+			t.Fatal(err)
+		}
+		return securityCode(securityTOTP)
+	}
 	pair := func() *http.Cookie {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"current_password": securityPassword, "twofactor": securityCode(securityTOTP)})
+		body, _ := json.Marshal(map[string]string{"current_password": securityPassword, "twofactor": freshTOTP()})
 		_, cookies := call("POST", phonePath+"pair/", string(body), session, origin, nil, 204)
 		if len(cookies) != 1 || cookies[0].Name != mcpPhoneCookie || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteStrictMode || cookies[0].Domain != "" {
 			t.Fatal("phone pairing did not issue a host-only secure cookie")
@@ -242,7 +250,7 @@ func TestMCPPhoneApprovalPostgres(t *testing.T) {
 				t.Fatalf("pair challenge: %s, %v", res, err)
 			}
 			pairRequest = map[string]string{
-				"current_password": securityPassword, "twofactor": securityCode(securityTOTP), "public_key": publicKey,
+				"current_password": securityPassword, "twofactor": freshTOTP(), "public_key": publicKey,
 				"nonce": reply.Nonce, "signature": testMCPPhoneSign(t, privateKey, "pair", publicKey, reply.Nonce, true),
 			}
 		}
@@ -253,10 +261,10 @@ func TestMCPPhoneApprovalPostgres(t *testing.T) {
 		}
 		challenge()
 		tryPair(pairRequest, 403)
-		pairRequest["enrollment_code"] = activation
+		pairRequest["enrollment_code"], pairRequest["twofactor"] = activation, freshTOTP()
 		signedPhone := tryPair(pairRequest, 204)[0]
 		tryPair(pairRequest, 403)
-		tryPair(map[string]string{"current_password": securityPassword, "twofactor": securityCode(securityTOTP)}, 403)
+		tryPair(map[string]string{"current_password": securityPassword, "twofactor": freshTOTP()}, 403)
 		_, otherKey := testMCPPhoneKey(t)
 		foreign, _ := json.Marshal(map[string]string{"public_key": otherKey})
 		call("POST", phonePath+"pair/challenge/", string(foreign), session, origin, nil, 403)

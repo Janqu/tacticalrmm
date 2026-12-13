@@ -220,6 +220,12 @@ func newBulkFixture(t *testing.T) bulkFixture {
 	f.exec(`ALTER TABLE core_coresettings ADD COLUMN mesh_site text, ADD COLUMN mesh_username text, ADD COLUMN mesh_token text, ADD COLUMN agent_debug_level text`)
 	f.exec(`UPDATE core_coresettings SET mesh_site='https://mesh.example.test:8443',mesh_username='meshadmin',mesh_token='never-log-this-key',agent_debug_level='info'`)
 	f.exec(`CREATE TABLE core_codesigntoken (id bigint PRIMARY KEY, token text)`)
+	// Bulk command and script runs check the remote-consent policy (release M2).
+	consent, err := os.ReadFile("../../migrations/093_remote_consent.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(string(consent))
 	roleID := int64(7)
 	for _, row := range []any{
 		&accounts.Role{ID: roleID, CanRunBulk: true, CanEditAgent: true, CanRecoverAgents: true, CanUseMesh: true},
@@ -240,7 +246,9 @@ func newBulkFixture(t *testing.T) bulkFixture {
 func TestBulkMaintenancePostgres(t *testing.T) {
 	f := newBulkFixture(t)
 	path := "/agents/maintenance/bulk/"
-	if got := f.call("POST", path, `{"type":"Client","id":1,"action":true}`, 200); got != `"Maintenance mode has been enabled on 2 agents"` {
+	// The role is limited to site 11: it may not act on the whole client (auth-fixes H1).
+	f.call("POST", path, `{"type":"Client","id":1,"action":true}`, 403)
+	if got := f.call("POST", path, `{"type":"Site","id":11,"action":true}`, 200); got != `"Maintenance mode has been enabled on 2 agents"` {
 		t.Fatal(got)
 	}
 	if f.count("agents_agent", "maintenance_mode") != 2 || f.count("agents_agent", "id=22 AND maintenance_mode") != 0 {
@@ -282,7 +290,9 @@ func TestBulkActionsPostgres(t *testing.T) {
 	f := newBulkFixture(t)
 	path := "/agents/actions/bulk/"
 	// No messaging configured: rejected before audit/history.
-	f.call("POST", path, `{"target":"client","client":1,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":30,"run_as_user":false}`, 501)
+	// The role is limited to site 11: whole-client targets are refused (auth-fixes H1).
+	f.call("POST", path, `{"target":"client","client":1,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":30,"run_as_user":false}`, 403)
+	f.call("POST", path, `{"target":"site","site":11,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":30,"run_as_user":false}`, 501)
 	url, received := bulkPeer(t)
 	f.s.NATS = &agentbus.Client{URL: url}
 
@@ -293,12 +303,12 @@ func TestBulkActionsPostgres(t *testing.T) {
 	if got := f.call("POST", path, `{"target":"agents","agents":["`+bulkHidden+`"],"monType":"all","osType":"all","mode":"command"}`, 400); got != `"No agents were found meeting the selected criteria"` {
 		t.Fatal(got)
 	}
-	f.call("POST", path, `{"target":"client","client":1,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":"30","run_as_user":false}`, 400)
+	f.call("POST", path, `{"target":"site","site":11,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"cmd","timeout":"30","run_as_user":false}`, 400)
 	if f.count("logs_auditlog", "true") != 0 || f.count("agents_agenthistory", "true") != 0 {
 		t.Fatal("rejected request left side effects")
 	}
 
-	got := f.call("POST", path, `{"target":"client","client":1,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"custom","custom_shell":"/bin/zsh","timeout":30,"run_as_user":true}`, 200)
+	got := f.call("POST", path, `{"target":"site","site":11,"monType":"all","osType":"all","mode":"command","cmd":"whoami","shell":"custom","custom_shell":"/bin/zsh","timeout":30,"run_as_user":true}`, 200)
 	if got != `"Command will now be run on 2 agents. Check the History tab on the agent to view the results."` {
 		t.Fatal(got)
 	}
@@ -316,7 +326,7 @@ func TestBulkActionsPostgres(t *testing.T) {
 	if err := f.tx.Last(&entry).Error; err != nil {
 		t.Fatal(err)
 	}
-	if entry.Action != "bulk_action" || entry.ObjectType != "bulk" || entry.Message != "bulk-test executed bulk command on all agents within client: Acme" {
+	if entry.Action != "bulk_action" || entry.ObjectType != "bulk" || entry.Message != "bulk-test executed bulk command on all agents within site: Acme - Site 11" {
 		t.Fatalf("audit %+v", entry)
 	}
 

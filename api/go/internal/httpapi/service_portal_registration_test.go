@@ -79,6 +79,8 @@ func TestServicePortalRegistrationValidation(t *testing.T) {
 }
 
 func testServicePortalRegistrationPostgres(t *testing.T, db *gorm.DB) {
+	// The calls below stand in for nginx and vary X-Forwarded-For per request.
+	trustTestPeer(t)
 	t.Helper()
 	mail := make(chan string, 50)
 	graph := &servicemail.Graph{Config: servicemail.Config{Mailbox: "support@example.test", TenantID: "tenant", ClientID: "mail-app", ClientSecret: "mail-secret"}, Client: &http.Client{Transport: serviceTestTransport(func(r *http.Request) (*http.Response, error) {

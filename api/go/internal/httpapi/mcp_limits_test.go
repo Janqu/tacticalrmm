@@ -57,6 +57,7 @@ func TestMCPRedisLimitsAcrossWorkers(t *testing.T) {
 	if addr == "" {
 		t.Skip("set QDT_SECURITY_TEST_REDIS to a disposable local Redis address")
 	}
+	trustTestPeer(t)
 	issuer := "https://" + mcpOAuthHash(mcpOAuthRandom())[:16] + ".example"
 	t.Setenv("QDT_MCP_PUBLIC_URL", issuer)
 	var servers [2]*Server

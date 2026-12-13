@@ -56,6 +56,16 @@ func TestAgentRowLockScopePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Enrollment stores agent tokens by hash (migration 150, on the 070 trigger function).
+	for _, file := range []string{"070_service_device_sessions.sql", "150_agent_token_hashes.sql"} {
+		sql, err := os.ReadFile("../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.Exec(string(sql)).Error; err != nil {
+			t.Fatal(file, err)
+		}
+	}
 	t.Cleanup(func() {
 		if err := admin.Exec("DROP SCHEMA " + schema + " CASCADE").Error; err != nil {
 			t.Errorf("drop test schema: %v", err)

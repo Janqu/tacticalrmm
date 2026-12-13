@@ -32,6 +32,12 @@ func testServiceDevicePortal(t *testing.T, db *gorm.DB, personal, otherCustomer 
 	}
 	exec(string(migration))
 	exec(string(migration))
+	// Agent tokens are looked up by hash (migration 150, needs the 070 trigger function).
+	tokenHashes, err := os.ReadFile("../../migrations/150_agent_token_hashes.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(tokenHashes))
 	agentIDs := []int64{}
 	for i := 1; i <= 2; i++ {
 		var row struct{ ID int64 }
