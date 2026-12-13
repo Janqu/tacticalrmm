@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,8 +175,14 @@ func TestRustDeskReportsPostgres(t *testing.T) {
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
+	// Reported IDs count only when the inventory lists them under the agent's hostname.
+	var inventoryMu sync.Mutex
+	inventory := []map[string]any{{"id": "111222333", "hostname": "WIN-HOST"}}
+	setInventory := func(devices ...map[string]any) { inventoryMu.Lock(); inventory = devices; inventoryMu.Unlock() }
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"devices": []map[string]any{{"id": "111222333", "hostname": "WIN-HOST"}}})
+		inventoryMu.Lock()
+		defer inventoryMu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"devices": inventory})
 	}))
 	defer srv.Close()
 	previous := rustDeskHTTPClient
@@ -202,6 +209,7 @@ func TestRustDeskReportsPostgres(t *testing.T) {
 		t.Fatal("hostname match missing")
 	}
 	f.exec(`UPDATE agents_agent SET version='2.11.1-qdt21', last_seen=?`, now)
+	setInventory(map[string]any{"id": "123456789", "hostname": "WIN-HOST"}, map[string]any{"id": "987654321", "hostname": "lin-host"}, map[string]any{"id": "555666777", "hostname": "hidden-host"})
 	run(now, true, 0, nil, nil)
 	run(now, false, 3, 2, 1)
 	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id='123456789' AND match_source='agent'", writeVisible) != 1 || f.count("qdt_rustdesk_device", "agent_id=? AND status->>'attempted_at' IS NOT NULL", writeHidden) != 1 {
@@ -239,14 +247,14 @@ func TestRustDeskReportsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.s.collectRustDeskReports(context.Background(), settings, now, stats)
+	f.s.collectRustDeskReports(context.Background(), settings, nil, now, stats)
 	if stats["reports_requested"] != rustDeskReportLimit || stats["reports_failed"] != rustDeskReportLimit || f.count("qdt_rustdesk_device", "agent_id LIKE 'dead-%'") != 0 {
 		t.Fatalf("broker failure charged to agents: %#v", stats)
 	}
 	f.exec(`INSERT INTO qdt_rustdesk_device(agent_id,status) SELECT agent_id, jsonb_build_object('attempted_at',?::text) FROM agents_agent WHERE agent_id LIKE 'dead-%'`, now.Format(time.RFC3339))
 	f.s.NATS.URL = broker
 	asked.Store(0)
-	f.s.collectRustDeskReports(context.Background(), settings, now, stats)
+	f.s.collectRustDeskReports(context.Background(), settings, nil, now, stats)
 	if asked.Load() != 3 {
 		t.Fatalf("%d %#v", asked.Load(), stats)
 	}

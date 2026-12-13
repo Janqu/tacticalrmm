@@ -234,22 +234,45 @@ func parseRustDeskHealth(reply any) (rustDeskHealth, error) {
 	return status, nil
 }
 
+// errRustDeskIDRejected: the status was stored, the reported ID was not linked.
+var errRustDeskIDRejected = errors.New("reported RustDesk ID rejected")
+
 // storeRustDeskStatus keeps the known ID unless the agent reports a new one or
-// that RustDesk is not installed. A hostname guess yields to a reported ID.
-func (s *Server) storeRustDeskStatus(ctx context.Context, agentID string, status rustDeskHealth) error {
+// that RustDesk is not installed. A reported ID is the agent's own claim: it is
+// never taken from another agent (not even from a hostname guess) and, when the
+// RustDesk inventory is at hand (inventory != nil), it must be listed there under
+// the agent's hostname. A rejected ID is dropped from the stored status too, so
+// the sync cannot pick it up as "reported"; the result is errRustDeskIDRejected.
+func (s *Server) storeRustDeskStatus(ctx context.Context, agentID string, status rustDeskHealth, inventory map[string]rustDeskDevice) error {
 	absent := !status.Installed && !status.Busy && status.Error == "" && status.LastError == ""
 	if absent {
 		status.ID = ""
 	}
-	data, err := json.Marshal(status)
-	if err != nil {
-		return err
-	}
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	rejected, reason, holder := "", "", ""
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if status.ID != "" {
-			if err := tx.Exec("UPDATE qdt_rustdesk_device SET rustdesk_id=NULL,match_source=NULL WHERE rustdesk_id=? AND match_source='hostname' AND agent_id<>?", status.ID, agentID).Error; err != nil {
+			var hostname string
+			if err := tx.Raw("SELECT hostname FROM agents_agent WHERE agent_id=?", agentID).Scan(&hostname).Error; err != nil {
 				return err
 			}
+			var holders []string
+			if err := tx.Raw("SELECT agent_id FROM qdt_rustdesk_device WHERE rustdesk_id=? AND agent_id<>? FOR UPDATE", status.ID, agentID).Scan(&holders).Error; err != nil {
+				return err
+			}
+			device, listed := inventory[status.ID]
+			switch {
+			case len(holders) > 0:
+				reason, holder = "linked to another agent", holders[0]
+			case inventory != nil && (!listed || !strings.EqualFold(strings.TrimSpace(device.Hostname), strings.TrimSpace(hostname))):
+				reason = "not listed in the RustDesk inventory under the agent's hostname"
+			}
+			if reason != "" {
+				rejected, status.ID = status.ID, ""
+			}
+		}
+		data, err := json.Marshal(status)
+		if err != nil {
+			return err
 		}
 		return tx.Exec(`INSERT INTO qdt_rustdesk_device AS d (agent_id,rustdesk_id,status,match_source,checked_at)
  VALUES (@agent,NULLIF(@id,''),CAST(@status AS jsonb),CASE WHEN @id <> '' THEN 'agent' END,now())
@@ -257,6 +280,13 @@ func (s *Server) storeRustDeskStatus(ctx context.Context, agentID string, status
  match_source=CASE WHEN @absent THEN NULL ELSE COALESCE(excluded.match_source,d.match_source) END,status=excluded.status,checked_at=excluded.checked_at`,
 			map[string]any{"agent": agentID, "id": status.ID, "status": string(data), "absent": absent}).Error
 	})
+	if err != nil || rejected == "" {
+		return err
+	}
+	if s.Logger != nil {
+		s.Logger.Warn("Agent-reported RustDesk ID not linked", "agent_id", agentID, "rustdesk_id", rejected, "reason", reason, "linked_agent_id", holder)
+	}
+	return errRustDeskIDRejected
 }
 
 func (s *Server) rustDeskAgent(c fiber.Ctx) error {
@@ -335,7 +365,7 @@ func (s *Server) rustDeskAgent(c fiber.Ctx) error {
 		return fiber.NewError(502, "Ungültige RustDesk-Antwort vom Agent")
 	}
 	if !status.Busy {
-		if s.storeRustDeskStatus(c.Context(), id, status) != nil {
+		if s.storeRustDeskStatus(c.Context(), id, status, nil) != nil {
 			return fiber.NewError(409, "RustDesk-Gerätezuordnung konnte nicht gespeichert werden. Doppelte ID oder Datenbankfehler prüfen.")
 		}
 	}

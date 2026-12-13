@@ -152,6 +152,11 @@ func (s *Server) enrollAgent(c fiber.Ctx) error {
 				return err
 			}
 		}
+		if scope, ok := c.Locals("installerScope").(*installerScope); ok && scope.Nonce != "" {
+			if err := consumeInstallerToken(tx, scope.Nonce, scope.User); err != nil {
+				return err
+			}
+		}
 		now, actor := time.Now().UTC(), principal(c).User.Username
 		if err := tx.Raw(`INSERT INTO agents_agent
    (agent_id,hostname,site_id,monitoring_type,description,goarch,plat,version,last_seen,

@@ -177,3 +177,28 @@ done
 		})
 	}
 }
+
+// Hinter dem Reverse Proxy ist c.IP() für alle gleich; das Limit gilt je Client.
+func TestSetupResolveRateLimitPerClient(t *testing.T) {
+	app := fiber.New()
+	(&Server{}).registerAgentInstaller(app)
+	call := func(ip string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v3/setup/resolve/", strings.NewReader(`{"id":"x"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", ip)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("%s: status %d, want %d", ip, res.StatusCode, want)
+		}
+	}
+	for range 30 {
+		call("192.0.2.1", 400)
+	}
+	call("192.0.2.1", 429)
+	call("192.0.2.2", 400)
+}

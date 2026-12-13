@@ -272,3 +272,38 @@ func TestRemoteConsentUnreadableBlocksRustDesk(t *testing.T) {
 		f.exec("ROLLBACK TO SAVEPOINT unreadable")
 	}
 }
+
+// Der Dateibrowser erzwingt keine Einwilligung am Gerät: bei "ask" und bei
+// unlesbarer Einstellung ist jeder Weg gesperrt, nur Abbrechen bleibt möglich.
+func TestRemoteConsentBlocksFileBrowser(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	f.s.registerAgentFileBrowser(f.app)
+	base := "/agents/" + writeVisible + "/files/"
+	transfer := base + "upload/0f8fad5b-d9cb-469f-a165-70867728950e/"
+	calls := [][3]string{
+		{"GET", base + "?path=C:/", ""},
+		{"GET", base + "download/?path=C:/a.txt", ""},
+		{"POST", base + "upload/start/", `{"directory":"C:/","name":"a.txt","size":1}`},
+		{"PUT", transfer + "chunk/", "x"},
+		{"POST", transfer + "finish/", ""},
+		{"POST", base + "mkdir/", `{"directory":"C:/","name":"neu"}`},
+		{"PATCH", base + "entry/", `{"path":"C:/a.txt","new_name":"b.txt"}`},
+		{"DELETE", base + "entry/", `{"path":"C:/a.txt"}`},
+	}
+	// Ohne Pflicht greift die Sperre nicht (kein NATS: 501).
+	f.call("GET", base+"?path=C:/", "admin-key", "", 501)
+	f.exec(`INSERT INTO qdt_remote_consent(scope,scope_id,mode,updated_by) VALUES('client',1,'ask','test')`)
+	for _, call := range calls {
+		if body := f.call(call[0], call[1], "admin-key", call[2], 409); !strings.Contains(body, "Einwilligung") {
+			t.Fatal(call, body)
+		}
+	}
+	f.call("DELETE", transfer, "admin-key", "", 501)
+	f.exec(`UPDATE qdt_remote_consent SET mode='off'`)
+	f.exec(`ALTER TABLE qdt_remote_consent RENAME TO qdt_remote_consent_weg`)
+	for _, call := range calls {
+		f.exec("SAVEPOINT unreadable")
+		f.call(call[0], call[1], "admin-key", call[2], 500)
+		f.exec("ROLLBACK TO SAVEPOINT unreadable")
+	}
+}

@@ -24,7 +24,7 @@ const (
 )
 
 // Wege ohne nachweislich erzwungene Einwilligung; Clients blenden sie bei "ask" aus.
-var remoteConsentBlockedMethods = []string{"rustdesk", "vnc", "rdp", "screenshot"}
+var remoteConsentBlockedMethods = []string{"rustdesk", "vnc", "rdp", "screenshot", "files"}
 
 type remoteConsentValues struct {
 	Mode           *string `json:"mode"`

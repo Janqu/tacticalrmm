@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -221,14 +223,53 @@ func TestRustDeskAgentRoundTrip(t *testing.T) {
 		t.Fatal("ID kept after RustDesk was removed")
 	}
 
-	// Eine gemeldete ID verdrängt eine Hostname-Vermutung, aber nie eine gemeldete.
+	// Eine gemeldete ID verdrängt keine bestehende Zuordnung, auch keine Hostname-Vermutung.
 	f.exec(`UPDATE qdt_rustdesk_device SET rustdesk_id='123456789', match_source='hostname'`)
 	replies <- health
-	f.call("GET", "/agents/"+writeHidden+"/rustdesk/", "admin-key", "", 200)
+	f.call("GET", "/agents/"+writeHidden+"/rustdesk/", "admin-key", "", 409)
 	<-requests
-	replies <- health
-	f.call("POST", "/agents/"+writeVisible+"/rustdesk/", "admin-key", `{"action":"connect"}`, 409)
-	<-requests
+	if f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id='123456789' AND match_source='hostname'", writeVisible) != 1 ||
+		f.count("qdt_rustdesk_device", "agent_id=? AND rustdesk_id IS NULL AND COALESCE(status->>'id','')=''", writeHidden) != 1 {
+		t.Fatal("reported ID took over another agent's link")
+	}
+}
+
+// Ein Agent kann keine fremde RustDesk-ID übernehmen; mit Inventar zählt nur,
+// was dort unter seinem Hostnamen steht.
+func TestRustDeskReportedIDClaimsPostgres(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	ctx := context.Background()
+	report := func(agent, id string, inventory map[string]rustDeskDevice) error {
+		t.Helper()
+		return f.s.storeRustDeskStatus(ctx, agent, rustDeskHealth{Installed: true, Running: true, ID: id}, inventory)
+	}
+	linked := func(agent, id, source string) bool {
+		return f.count("qdt_rustdesk_device", "agent_id=? AND COALESCE(rustdesk_id,'')=? AND COALESCE(match_source,'')=?", agent, id, source) == 1
+	}
+	if err := report(writeVisible, "123456789", nil); err != nil || !linked(writeVisible, "123456789", "agent") {
+		t.Fatal("free ID not linked", err)
+	}
+	if err := report(writeHidden, "123456789", nil); !errors.Is(err, errRustDeskIDRejected) || !linked(writeVisible, "123456789", "agent") || !linked(writeHidden, "", "") ||
+		f.count("qdt_rustdesk_device", "agent_id=? AND status->>'id'=''", writeHidden) != 1 {
+		t.Fatal("agent link taken over", err)
+	}
+	f.exec(`UPDATE qdt_rustdesk_device SET match_source='hostname' WHERE agent_id=?`, writeVisible)
+	if err := report(writeHidden, "123456789", nil); !errors.Is(err, errRustDeskIDRejected) || !linked(writeVisible, "123456789", "hostname") {
+		t.Fatal("hostname link taken over", err)
+	}
+	inventory := map[string]rustDeskDevice{"222333444": {ID: "222333444", Hostname: "win-host"}, "333444555": {ID: "333444555", Hostname: " HIDDEN-HOST "}}
+	for _, id := range []string{"222333444", "999888777"} { // fremder Hostname, nicht gelistet
+		if err := report(writeHidden, id, inventory); !errors.Is(err, errRustDeskIDRejected) || !linked(writeHidden, "", "") {
+			t.Fatal("unverified ID linked", id, err)
+		}
+	}
+	if err := report(writeHidden, "333444555", inventory); err != nil || !linked(writeHidden, "333444555", "agent") {
+		t.Fatal("verified ID not linked", err)
+	}
+	// Abgelehnt: die vorhandene eigene Zuordnung bleibt.
+	if err := report(writeHidden, "999888777", inventory); !errors.Is(err, errRustDeskIDRejected) || !linked(writeHidden, "333444555", "agent") {
+		t.Fatal("own link lost", err)
+	}
 }
 
 func TestRustDeskHealthTrustBoundary(t *testing.T) {
