@@ -78,7 +78,7 @@ func TestMCPExecutionPermissions(t *testing.T) {
 	}{
 		{"run_command", true, false}, {"run_script", false, true}, {"run_script_code", false, true},
 		{"save_script", false, true}, {"discover_snmp_device", false, true}, {"scan_snmp_subnet", false, true},
-		{"create_backup_profile", false, true}, {"update_backup_profile", false, true}, {"start_backup", false, true},
+		{"create_backup_profile", false, true}, {"add_backup_plan_member", false, true}, {"remove_backup_plan_member", false, true}, {"update_backup_profile", false, true}, {"start_backup", false, true},
 		{"save_automation_policy", true, true}, {"save_automation_item", true, true}, {"save_alert_template", true, true},
 		{"run_automation_task", true, true}, {"run_checks", true, true}, {"update_inventory_asset", false, false},
 		{"create_flow", true, true}, {"publish_flow", true, true}, {"set_flow_enabled", true, true},

@@ -112,3 +112,23 @@ func TestMCPApprovalBindsFullArguments(t *testing.T) {
 		t.Fatal("approval ID depends on key order")
 	}
 }
+
+func TestMCPReviewMasksSecrets(t *testing.T) {
+	args := map[string]any{"run_id": "r1", "target_agent": "A2", "password": "Sehr-Geheim-1", "key_passphrase": "pp", "client_secret": "cs", "community": "public"}
+	review := mcpReviewArgs(args)
+	raw, _ := json.Marshal(review)
+	for _, secret := range []string{"Sehr-Geheim-1", "\"pp\"", "\"cs\"", "public"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("secret %s reached the phone review: %s", secret, raw)
+		}
+	}
+	if review["password"] != "[gesetzt]" || review["run_id"] != "r1" || review["target_agent"] != "A2" {
+		t.Fatalf("review: %s", raw)
+	}
+	other := map[string]any{"run_id": "r1", "target_agent": "A2", "password": "anders", "key_passphrase": "pp", "client_secret": "cs", "community": "public"}
+	a, _ := mcpApprovalID("grant", "copy_backup_key", args)
+	b, _ := mcpApprovalID("grant", "copy_backup_key", other)
+	if a == b {
+		t.Fatal("approval ID must bind the full password")
+	}
+}

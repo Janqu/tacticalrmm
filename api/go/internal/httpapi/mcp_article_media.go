@@ -48,7 +48,11 @@ func mcpReviewArgs(args map[string]any) map[string]any {
 	out := make(map[string]any, len(args))
 	for key, value := range args {
 		text, ok := value.(string)
-		if ok && (key == "data_base64" || key == "svg") {
+		if mcpSecretArg(key) {
+			// Kennwörter (z. B. copy_backup_key) gelangen weder in Redis noch aufs Telefon;
+			// die Freigabe-ID hasht weiter die vollständigen Argumente.
+			value = "[gesetzt]"
+		} else if ok && (key == "data_base64" || key == "svg") {
 			sum := sha256.Sum256([]byte(text))
 			summary := fmt.Sprintf("[%d characters, sha256 %x]", len(text), sum[:8])
 			if key == "svg" && len(text) > 4000 {
@@ -61,6 +65,16 @@ func mcpReviewArgs(args map[string]any) map[string]any {
 		out[key] = value
 	}
 	return out
+}
+
+func mcpSecretArg(key string) bool {
+	key = strings.ToLower(key)
+	for _, part := range []string{"password", "passphrase", "secret", "community"} {
+		if strings.Contains(key, part) {
+			return true
+		}
+	}
+	return false
 }
 
 var mcpMediaDetailPath = regexp.MustCompile(`^/service_desk/articles/[0-9]+/((videos|svgs)/.*)?$`)

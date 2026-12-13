@@ -138,7 +138,8 @@ func mcpExecutionAllowed(p *accounts.Principal, tool string) bool {
 	case "run_command":
 		return p.Can("can_mcp_run_commands")
 	case "run_script", "run_script_code", "take_screenshot", "save_script", "discover_snmp_device", "scan_snmp_subnet",
-		"create_backup_profile", "update_backup_profile", "start_backup", "save_backup_plan", "add_backup_plan_member", "apply_backup_plan":
+		"create_backup_profile", "update_backup_profile", "start_backup", "save_backup_plan", "add_backup_plan_member",
+		"remove_backup_plan_member", "apply_backup_plan":
 		return p.Can("can_mcp_run_scripts")
 	case "save_automation_policy", "save_automation_item", "save_alert_template", "run_automation_task", "run_checks",
 		"create_flow", "update_flow", "publish_flow", "set_flow_enabled", "delete_flow_draft", "run_flow",
