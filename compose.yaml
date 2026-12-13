@@ -230,6 +230,8 @@ services:
       NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
       NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
       NATS_AUTH_CONFIG: /app/nats-config/auth.conf
+      # Keyring for sealed database secrets (api/go/deploy/SECRETS_AT_REST.md); empty: secret writes are refused.
+      QDT_ATTACHMENT_KEY: ${QDT_ATTACHMENT_KEY:-}
       SERVICE_DESK_SETTINGS_DIR: /app/service-desk-settings
       AGENT_TELEMETRY: 'true'
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
@@ -304,6 +306,7 @@ services:
       NATS_TLS_CA_FILE: /app/nats-tls/ca.pem
       NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
       NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
+      QDT_ATTACHMENT_KEY: ${QDT_ATTACHMENT_KEY:-}
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
       QDT_MATRIX_DELIVERIES_ENABLED: ${QDT_MATRIX_DELIVERIES_ENABLED:-false}
       QDT_SMS_DELIVERIES_ENABLED: ${QDT_SMS_DELIVERIES_ENABLED:-false}
