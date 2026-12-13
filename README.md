@@ -72,9 +72,26 @@ compatibility. Generated installers use `-nomesh`; MeshCentral is retired (remov
 - `web`: QDT-branded frontend and reverse proxy, port8088 on loopback.
 - `api`: Go API, reachable by the browser under `/api/`, including WebSockets.
 - `db`: latest `postgres:18-alpine` image, dedicated named volume.
-- `redis`, `nats`: isolated internal services, no host ports.
+- `redis`, `nats`: isolated internal services, no host ports. Redis requires
+  `REDIS_PASSWORD` (`requirepass`); the API gets it inside `REDIS_URL` and
+  `DJANGO_CACHE_REDIS_URL`.
 - `bootstrap`: one-shot native Go initialization of a fresh SQL schema/account.
 - `jobs`: optional one-shot Go jobs, available only through the `jobs` profile.
+
+`db` and `redis` are attached only to the internal `backend` network. `api`,
+`jobs` and `bootstrap` join it; `web` (nginx) and `nats` do not, so the
+browser-facing proxy cannot reach PostgreSQL or Redis. The internal API URLs keep
+`sslmode=disable` because this traffic never leaves the host-local Docker bridge.
+
+Existing installations created before `REDIS_PASSWORD`: Compose refuses to start
+until it is set (running containers are untouched). Add it once, then recreate:
+
+```sh
+printf 'REDIS_PASSWORD=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose up -d --wait
+```
+
+Use hex (URL- and config-safe) values only. Redis data and the AOF volume are kept.
 
 PostgreSQL18 mounts its persistent volume at `/var/lib/postgresql`, per the
 [official image documentation](https://hub.docker.com/_/postgres).

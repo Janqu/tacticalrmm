@@ -23,7 +23,7 @@ func renderCompose(t *testing.T, extraEnv map[string]string, args ...string) str
 		t.Fatal("Docker CLI with Compose is required for this configuration test")
 	}
 	dotenv := filepath.Join(t.TempDir(), "synthetic.env")
-	keys := []string{"POSTGRES_ADMIN_PASSWORD", "POSTGRES_PASSWORD", "NATS_PASSWORD", "API_SECRET_KEY", "BOOTSTRAP_ADMIN_PASSWORD"}
+	keys := []string{"POSTGRES_ADMIN_PASSWORD", "POSTGRES_PASSWORD", "NATS_PASSWORD", "API_SECRET_KEY", "BOOTSTRAP_ADMIN_PASSWORD", "REDIS_PASSWORD"}
 	lines := make([]string, len(keys))
 	for i, key := range keys {
 		lines[i] = key + "=local-contract-only"
@@ -186,6 +186,42 @@ func TestComposeGuacdIsIsolatedAndOptIn(t *testing.T) {
 	apiEnv := object(t, api["environment"])
 	if apiEnv["QDT_REMOTE_PROXY_ENABLED"] != "false" || apiEnv["GUACD_ADDR"] != "guacd:4822" {
 		t.Fatalf("unsafe remote proxy defaults: %v", apiEnv)
+	}
+}
+
+func TestComposeBackendNetworkAndRedisAuth(t *testing.T) {
+	config := composeConfig(t, nil)
+	backend := object(t, object(t, config["networks"])["backend"])
+	if backend["internal"] != true {
+		t.Fatal("backend network is not internal")
+	}
+	services := object(t, config["services"])
+	for name, raw := range services {
+		networks := object(t, object(t, raw)["networks"])
+		_, onBackend := networks["backend"]
+		_, onDefault := networks["default"]
+		if onBackend != map[string]bool{"db": true, "redis": true, "bootstrap": true, "api": true, "jobs": true}[name] {
+			t.Fatalf("unexpected backend network membership for %s", name)
+		}
+		if (name == "db" || name == "redis") && len(networks) != 1 {
+			t.Fatalf("%s must only be reachable on the backend network: %v", name, networks)
+		}
+		if name == "web" && !onDefault {
+			t.Fatal("web lost the frontend network")
+		}
+	}
+	redis := object(t, services["redis"])
+	if object(t, redis["environment"])["REDISCLI_AUTH"] != "local-contract-only" || !strings.Contains(fmt.Sprint(redis["command"]), "requirepass $$REDISCLI_AUTH") {
+		t.Fatalf("redis does not require the configured password: %v", redis["command"])
+	}
+	if fmt.Sprint(object(t, redis["healthcheck"])["test"]) != "[CMD-SHELL redis-cli ping | grep -qx PONG]" {
+		t.Fatal("redis healthcheck does not authenticate")
+	}
+	apiEnv := object(t, object(t, services["api"])["environment"])
+	for key, database := range map[string]string{"REDIS_URL": "0", "DJANGO_CACHE_REDIS_URL": "10"} {
+		if apiEnv[key] != "redis://:local-contract-only@redis:6379/"+database {
+			t.Fatalf("%s does not carry the Redis password", key)
+		}
 	}
 }
 

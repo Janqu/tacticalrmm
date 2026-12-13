@@ -160,18 +160,30 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+    networks: [backend]
 
   redis:
     image: redis:7-alpine
-    command: [redis-server, --appendonly, 'yes']
+    environment:
+      # redis-cli (healthcheck) reads REDISCLI_AUTH. The password reaches
+      # redis-server via stdin, not argv, so host `ps` does not show it.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Add REDIS_PASSWORD=<openssl rand -hex 32> to .env, see README}
+    command:
+      - sh
+      - -c
+      - |
+        exec redis-server - --appendonly yes <<EOF
+        requirepass $$REDISCLI_AUTH
+        EOF
     volumes:
       - redis:/data
     healthcheck:
-      test: [CMD, redis-cli, ping]
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    networks: [backend]
 
   nats:
     image: nats:2.11-alpine
@@ -199,6 +211,7 @@ services:
       db:
         condition: service_healthy
     restart: 'no'
+    networks: [backend]
 
   api:
     image: qdt-rmm-api:local
@@ -208,8 +221,8 @@ services:
     environment:
       DATABASE_URL: postgres://qdt_rmm:${POSTGRES_PASSWORD}@db:5432/qdt_rmm?sslmode=disable
       API_SECRET_KEY: ${API_SECRET_KEY:?Run go run ./api/go/cmd/configure/main.go first}
-      REDIS_URL: redis://redis:6379/0
-      DJANGO_CACHE_REDIS_URL: redis://redis:6379/10
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      DJANGO_CACHE_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/10
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       NATS_USER: qdt-rmm
       NATS_PASSWORD: ${NATS_PASSWORD}
@@ -255,6 +268,7 @@ services:
     restart: unless-stopped
     networks:
       default:
+      backend:
       remote-proxy:
         ipv4_address: 172.31.254.2
 
@@ -301,6 +315,7 @@ services:
     volumes:
       - ./nats-tls:/app/nats-tls:ro
     restart: 'no'
+    networks: [default, backend]
 
   web:
     image: qdt-rmm-web:local
@@ -324,6 +339,11 @@ volumes:
   service-desk-settings:
 
 networks:
+  # PostgreSQL and Redis only: web/nginx and NATS are not attached, and the
+  # internal network has no route out. Traffic stays on this host-local
+  # bridge, so the database URLs keep sslmode=disable.
+  backend:
+    internal: true
   remote-proxy:
     internal: true
     ipam:

@@ -74,6 +74,7 @@ func configure(path string) error {
 		{"POSTGRES_ADMIN_PASSWORD", 32},
 		{"API_SECRET_KEY", 48},
 		{"NATS_PASSWORD", 32},
+		{"REDIS_PASSWORD", 32},
 		{"BOOTSTRAP_ADMIN_PASSWORD", 24},
 	} {
 		value := make([]byte, secret.size)
