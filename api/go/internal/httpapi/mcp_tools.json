@@ -4738,5 +4738,113 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "list_ai_skills",
+    "description": "List the saved AI skills (playbooks) you can run: your own and shared ones, with slug, title, description, parameters and allowed tools. Suggest a fitting skill to the user; they start one in the chat with /<slug> followed by key=value arguments.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_ai_skill",
+    "description": "Read one AI skill including its full instructions, by skill_id or slug (your own skill wins over a shared one with the same slug). Use version as expected_version when saving.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "skill_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,47}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_ai_skill",
+    "description": "Create an AI skill, or update one when skill_id is given (then expected_version is required and omitted fields stay unchanged). instructions is markdown with {{param}} placeholders for the parameters. allowed_tools optionally restricts the tools the chat may use for this skill. shared=true makes it visible to everyone and needs an administrator.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "skill_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,47}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,31}$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "default": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "allowed_tools": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "shared": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
   }
 ]

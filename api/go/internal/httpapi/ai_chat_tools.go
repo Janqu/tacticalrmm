@@ -352,7 +352,7 @@ func aiDispatch(name string, a map[string]any, call aiCall) (any, error) {
 	if a["kind"] == "task" {
 		resource = "tasks"
 	}
-	if mcpWazuhTools[name] || name == "search_software" {
+	if mcpWazuhTools[name] || mcpAISkillTools[name] || name == "search_software" || name == "get_ticket" {
 		return executeMCPTool(name, a, mcpAPICall(call))
 	}
 	switch name {

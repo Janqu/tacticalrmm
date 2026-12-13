@@ -361,6 +361,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerClientSiteWrites(app)
 	s.registerSSO(app)
 	s.registerAIChat(app)
+	s.registerAISkills(app)
 	s.registerAIOpenAI(app)
 	s.registerMCP(app, config.Origins)
 	s.registerMCPRemote(app)

@@ -329,12 +329,13 @@ type aiChatTurn struct {
 	sessionID any              // the request's session_id, as Django audits it
 	native    aiNativeChat     // Claude/OpenAI with native tools; nil = legacy tags
 	inline    []map[string]any // read-only tools the native provider already ran
+	skill     *aiSkillRun      // active KI-Skill, nil = none
 }
 
 // complete calls the LLM; the returned text is safe to show (key redacted).
 func (t *aiChatTurn) complete(messages []aiMessage) (string, error) {
 	if t.native != nil {
-		text, inline, err := t.native.complete(t.ctx, messages, func(name string, args map[string]any) (map[string]any, error) {
+		text, inline, err := t.native.complete(t.ctx, messages, t.skill, func(name string, args map[string]any) (map[string]any, error) {
 			return t.execute(name, args, false)
 		})
 		t.inline = append(t.inline, inline...)
@@ -365,6 +366,9 @@ func (t *aiChatTurn) complete(messages []aiMessage) (string, error) {
 
 // execute runs one tool as the calling user and writes the ai_chat_tool audit entry.
 func (t *aiChatTurn) execute(name string, arguments any, confirmed bool) (map[string]any, error) {
+	if !t.skill.allows(name) {
+		return map[string]any{"ok": false, "error": "Werkzeug ist für diesen Skill nicht freigegeben: " + name}, nil
+	}
 	outcome := aiRunTool(name, arguments, t.call)
 	username := principal(t.c).User.Username
 	message := fmt.Sprintf(`%s invoked AI chat tool "%s"`, username, name)
@@ -463,12 +467,24 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 	}
 	turn := &aiChatTurn{s: s, c: c, ctx: ctx, llm: llm, native: native, sessionID: field("session_id"),
 		call: aiInternalCall(ctx, api, c.Get("Authorization"), c.Get("X-API-KEY"))}
-	chat := append([]aiMessage{{"system", aiChatSystemPrompt}}, messages...)
-	content, err := turn.complete(chat)
-	if err != nil {
-		return c.Status(400).JSON(err.Error())
-	}
 	db := s.DB.WithContext(ctx)
+	skill, skillReply, err := aiSkillForChat(db, user.ID, messages)
+	if err != nil {
+		return err
+	}
+	turn.skill = skill
+	// The skill block comes after the base rules and never replaces them.
+	chat := []aiMessage{{"system", aiChatSystemPrompt}}
+	if skill != nil {
+		chat = append(chat, aiMessage{"system", skill.system})
+	}
+	chat = append(chat, messages...)
+	content := skillReply
+	if skillReply == "" {
+		if content, err = turn.complete(chat); err != nil {
+			return c.Status(400).JSON(err.Error())
+		}
+	}
 	session, err := aiSessionFor(db, user.ID, turn.sessionID, title)
 	if err != nil {
 		return err
@@ -478,7 +494,7 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 		return c.JSON(fiber.Map{"message": message, "executed_tools": executed, "pending_tool_calls": pending, "session_id": session})
 	}
 	calls := aiExtractToolCalls(content)
-	if len(calls) == 0 {
+	if len(calls) == 0 || skillReply != "" {
 		if err := aiSaveTurn(db, session, messages, content, nil, nil, ""); err != nil {
 			return err
 		}
@@ -526,7 +542,8 @@ func (s *Server) aiChatCompletion(c fiber.Ctx, api http.Handler) error {
 	}
 	// Otherwise read-only tools run now and state-changing ones need confirmation.
 	for _, call := range calls {
-		if aiChatToolIndex[call.Name].ReadOnly {
+		// A tool outside the skill's allowlist is refused by execute, so it never waits for confirmation.
+		if aiChatToolIndex[call.Name].ReadOnly || !turn.skill.allows(call.Name) {
 			outcome, err := turn.execute(call.Name, call.Arguments, false)
 			if err != nil {
 				return err

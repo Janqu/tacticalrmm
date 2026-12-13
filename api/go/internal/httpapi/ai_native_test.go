@@ -56,7 +56,7 @@ func TestAINativeProvidersGateWrites(t *testing.T) {
 			return map[string]any{"ok": true, "result": []any{"BIV"}}, nil
 		}
 		text, inline, err := tc.provider.complete(context.Background(),
-			[]aiMessage{{"user", "Starte abc neu"}, {"assistant", "<think>x</think>"}, {"user", "bitte"}}, run)
+			[]aiMessage{{"user", "Starte abc neu"}, {"assistant", "<think>x</think>"}, {"user", "bitte"}}, nil, run)
 		if err != nil {
 			t.Fatal(name, err)
 		}
