@@ -63,6 +63,27 @@ func executeMCPTicket(name string, a map[string]any, call mcpAPICall) (any, erro
 		return call("POST", ticket+"comments/", nil, mcpFields(a, "body public expected_version"))
 	case "add_ticket_time_entry":
 		return call("POST", ticket+"time-entries/", nil, mcpFields(a, "work_date minutes description expected_version"))
+	case "update_ticket_time_entry":
+		return call("PUT", ticket+"time-entries/"+url.PathEscape(fmt.Sprint(a["entry_id"]))+"/", nil, mcpFields(a, "work_date minutes description expected_version"))
+	case "delete_ticket_time_entry":
+		return call("DELETE", ticket+"time-entries/"+url.PathEscape(fmt.Sprint(a["entry_id"]))+"/", nil, mcpFields(a, "expected_version"))
+	case "get_ticket_time_report":
+		q := query("from to assignee")
+		for _, key := range []string{"site", "client"} {
+			if id := a[key+"_id"]; id != nil {
+				q.Set(key, fmt.Sprint(id))
+			}
+		}
+		if id, ok := a["agent_id"].(string); ok {
+			q.Set("agent", id)
+		}
+		value, err := call("GET", "/service_desk/reports/", q, nil)
+		if err != nil {
+			return nil, err
+		}
+		report, _ := value.(map[string]any)
+		// Only the booked time; the full report also carries SLA and CSAT figures.
+		return mcpFields(report, "range time"), nil
 	default:
 		return nil, fmt.Errorf("Unknown MCP ticket tool")
 	}

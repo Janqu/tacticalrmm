@@ -4606,5 +4606,113 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "update_ticket_time_entry",
+    "description": "Change a time entry on a ticket after user approval: work date, minutes and description are all required. Use the ticket's current version and the entry ID from list_ticket_time_entries.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ticket_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "entry_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "work_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "ticket_id",
+        "entry_id",
+        "expected_version",
+        "work_date",
+        "minutes",
+        "description"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_ticket_time_entry",
+    "description": "Delete a time entry from a ticket after user approval. Use the ticket's current version and the entry ID from list_ticket_time_entries.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ticket_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "entry_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ticket_id",
+        "entry_id",
+        "expected_version"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_ticket_time_report",
+    "description": "Booked ticket time over a date range (default: this month until today, at most two years), summed per client and per technician in minutes, including minutes logged on comments. Narrow it to a client, site, device or assignee.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "client_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "site_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "assignee": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    }
   }
 ]
