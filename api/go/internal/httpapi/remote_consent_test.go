@@ -361,3 +361,46 @@ func TestRemoteConsentBlocksCommandsAndScripts(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Der Editor speichert an Ort und Stelle: Inhalt geht roh an den Agent, das Audit hält nur
+// Pfad, Größe und Prüfsumme; die Einwilligungssperre und das 512-KiB-Limit gelten.
+func TestReplaceAgentFileContentRoute(t *testing.T) {
+	f := newAgentWritesFixture(t)
+	f.s.registerAgentFileBrowser(f.app)
+	url := fakeBroker(t)
+	f.s.NATS = &agentbus.Client{URL: url}
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	got := make(chan map[string]any, 1)
+	nc.Subscribe(writeVisible, func(m *nats.Msg) {
+		var v map[string]any
+		codec.NewDecoderBytes(m.Data, msgpackHandle()).Decode(&v)
+		got <- v
+		var raw []byte
+		codec.NewEncoderBytes(&raw, msgpackHandle()).Encode(map[string]any{"status": "ok", "path": "C:/a.txt", "size": 9})
+		m.Respond(raw)
+	})
+	nc.Flush()
+	route := "/agents/" + writeVisible + "/files/content/?path=C:/a.txt"
+	if body := f.call("PUT", route, "admin-key", "geheim\r\n", 200); !strings.Contains(body, `"backup_path":null`) {
+		t.Fatal(body)
+	}
+	msg := <-got
+	payload, _ := msg["payload"].(map[string]any)
+	if msg["func"] != "file_replace_content" || payload["path"] != "C:/a.txt" || payload["content_base64"] != "Z2VoZWltDQo=" {
+		t.Fatal(msg)
+	}
+	var after string
+	f.tx.Raw(`SELECT after_value::text FROM logs_auditlog WHERE action='file_replace_content'`).Scan(&after)
+	if !strings.Contains(after, `"sha256"`) || !strings.Contains(after, `"size": 8`) || strings.Contains(after, "geheim") || strings.Contains(after, "Z2Vo") {
+		t.Fatal("audit", after)
+	}
+	f.call("PUT", "/agents/"+writeVisible+"/files/content/", "admin-key", "x", 400)
+	f.call("PUT", route, "admin-key", strings.Repeat("a", 512<<10+1), 413)
+	f.call("PUT", "/agents/"+writeHidden+"/files/content/?path=C:/a.txt", "scoped-key", "x", 403)
+	f.exec(`INSERT INTO qdt_remote_consent(scope,scope_id,mode,updated_by) VALUES('client',1,'ask','test')`)
+	f.call("PUT", route, "admin-key", "x", 409)
+}

@@ -47,6 +47,7 @@ func (s *Server) registerAgentFileBrowser(app *fiber.App) {
 	app.Post("/agents/:agent_id/files/mkdir/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.remoteAccessConsent, s.agentFileMkdir)
 	app.Patch("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.remoteAccessConsent, s.agentFileRename)
 	app.Delete("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.remoteAccessConsent, s.agentFileDelete)
+	app.Put("/agents/:agent_id/files/content/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.remoteAccessConsent, s.replaceAgentFileContent)
 }
 
 // remoteAccessConsent sperrt Wege ohne Rückfrage am Gerät (Dateimanager), solange für
@@ -645,6 +646,51 @@ func (s *Server) agentFileDelete(c fiber.Ctx) error {
 	return s.mutateAgentFile(c, "file_delete", map[string]string{"path": input.Path}, "file_delete")
 }
 
+// fileReplaceMaxBytes entspricht dem Editorlimit und dem Limit des Agents.
+const fileReplaceMaxBytes = 512 << 10
+
+// replaceAgentFileContent schreibt eine kleine Textdatei an Ort und Stelle neu, damit
+// Besitzer, Rechte (auch Windows-ACLs) und harte Links erhalten bleiben. Der Agent legt
+// vorher eine Sicherung an und lehnt Symlinks und Sonderdateien ab. Das Audit hält Pfad,
+// Größe und Prüfsumme fest, nie den Inhalt.
+func (s *Server) replaceAgentFileContent(c fiber.Ctx) error {
+	path, _ := lastQuery(c, "path")
+	path = strings.TrimSpace(path)
+	if !validAgentFilePath(path) {
+		return validationError{"path": {"A valid path is required."}}
+	}
+	body := c.Body()
+	if len(body) > fileReplaceMaxBytes {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "Edited files may not exceed 512 KiB.")
+	}
+	id, hostname, err := s.fileAgent(c)
+	if err != nil {
+		return err
+	}
+	if s.NATS == nil {
+		return fiber.NewError(501, "Agent messaging is not configured.")
+	}
+	reply, requestErr := s.NATS.Request(c.Context(), id, map[string]any{"func": "file_replace_content", "payload": map[string]string{
+		"path": path, "content_base64": base64.StdEncoding.EncodeToString(body)}}, 30*time.Second)
+	if err := fileTransferReply(reply, requestErr, "File save failed"); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(body)
+	actor := principal(c).User.Username
+	if err := audit.Write(s.DB.WithContext(c.Context()), audit.Entry{Username: actor, Agent: &hostname, AgentID: &id,
+		Action: "file_replace_content", ObjectType: "agent", Message: actor + " performed file_replace_content on " + hostname + ".",
+		AfterValue: map[string]any{"path": path, "size": len(body), "sha256": hex.EncodeToString(sum[:])}, DebugInfo: map[string]any{"ip": c.IP()}}); err != nil {
+		return err
+	}
+	out := fiber.Map{"status": "ok", "backup_path": nil}
+	if data, ok := reply.(map[string]any); ok {
+		if backup, ok := data["backup_path"].(string); ok {
+			out["backup_path"] = backup
+		}
+	}
+	return c.JSON(out)
+}
+
 func (s *Server) mutateAgentFile(c fiber.Ctx, command string, payload map[string]string, action string) error {
 	id, hostname, err := s.fileAgent(c)
 	if err != nil {
@@ -702,6 +748,8 @@ func fileBrowseResponse(reply any, err error, path string) (int, any) {
 			out[key] = value
 		}
 	}
+	// Agents mit file_replace_content melden das in jeder Liste; der Editor speichert dann an Ort und Stelle.
+	out["replace_content"] = data["replace_content"] == true
 	if _, present := data["total"]; present {
 		total, totalOK := wireInt64(data["total"])
 		offset, offsetOK := wireInt64(data["offset"])

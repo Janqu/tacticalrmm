@@ -24,8 +24,12 @@ func TestFileBrowseResponse(t *testing.T) {
 		t.Fatalf("status %d body %v", status, body)
 	}
 	out := body.(fiber.Map)
-	if out["path"] != "/tmp" || out["parent"] != "/" || len(out["entries"].([]any)) != 1 {
+	if out["path"] != "/tmp" || out["parent"] != "/" || len(out["entries"].([]any)) != 1 || out["replace_content"] != false {
 		t.Fatalf("body %v", body)
+	}
+	reply["replace_content"] = true
+	if _, body := fileBrowseResponse(reply, nil, ""); body.(fiber.Map)["replace_content"] != true {
+		t.Fatal("replace_content capability not passed through")
 	}
 
 	for _, bad := range []any{"ok", map[string]any{}, map[string]any{"entries": []any{"bad"}}} {
@@ -148,6 +152,7 @@ func TestAgentFileMutationRoutesRejectAnonymous(t *testing.T) {
 		{http.MethodPost, "/agents/abcdefghijklmnopqrstuvwxyz/files/mkdir/"},
 		{http.MethodPatch, "/agents/abcdefghijklmnopqrstuvwxyz/files/entry/"},
 		{http.MethodDelete, "/agents/abcdefghijklmnopqrstuvwxyz/files/entry/"},
+		{http.MethodPut, "/agents/abcdefghijklmnopqrstuvwxyz/files/content/?path=/etc/x"},
 	} {
 		req := httptestRequest(tc.path)
 		req.Method = tc.method
