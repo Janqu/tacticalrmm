@@ -4738,5 +4738,78 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_firewall_status",
+    "description": "Live status of an OPNsense firewall agent: gateways with latency and loss, CARP state, WireGuard/OpenVPN/IPsec tunnels, services, cached firmware status and the config.xml hash. Read-only; never triggers a firmware check. pfSense and other devices answer supported=false.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_firewall_configs",
+    "description": "Stored config.xml versions of an OPNsense firewall (ID, SHA-256, size, modification and capture time, captured by). Admins only; the configuration contents are not returned here.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_firewall_action",
+    "description": "Start, stop or restart an OPNsense service (service ID from get_firewall_status, optional service_id for one instance), check for firmware updates, or install minor firmware updates after user approval. Never performs major upgrades. Services need the service management permission (can_manage_winsvcs), firmware actions a superuser. A firmware update can take up to ten minutes and may restart services.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "service_start",
+            "service_stop",
+            "service_restart",
+            "firmware_check",
+            "firmware_update"
+          ]
+        },
+        "service": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+        },
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+        }
+      },
+      "required": [
+        "agent_id",
+        "action"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
