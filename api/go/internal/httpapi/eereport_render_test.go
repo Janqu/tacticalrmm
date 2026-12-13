@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -103,7 +104,7 @@ func eeReportTestDB(t *testing.T) *gorm.DB {
 	if os.Getenv("TRMM_REPORT_TEST_POSTGRES") != "1" {
 		t.Skip("set TRMM_REPORT_TEST_POSTGRES=1 for local test container")
 	}
-	db, err := gorm.Open(postgres.Open("postgresql://postgres:trmm-test-only@127.0.0.1:55439/trmm_go_test"), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(eeTestDSN()), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func eeReportTestDB(t *testing.T) *gorm.DB {
 		columns := []string{}
 		for _, column := range model.order {
 			kind := map[string]string{"t": "timestamptz", "a": "text[]", "j": "jsonb", "": "text"}[model.columns[column]]
-			if column == "id" || (strings.HasSuffix(column, "_id") && !(column == "agent_id" && model.scope == "agent_text") && !(model.name == "Agent" && column == "agent_id")) {
+			if column == "id" || (strings.HasSuffix(column, "_id") && !(column == "agent_id" && (model.scope == "agent_text" || model.scope == "auditlog")) && !(model.name == "Agent" && column == "agent_id")) {
 				kind = "bigint"
 			}
 			columns = append(columns, `"`+column+`" `+kind)
@@ -217,5 +218,45 @@ func TestEEReportPreviewPostgres(t *testing.T) {
 				t.Fatalf("status %d body %s", status, out)
 			}
 		})
+	}
+}
+
+// Scoped reports must not see agentless SNMP alerts of foreign sites or audit
+// rows with an empty agent_id, matching the alert and audit log UIs.
+func TestEEDSLScopeAlertsAndAuditLogs(t *testing.T) {
+	db := eeReportTestDB(t)
+	for _, statement := range []string{
+		`CREATE TABLE qdt_snmp_alert_context (alert_id bigint PRIMARY KEY, site_id bigint NOT NULL)`,
+		`INSERT INTO alerts_alert (id, agent_id) VALUES (1, 1), (2, 2), (3, NULL), (4, NULL), (5, NULL)`,
+		`INSERT INTO qdt_snmp_alert_context VALUES (3, 12), (4, 11)`,
+		`INSERT INTO logs_auditlog (id, agent_id) VALUES (1, 'a1'), (2, ''), (3, NULL), (4, 'a2')`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(statement, err)
+		}
+	}
+	s := &Server{DB: db}
+	variables := "data_sources:\n  al:\n    model: alert\n    only: [id]\n    order_by: id\n  lg:\n    model: auditlog\n    only: [id]\n    order_by: id\n"
+	template := "{% block content %}{% for a in data_sources.al %}{{ a.id }},{% endfor %}|{% for l in data_sources.lg %}{{ l.id }},{% endfor %}{% endblock %}"
+	for _, tc := range []struct {
+		p    *accounts.Principal
+		want string
+	}{
+		{&accounts.Principal{User: accounts.User{ID: 9}, Role: &accounts.Role{ID: 7, CanViewAuditlogs: true}}, "1,4,5,|1,3,"},
+		{&accounts.Principal{User: accounts.User{ID: 1, IsSuperuser: true}}, "1,2,3,4,5,|1,2,3,4,"},
+	} {
+		app := fiber.New()
+		app.Post("/preview/", func(c fiber.Ctx) error { c.Locals("principal", tc.p); return s.eePreview(c) })
+		raw, _ := json.Marshal(map[string]any{"template_md": template, "type": "markdown", "template_css": "", "template_html": 3, "template_variables": variables, "dependencies": map[string]any{}, "format": "html"})
+		req := httptest.NewRequest("POST", "/preview/", strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 45 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), tc.want) {
+			t.Fatalf("user %d: %d %s", tc.p.User.ID, resp.StatusCode, body)
+		}
 	}
 }

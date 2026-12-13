@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 )
@@ -72,7 +73,10 @@ func logStrings(raw json.RawMessage, key string) ([]string, error) {
 // _audit_log_filter gives clients precedence over sites when both are set,
 // and includes only NULL (not empty or deleted) agent IDs as unassigned logs.
 func auditLogScope(query *gorm.DB, c fiber.Ctx) *gorm.DB {
-	p := principal(c)
+	return auditLogScopeFor(query, principal(c))
+}
+
+func auditLogScopeFor(query *gorm.DB, p *accounts.Principal) *gorm.DB {
 	if p.User.IsSuperuser || p.Role == nil || p.Role.IsSuperuser {
 		return query
 	}

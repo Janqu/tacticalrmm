@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -115,6 +116,7 @@ type eeModel struct {
 	times                                []string
 	audit                                []string // ReportScheduleAuditSerializer fields; nil: serialize() is None
 	str                                  func(row map[string]any) string
+	client                               string // SQL for the row's client id; "" when not client scoped
 }
 
 var eeAuditTimes = []string{"created_time", "modified_time"}
@@ -163,7 +165,8 @@ var eeDataQueries = &eeModel{
 var eeSchedules = &eeModel{
 	route: "schedules", table: "reporting_reportschedule", label: "ReportSchedule", object: "reportschedule",
 	listView: "GetAddReportSchedule", detailView: "GetEditDeleteReportSchedule", times: []string{"last_run"}, str: eeNameStr,
-	audit: []string{"name", "enabled", "report_template", "format", "schedule", "email_recipients", "send_report_email", "email_settings", "timezone"},
+	audit:  []string{"name", "enabled", "report_template", "format", "schedule", "email_recipients", "send_report_email", "email_settings", "timezone"},
+	client: eeDependencyClient("t"),
 	sel: `SELECT jsonb_build_object('id', t.id, 'name', t.name, 'enabled', t.enabled, 'report_template', t.report_template_id,
 		'report_template_name', rt.name, 'format', t.format, 'schedule', t.schedule_id, 'schedule_name', cs.name,
 		'email_recipients', to_jsonb(t.email_recipients), 'dependencies', t.dependencies, 'send_report_email', t.send_report_email,
@@ -189,6 +192,10 @@ var eeSchedules = &eeModel{
 var eeHistory = &eeModel{
 	route: "history", table: "reporting_reporthistory", label: "ReportHistory", object: "reporthistory",
 	detailView: "DeleteReportHistory", times: []string{"date_created"},
+	// Legacy worker rows: the artifact's client, else the delivering schedule's.
+	client: `COALESCE((SELECT a.client_id FROM qdt_legacy_report_artifact a WHERE a.history_id = t.id),
+		(SELECT ` + eeDependencyClient("rs") + ` FROM qdt_legacy_report_delivery d
+		JOIN reporting_reportschedule rs ON rs.id = d.schedule_id WHERE d.history_id = t.id ORDER BY d.occurrence DESC LIMIT 1))`,
 	sel: `SELECT jsonb_build_object('id', t.id, 'report_template', t.report_template_id, 'report_template_name', rt.name,
 		'report_template_type', rt.type, 'run_by', t.run_by, 'error_data', t.error_data, 'date_created', t.date_created)
 		FROM reporting_reporthistory t JOIN reporting_reporttemplate rt ON rt.id = t.report_template_id`,
@@ -316,12 +323,50 @@ func eePyDatetime(t time.Time) string {
 	return t.Format("2006-01-02 15:04:05+00:00")
 }
 
-func (m *eeModel) one(tx *gorm.DB, id int64, lock bool) (map[string]any, error) {
+// eeDependencyClient is a schedule's dependencies.client as bigint, NULL when absent.
+func eeDependencyClient(alias string) string {
+	value := alias + ".dependencies->>'client'"
+	return "CASE WHEN " + value + " ~ '^[0-9]{1,18}$' THEN (" + value + ")::bigint END"
+}
+
+// eeClientCond limits rows by client: users without client or site
+// restriction see every row (also rows without a known client); others only
+// rows whose client is in can_view_clients or whose client's sites are all
+// in can_view_sites, because a client report covers every site.
+func eeClientCond(p *accounts.Principal, client string) string {
+	if client == "" || p == nil || p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser) {
+		return ""
+	}
+	if p.Role == nil {
+		return "FALSE"
+	}
+	clients := fmt.Sprintf("SELECT client_id FROM accounts_role_can_view_clients WHERE role_id = %d", p.Role.ID)
+	sites := fmt.Sprintf("SELECT site_id FROM accounts_role_can_view_sites WHERE role_id = %d", p.Role.ID)
+	return fmt.Sprintf(`((NOT EXISTS (%[2]s) AND NOT EXISTS (%[3]s)) OR EXISTS (
+		SELECT 1 FROM clients_client x WHERE x.id = (%[1]s) AND (x.id IN (%[2]s) OR (
+			EXISTS (SELECT 1 FROM clients_site s WHERE s.client_id = x.id) AND
+			NOT EXISTS (SELECT 1 FROM clients_site s WHERE s.client_id = x.id AND s.id NOT IN (%[3]s))))))`, client, clients, sites)
+}
+
+// scoped adds p's client restriction to a "WHERE ..." or "ORDER BY ..." tail.
+func (m *eeModel) scoped(p *accounts.Principal, where string) string {
+	cond := eeClientCond(p, m.client)
+	if cond == "" {
+		return where
+	}
+	if rest, ok := strings.CutPrefix(where, "WHERE "); ok {
+		return "WHERE " + cond + " AND " + rest
+	}
+	return "WHERE " + cond + " " + where
+}
+
+// one reads row id; p restricts client scoped models (nil: unrestricted).
+func (m *eeModel) one(p *accounts.Principal, tx *gorm.DB, id int64, lock bool) (map[string]any, error) {
 	where := "WHERE t.id = ?"
 	if lock {
 		where += " FOR UPDATE OF t"
 	}
-	rows, err := m.rows(tx, where, id)
+	rows, err := m.rows(tx, m.scoped(p, where), id)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +386,7 @@ func eeClean(rows []map[string]any) []map[string]any {
 
 func (s *Server) eeList(m *eeModel) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		rows, err := m.rows(s.DB.WithContext(c.Context()), "ORDER BY t.id")
+		rows, err := m.rows(s.DB.WithContext(c.Context()), m.scoped(principal(c), "ORDER BY t.id"))
 		if err != nil {
 			return err
 		}
@@ -375,7 +420,7 @@ func (s *Server) eeGet(m *eeModel) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		row, err := m.one(s.DB.WithContext(c.Context()), id, false)
+		row, err := m.one(principal(c), s.DB.WithContext(c.Context()), id, false)
 		if err != nil {
 			return err
 		}
@@ -500,7 +545,7 @@ func (s *Server) eeCreate(m *eeModel) fiber.Handler {
 			if err != nil {
 				return err
 			}
-			out, err = m.one(tx, id, false)
+			out, err = m.one(principal(c), tx, id, false)
 			return err
 		})
 		if err != nil {
@@ -538,7 +583,7 @@ func (s *Server) eeUpdate(m *eeModel) fiber.Handler {
 		}
 		var out map[string]any
 		err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-			before, err := m.one(tx, id, true)
+			before, err := m.one(principal(c), tx, id, true)
 			if err != nil {
 				return err
 			}
@@ -589,7 +634,7 @@ func (s *Server) eeUpdate(m *eeModel) fiber.Handler {
 			if err := tx.Exec("UPDATE "+m.table+" SET "+strings.Join(sets, ", ")+" WHERE id = ?", append(args, id)...).Error; err != nil {
 				return err
 			}
-			out, err = m.one(tx, id, false)
+			out, err = m.one(principal(c), tx, id, false)
 			return err
 		})
 		if err != nil {
@@ -606,7 +651,7 @@ func (s *Server) eeDelete(m *eeModel) fiber.Handler {
 			return err
 		}
 		err = s.DB.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
-			rows, err := m.rows(tx, "WHERE t.id = ? FOR UPDATE OF t", id)
+			rows, err := m.rows(tx, m.scoped(principal(c), "WHERE t.id = ? FOR UPDATE OF t"), id)
 			if err != nil {
 				return err
 			}
@@ -659,7 +704,7 @@ func (s *Server) eeRenderTemplate(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, err := eeTemplates.one(s.DB.WithContext(c.Context()), id, false); err != nil {
+	if _, err := eeTemplates.one(nil, s.DB.WithContext(c.Context()), id, false); err != nil {
 		return err
 	}
 	if _, err := eeFormat(c); err != nil {
@@ -673,7 +718,7 @@ func (s *Server) eeRunSchedule(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, err := eeSchedules.one(s.DB.WithContext(c.Context()), id, false); err != nil {
+	if _, err := eeSchedules.one(principal(c), s.DB.WithContext(c.Context()), id, false); err != nil {
 		return err
 	}
 	return eeRenderUnavailableHandler(c)
@@ -689,7 +734,7 @@ func (s *Server) eeRunHistory(c fiber.Ctx) error {
 	}
 	tx := s.DB.WithContext(c.Context())
 	var data string
-	result := tx.Raw("SELECT report_data FROM reporting_reporthistory WHERE id = ?", id).Scan(&data)
+	result := tx.Raw("SELECT t.report_data FROM reporting_reporthistory t "+eeHistory.scoped(principal(c), "WHERE t.id = ?"), id).Scan(&data)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -759,7 +804,7 @@ func (s *Server) eeExportTemplate(c fiber.Ctx) error {
 		return err
 	}
 	tx := s.DB.WithContext(c.Context())
-	t, err := eeTemplates.one(tx, id, false)
+	t, err := eeTemplates.one(nil, tx, id, false)
 	if err != nil {
 		return err
 	}
@@ -1176,7 +1221,7 @@ func (s *Server) eeImportTemplate(c fiber.Ctx) error {
 		if err := im.assets(data["assets"]); err != nil {
 			return err
 		}
-		out, err = eeTemplates.one(tx, id, false)
+		out, err = eeTemplates.one(nil, tx, id, false)
 		return err
 	})
 	if err != nil {

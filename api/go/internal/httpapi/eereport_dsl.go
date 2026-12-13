@@ -54,7 +54,7 @@ var eeDSLModels = func() map[string]*eeDSLModel {
 		{"Site", "clients_site", "site", "", "id " + audit + "client_id name block_policy_inheritance failing_checks:j workstation_policy_id server_policy_id alert_template_id", "client:Client workstation_policy:Policy server_policy:Policy"},
 		{"SiteCustomField", "clients_sitecustomfield", "site_fk", "", "id site_id field_id " + custom, "site:Site"},
 		{"GlobalKVStore", "core_globalkvstore", "", "", "id " + audit + "name", ""},
-		{"AuditLog", "logs_auditlog", "agent_text", "can_view_auditlogs", "id username agent agent_id entry_time:t action object_type before_value:j after_value:j message debug_info:j", ""},
+		{"AuditLog", "logs_auditlog", "auditlog", "can_view_auditlogs", "id username agent agent_id entry_time:t action object_type before_value:j after_value:j message debug_info:j", ""},
 		{"DebugLog", "logs_debuglog", "agent_fk_null", "can_view_debuglogs", "id entry_time:t agent_id log_level log_type message", "agent:Agent"},
 		{"PendingAction", "logs_pendingaction", "agent_fk", "", "id agent_id entry_time:t action_type status details:j", "agent:Agent"},
 		{"ChocoSoftware", "software_chocosoftware", "", "", "id chocos:j added:t", ""},
@@ -264,9 +264,17 @@ func eeDSLScope(db *gorm.DB, p *accounts.Principal, model *eeDSLModel) (string, 
 	case "agent_fk_null":
 		return "x.agent_id IS NULL OR x.agent_id IN (?)", []any{agents("a.id")}, nil
 	case "agent_text":
-		return "x.agent_id IS NULL OR x.agent_id = '' OR x.agent_id IN (?)", []any{agents("a.agent_id")}, nil
+		return "x.agent_id IS NULL OR x.agent_id IN (?)", []any{agents("a.agent_id")}, nil
+	case "auditlog": // the audit log UI's scope
+		logs := db.Table("logs_auditlog l").Joins("LEFT JOIN agents_agent a ON a.agent_id = l.agent_id LEFT JOIN clients_site s ON s.id = a.site_id")
+		return "x.id IN (?)", []any{auditLogScopeFor(logs, p).Select("l.id")}, nil
 	case "alert":
-		return "x.agent_id IN (?) OR (x.agent_id IS NULL AND x.assigned_check_id IS NULL AND x.assigned_task_id IS NULL)", []any{agents("a.id")}, nil
+		// Agentless SNMP and backup alerts carry their site in an origin context, as in the alert UI.
+		origins, err := restrictSNMPAlertOrigins(db, db.Table("alerts_alert al").Select("al.id"), "al.id", sites())
+		if err != nil {
+			return "", nil, err
+		}
+		return "(x.agent_id IN (?) OR (x.agent_id IS NULL AND x.assigned_check_id IS NULL AND x.assigned_task_id IS NULL)) AND x.id IN (?)", []any{agents("a.id"), origins}, nil
 	case "client":
 		return "x.id IN (?)", []any{clients()}, nil
 	case "client_fk":
