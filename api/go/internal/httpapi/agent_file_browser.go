@@ -49,8 +49,21 @@ func (s *Server) registerAgentFileBrowser(app *fiber.App) {
 	app.Delete("/agents/:agent_id/files/entry/", s.authenticate, require("can_use_mesh"), require("can_send_cmd"), s.agentFileDelete)
 }
 
+// fileAgent is commandAgent plus the remote-consent gate: the file browser does
+// not enforce consent at the device, so it is refused while consent is required.
+func (s *Server) fileAgent(c fiber.Ctx) (string, string, error) {
+	id, hostname, err := s.commandAgent(c)
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.requireNoRemoteConsent(c.Context(), id); err != nil {
+		return "", "", err
+	}
+	return id, hostname, nil
+}
+
 func (s *Server) agentFileBrowser(c fiber.Ctx) error {
-	id, _, err := s.commandAgent(c)
+	id, _, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}
@@ -90,7 +103,7 @@ func (s *Server) agentFileBrowser(c fiber.Ctx) error {
 }
 
 func (s *Server) agentFileDownload(c fiber.Ctx) error {
-	id, hostname, err := s.commandAgent(c)
+	id, hostname, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}
@@ -115,7 +128,7 @@ func (s *Server) agentFileDownload(c fiber.Ctx) error {
 }
 
 func (s *Server) createAgentFileDownload(c fiber.Ctx) error {
-	id, hostname, err := s.commandAgent(c)
+	id, hostname, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}
@@ -194,6 +207,10 @@ func (s *Server) claimAgentFileDownload(c fiber.Ctx) error {
 		UserID: ticket.UserID, TokenDigest: ticket.TokenDigest}
 	if _, err := s.remoteSessionPrincipal(c.Context(), bound, time.Now()); err != nil {
 		return errForbidden()
+	}
+	// Consent may have become mandatory since the ticket was issued.
+	if err := s.requireNoRemoteConsent(c.Context(), ticket.AgentID); err != nil {
+		return err
 	}
 	if s.NATS == nil {
 		return fiber.NewError(501, "Agent messaging is not configured.")
@@ -345,7 +362,7 @@ type fileUploadStart struct {
 }
 
 func (s *Server) startAgentFileUpload(c fiber.Ctx) error {
-	id, hostname, err := s.commandAgent(c)
+	id, hostname, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}
@@ -427,7 +444,7 @@ func fileTransferID(c fiber.Ctx) (string, error) {
 }
 
 func (s *Server) writeAgentFileUpload(c fiber.Ctx) error {
-	id, _, err := s.commandAgent(c)
+	id, _, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}
@@ -501,7 +518,11 @@ func (s *Server) abortAgentFileUpload(c fiber.Ctx) error {
 }
 
 func (s *Server) completeAgentFileUpload(c fiber.Ctx, command string, payload map[string]string) error {
-	id, hostname, err := s.commandAgent(c)
+	agent := s.fileAgent
+	if command == "file_write_abort" {
+		agent = s.commandAgent // discarding a staged upload stays possible
+	}
+	id, hostname, err := agent(c)
 	if err != nil {
 		return err
 	}
@@ -608,7 +629,7 @@ func (s *Server) agentFileDelete(c fiber.Ctx) error {
 }
 
 func (s *Server) mutateAgentFile(c fiber.Ctx, command string, payload map[string]string, action string) error {
-	id, hostname, err := s.commandAgent(c)
+	id, hostname, err := s.fileAgent(c)
 	if err != nil {
 		return err
 	}

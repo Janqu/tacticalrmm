@@ -218,7 +218,7 @@ const (
 // never returned; an unanswered attempt is noted in status.attempted_at and
 // retried after two hours, oldest first. "Not installed" is also
 // asked again after two hours: a rollout may be under way.
-func (s *Server) collectRustDeskReports(ctx context.Context, cfg rustDeskSettings, now time.Time, stats map[string]any) {
+func (s *Server) collectRustDeskReports(ctx context.Context, cfg rustDeskSettings, inventory map[string]rustDeskDevice, now time.Time, stats map[string]any) {
 	requested, stored, failed := 0, 0, 0
 	defer func() {
 		stats["reports_requested"], stats["reports_stored"], stats["reports_failed"] = requested, stored, failed
@@ -277,8 +277,8 @@ func (s *Server) collectRustDeskReports(ctx context.Context, cfg rustDeskSetting
 				a.err = errors.New("busy")
 			}
 			if a.err == nil {
-				// Includes an ID already held by another agent (unique index).
-				a.err = s.storeRustDeskStatus(ctx, a.agentID, status)
+				// Includes an ID held by another agent or not in the inventory.
+				a.err = s.storeRustDeskStatus(ctx, a.agentID, status, inventory)
 			}
 		}
 		if a.err == nil {
@@ -325,7 +325,7 @@ func (s *Server) SyncRustDesk(ctx context.Context, now time.Time, dryRun bool) (
 	stats := map[string]any{"devices": len(inv.Devices), "dry_run": dryRun}
 	count := func(key string) { stats[key] = stats[key].(int) + 1 }
 	if !dryRun {
-		s.collectRustDeskReports(ctx, cfg, now, stats)
+		s.collectRustDeskReports(ctx, cfg, devices, now, stats)
 	}
 	apply := func(tx *gorm.DB) error {
 		for _, key := range []string{"missing", "outdated", "alerts_created", "alerts_resolved"} {

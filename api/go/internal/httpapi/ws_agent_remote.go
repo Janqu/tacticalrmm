@@ -48,6 +48,14 @@ const (
 	remoteSessionKindProxy   = "proxy"
 )
 
+// Unclaimed tickets (valid for remoteTicketTTL) per user and per agent. A desktop
+// viewer claims its ticket within seconds, one per window or reconnect, so 16 per
+// user and 8 per agent leave room for several monitors/windows and reconnect bursts.
+var remotePendingLimits = map[string]struct{ user, agent int }{
+	remoteSessionKindDesktop: {16, 8},
+	remoteSessionKindProxy:   {8, 4},
+}
+
 func (s *Server) newRemoteSessionTicket(agentID, hostname string, userID int64, username, tokenDigest string, now time.Time) (remoteSessionTicket, bool) {
 	ticket := remoteSessionTicket{ID: uuid.NewString(), AgentID: agentID, Hostname: hostname, UserID: userID, Username: username, TokenDigest: tokenDigest, Kind: remoteSessionKindDesktop, ExpiresAt: now.Add(remoteTicketTTL)}
 	return s.storeRemoteSessionTicket(ticket, now)
@@ -77,7 +85,7 @@ func (s *Server) storeRemoteSessionTicket(ticket remoteSessionTicket, now time.T
 			delete(state.remote, id)
 			continue
 		}
-		if ticket.Kind == remoteSessionKindProxy && existing.Kind == remoteSessionKindProxy {
+		if existing.Kind == ticket.Kind {
 			if existing.UserID == ticket.UserID {
 				userPending++
 			}
@@ -86,7 +94,8 @@ func (s *Server) storeRemoteSessionTicket(ticket remoteSessionTicket, now time.T
 			}
 		}
 	}
-	if len(state.remote) >= remoteMaxTickets || ticket.Kind == remoteSessionKindProxy && (userPending >= 8 || agentPending >= 4) {
+	limit := remotePendingLimits[ticket.Kind]
+	if len(state.remote) >= remoteMaxTickets || userPending >= limit.user || agentPending >= limit.agent {
 		return remoteSessionTicket{}, false
 	}
 	state.remote[ticket.ID] = ticket

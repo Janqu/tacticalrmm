@@ -915,3 +915,38 @@ func TestRemoteTextCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteDesktopPendingTicketsAreBounded(t *testing.T) {
+	s := &Server{}
+	now := time.Now()
+	for i := range 8 {
+		if _, ok := s.newRemoteSessionTicket("agent-a", "host", int64(i%2+1), "user", "digest", now); !ok {
+			t.Fatalf("ticket %d unexpectedly rejected", i)
+		}
+	}
+	if _, ok := s.newRemoteSessionTicket("agent-a", "host", 3, "user", "digest", now); ok {
+		t.Fatal("per-agent pending desktop limit not enforced")
+	}
+	// Proxy tickets have their own budget.
+	if _, ok := s.newRemoteProxyTicket("agent-a", "host", 3, "user", "digest", "vnc", 5900, now); !ok {
+		t.Fatal("desktop tickets consumed the proxy budget")
+	}
+	for i := range 8 {
+		if _, ok := s.newRemoteSessionTicket(fmt.Sprint("agent-", i), "host", 1, "user", "digest", now); !ok {
+			t.Fatalf("user ticket %d unexpectedly rejected", i)
+		}
+	}
+	// User 1 now holds 4 + 8 = 12; four more fit, then the user limit applies.
+	for i := range 4 {
+		if _, ok := s.newRemoteSessionTicket(fmt.Sprint("agent-x", i), "host", 1, "user", "digest", now); !ok {
+			t.Fatalf("user ticket %d unexpectedly rejected", 8+i)
+		}
+	}
+	if _, ok := s.newRemoteSessionTicket("agent-y", "host", 1, "user", "digest", now); ok {
+		t.Fatal("per-user pending desktop limit not enforced")
+	}
+	// Expired tickets do not count.
+	if _, ok := s.newRemoteSessionTicket("agent-a", "host", 2, "user", "digest", now.Add(remoteTicketTTL)); !ok {
+		t.Fatal("expired tickets still counted")
+	}
+}
