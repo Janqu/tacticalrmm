@@ -120,7 +120,8 @@ func hasPermOnObject(db *gorm.DB, c fiber.Ctx, site bool, id int64) error {
 		}
 	}
 	switch {
-	case !site && (clients == 0 || inClient > 0):
+	case !site && ((clients == 0 && sites == 0) || inClient > 0):
+		// A role limited to sites only may not edit or delete whole clients.
 		return nil
 	case site && ((clients == 0 && sites == 0) || inSite > 0 || inClient > 0):
 		return nil
