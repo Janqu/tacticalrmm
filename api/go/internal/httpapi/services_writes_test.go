@@ -103,3 +103,16 @@ func TestServiceEditPayloadAndCancellation(t *testing.T) {
 		t.Fatal("canceled restart published command")
 	}
 }
+
+func TestAgentOwnServiceProtected(t *testing.T) {
+	for _, name := range []string{"tacticalrmm", "TacticalAgent", "tacticalagent.service", " tacticalrmm "} {
+		if !isAgentOwnService(name) {
+			t.Errorf("%q not protected", name)
+		}
+	}
+	for _, name := range []string{"ssh", "tacticalagent-helper", "mesh agent", ""} {
+		if isAgentOwnService(name) {
+			t.Errorf("%q wrongly protected", name)
+		}
+	}
+}
