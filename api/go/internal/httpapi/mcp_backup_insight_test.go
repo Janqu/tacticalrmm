@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mcpBackupFixture(t *testing.T, replies map[string]string) mcpAPICall {
@@ -22,8 +23,25 @@ func mcpBackupFixture(t *testing.T, replies map[string]string) mcpAPICall {
 	}
 }
 
+// mcpBackupFleetSample is the fleet answer of the RMM bridge, built from its own types so
+// the fixture cannot drift from the handler.
+func mcpBackupFleetSample(t *testing.T) string {
+	t.Helper()
+	created := time.Date(2026, 12, 13, 2, 0, 0, 0, time.UTC)
+	raw, err := json.Marshal([]backupControlFleetSite{{SiteID: 11, State: "ok",
+		Profiles: []backupControlProfile{{ID: "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11", Name: "Server [Plan 1c2d3e4f]", AgentID: "A4", RepoID: "r1", Paths: []string{"C:/Daten"}, CreatedAt: created},
+			{ID: "5d0c8a9b-1111-4c55-9a7e-2f8f8f1d0a22", Name: "Laptop", AgentID: "A5", RepoID: "r2", Paths: []string{"/home"}, CreatedAt: created}},
+		Runs:   []backupControlRun{{ID: 41, ProfileID: "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11", AgentID: "A4", Status: "uploaded", CreatedAt: created}},
+		Alerts: []backupControlAlert{{Kind: "overdue", ProfileID: "5d0c8a9b-1111-4c55-9a7e-2f8f8f1d0a22", AgentID: "A5", Since: created}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func TestMCPBackupOverview(t *testing.T) {
 	call := mcpBackupFixture(t, map[string]string{
+		"/qdt_backup/control/fleet/": mcpBackupFleetSample(t),
 		"/qdt_backup/overview/": `{"profiles":[
 			{"id":1,"name":"a","client":"X","agent":"h1","enabled":true,"recovery_ready":true,"latest":{"id":5,"health":"success"}},
 			{"id":2,"name":"b","client":"X","agent":"h2","enabled":true,"recovery_ready":true,"latest":{"id":6,"health":"failed","error":"boom","log_tail":"raw-log"}},
@@ -37,15 +55,19 @@ func TestMCPBackupOverview(t *testing.T) {
 	}
 	out := v.(map[string]any)
 	rows := out["profiles"].([]map[string]any)
-	if len(rows) != 2 || rows[0]["state"] != "failed" || rows[1]["reasons"].([]string)[0] != "recovery_key_not_secured" || out["unprotected_total"] != 2 {
+	// A4 is protected by its controller profile; A5 (client unknown here) only shows unfiltered.
+	if len(rows) != 3 || rows[0]["state"] != "failed" || rows[1]["reasons"].([]string)[0] != "recovery_key_not_secured" || out["unprotected_total"] != 1 {
 		t.Fatalf("%v", out)
+	}
+	if rows[2]["source"] != "control" || rows[2]["state"] != "never_run" || rows[2]["site_id"] != float64(11) || rows[0]["source"] != "legacy" {
+		t.Fatalf("controller rows: %v", rows)
 	}
 	if raw, _ := json.Marshal(out); strings.Contains(string(raw), "raw-log") {
 		t.Fatal("log leaked")
 	}
 	v, _ = executeMCPTool("get_backup_overview", map[string]any{"attention_only": false, "client": "x"}, call)
 	out = v.(map[string]any)
-	if len(out["profiles"].([]map[string]any)) != 2 || out["unprotected_total"] != 1 {
+	if len(out["profiles"].([]map[string]any)) != 3 || out["unprotected_total"] != 0 || out["counts"].(map[string]int)["ok"] != 2 {
 		t.Fatalf("client filter: %v", out)
 	}
 }

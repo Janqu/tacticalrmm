@@ -384,6 +384,25 @@ von Betriebssystemdiensten oder zur Änderung von S3-Zugangsdaten auf Datenserve
 Control-Listen sind aktuell auf die neuesten 100 Einträge begrenzt; die
 RMM-Standortfilterung erweitert dieses Limit nicht.
 
+## MCP-Werkzeuge
+
+Die Backup-Werkzeuge des MCP-Servers sprechen dieselben RMM-Routen unter
+`/qdt_backup/control/` an wie die Oberfläche; Rollen und Standortgrenzen des API-Schlüssels
+gelten unverändert. Neu sind `list_backup_plans`, `save_backup_plan`,
+`add_backup_plan_member` (ersetzt das Zuweisen eines Profils und wendet den Plan sofort an),
+`apply_backup_plan`, `remove_backup_plan_member` und `get_backup_key_status`. Lauf-Werkzeuge
+(`start_backup`, `cancel_backup`, `restore_backup`, `verify_backup`, `browse_backup_files`,
+`copy_backup_key`, `list_backup_destinations`, `check_backup_recovery`) arbeiten mit `site_id`
+auf dem Controller; Profil-IDs sind Zeichenketten (UUID des Controllers oder Nummer eines
+Altprofils). Schreibende Aufrufe erhalten je Aufruf einen eigenen `Idempotency-Key`.
+
+Während des Umzugs liefern `list_backup_profiles`, `list_backup_runs` und
+`get_backup_overview` beide Quellen mit `source: control` bzw. `source: legacy`. Altprofile
+sind nur lesbar: Anlegen, Starten und Ändern lehnt der MCP-Server ab; erlaubt bleiben
+Pausieren (`update_backup_profile` mit `enabled=false`) und Archivieren, damit ein Gerät
+nach dem Planbeitritt nicht doppelt gesichert wird. Wiederherstellen aus alten Läufen
+bleibt möglich. Schlüsselpakete werden über MCP nicht ausgeliefert.
+
 ## Was das RMM dem Controller nicht glaubt
 
 - **Wiederherstellung und Prüfung:** Das RMM vermerkt jeden Auftrag als Prüfsumme über

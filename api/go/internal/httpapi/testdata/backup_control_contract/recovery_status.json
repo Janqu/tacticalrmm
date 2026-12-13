@@ -1,0 +1,17 @@
+{
+  "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+  "last_backup": {
+    "run_id": 41,
+    "status": "uploaded",
+    "finished_at": "2026-12-13T03:00:00Z"
+  },
+  "last_verified": {
+    "run_id": 42,
+    "source_run_id": 41,
+    "status": "verified",
+    "finished_at": "2026-12-13T03:00:00Z"
+  },
+  "last_restored": null,
+  "latest_backup_verified": true,
+  "last_failed_recovery": null
+}

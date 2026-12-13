@@ -20,6 +20,9 @@ func executeMCPBackup(name string, a map[string]any, call mcpAPICall) (any, erro
 	}
 	get := func(path string, q url.Values) (any, error) { return call("GET", base+path, q, nil) }
 	post := func(path string, data any) (any, error) { return call("POST", base+path, nil, data) }
+	if result, handled, err := executeMCPBackupControl(name, a, call); handled {
+		return result, err
+	}
 	switch name {
 	case "get_backup_overview":
 		return mcpBackupOverview(a, call)

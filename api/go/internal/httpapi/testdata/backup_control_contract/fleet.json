@@ -1,0 +1,124 @@
+[
+  {
+    "site_id": 11,
+    "can_manage": true,
+    "state": "ok",
+    "profiles": [
+      {
+        "storage_mode": "online",
+        "id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "name": "Server [Plan 1c2d3e4f]",
+        "agent_id": "AGENT-SRV",
+        "repo_id": "repo-1",
+        "paths": [
+          "C:/Daten"
+        ],
+        "created_at": "2026-12-13T01:00:00Z"
+      }
+    ],
+    "runs": [
+      {
+        "task": {
+          "kind": "verify",
+          "source_run_id": 41,
+          "source_agent_id": "AGENT-SRV",
+          "source_location": "online",
+          "restore_path": "",
+          "paths": []
+        },
+        "id": 42,
+        "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "agent_id": "AGENT-SRV",
+        "repo_id": "repo-1",
+        "status": "verified",
+        "created_at": "2026-12-13T04:00:00Z",
+        "finished_at": "2026-12-13T03:00:00Z",
+        "cancel_requested": false,
+        "bytes_uploaded": 0,
+        "trigger": "policy",
+        "profile_snapshot": {
+          "storage_mode": "online",
+          "id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+          "name": "Server [Plan 1c2d3e4f]",
+          "agent_id": "AGENT-SRV",
+          "repo_id": "repo-1",
+          "paths": [
+            "C:/Daten"
+          ],
+          "created_at": "2026-12-13T01:00:00Z"
+        }
+      },
+      {
+        "id": 41,
+        "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "agent_id": "AGENT-SRV",
+        "repo_id": "repo-1",
+        "status": "uploaded",
+        "created_at": "2026-12-13T02:00:00Z",
+        "finished_at": "2026-12-13T03:00:00Z",
+        "cancel_requested": false,
+        "bytes_uploaded": 52428800,
+        "trigger": "schedule",
+        "progress": {
+          "phase": "done",
+          "bytes_processed": 1073741824,
+          "bytes_estimated": 1073741824,
+          "files": 1200,
+          "current": ""
+        },
+        "profile_snapshot": {
+          "storage_mode": "online",
+          "id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+          "name": "Server [Plan 1c2d3e4f]",
+          "agent_id": "AGENT-SRV",
+          "repo_id": "repo-1",
+          "paths": [
+            "C:/Daten"
+          ],
+          "created_at": "2026-12-13T01:00:00Z"
+        }
+      },
+      {
+        "id": 40,
+        "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "agent_id": "AGENT-SRV",
+        "repo_id": "repo-1",
+        "status": "failed",
+        "created_at": "2026-12-13T01:00:00Z",
+        "finished_at": "2026-12-13T03:00:00Z",
+        "cancel_requested": false,
+        "bytes_uploaded": 0,
+        "trigger": "manual",
+        "started_by": "admin",
+        "profile_snapshot": {
+          "storage_mode": "online",
+          "id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+          "name": "Server [Plan 1c2d3e4f]",
+          "agent_id": "AGENT-SRV",
+          "repo_id": "repo-1",
+          "paths": [
+            "C:/Daten"
+          ],
+          "created_at": "2026-12-13T01:00:00Z"
+        }
+      }
+    ],
+    "alerts": [
+      {
+        "kind": "verify_overdue",
+        "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "profile_name": "Server [Plan 1c2d3e4f]",
+        "agent_id": "AGENT-SRV",
+        "since": "2026-12-13T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "site_id": 12,
+    "can_manage": false,
+    "state": "error",
+    "profiles": [],
+    "runs": [],
+    "alerts": []
+  }
+]

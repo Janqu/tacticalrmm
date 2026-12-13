@@ -1,0 +1,51 @@
+[
+  {
+    "id": "1c2d3e4f-0000-4000-8000-000000000001",
+    "name": "Server täglich",
+    "version": 3,
+    "settings": {
+      "source_kind": "files",
+      "paths": [
+        "C:/Daten"
+      ],
+      "excludes": [],
+      "vss_mode": "auto",
+      "storage_mode": "online",
+      "enabled": true,
+      "schedule": {
+        "calendar": {
+          "kind": "daily",
+          "time": "02:00",
+          "timezone": "Europe/Berlin"
+        }
+      },
+      "retention": {
+        "mode": "days",
+        "days": 30,
+        "versions": 0
+      },
+      "verify": {
+        "enabled": false,
+        "interval_seconds": 0
+      },
+      "upload_concurrency": 0
+    },
+    "members": [
+      {
+        "site_id": 11,
+        "agent_id": "AGENT-SRV",
+        "profile_id": "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11",
+        "key_ready": true,
+        "applied_version": 3,
+        "last_state": "done",
+        "last_error": "",
+        "hostname": "SRV01",
+        "plat": "windows",
+        "client": "Muster GmbH",
+        "site": "Zentrale"
+      }
+    ],
+    "limited": false,
+    "can_manage": true
+  }
+]

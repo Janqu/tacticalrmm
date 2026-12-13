@@ -45,9 +45,13 @@ func mcpBackupOverview(a map[string]any, call mcpAPICall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	fleet, err := mcpBackupFleet(call)
+	if err != nil {
+		return nil, err
+	}
 	client, _ := a["client"].(string)
 	inClient := func(name any) bool { return client == "" || strings.EqualFold(fmt.Sprint(name), client) }
-	protected := map[string]bool{}
+	protected := mcpBackupControlProtected(fleet)
 	profiles := map[string]map[string]any{}
 	for _, p := range mcpRows(raw) {
 		profiles[fmt.Sprint(p["id"])] = p
@@ -91,7 +95,7 @@ func mcpBackupOverview(a map[string]any, call mcpAPICall) (any, error) {
 			continue
 		}
 		row := mcpFields(p, "id name client site enabled recovery_ready overdue_at")
-		row["hostname"], row["state"], row["reasons"] = p["agent"], state, reasons
+		row["hostname"], row["state"], row["reasons"], row["source"] = p["agent"], state, reasons, "legacy"
 		if full := profiles[fmt.Sprint(p["id"])]; full != nil {
 			row["agent_id"], row["next_run_at"], row["version"] = full["agent"], full["next_run_at"], full["version"]
 		}
@@ -100,6 +104,21 @@ func mcpBackupOverview(a map[string]any, call mcpAPICall) (any, error) {
 			run["error"] = mcpBackupText(latest["error"], 400)
 			run["replica_error"] = mcpBackupText(latest["replica_error"], 400)
 			row["latest_run"] = run
+		}
+		rows = append(rows, row)
+	}
+	control, sites := mcpBackupControlOverview(fleet)
+	agentClient := map[string]any{}
+	for _, agent := range mcpRows(agents) {
+		agentClient[fmt.Sprint(agent["agent_id"])] = agent["client_name"]
+	}
+	for _, row := range control {
+		if !inClient(agentClient[fmt.Sprint(row["agent_id"])]) {
+			continue
+		}
+		counts[fmt.Sprint(row["state"])]++
+		if a["attention_only"] == true && len(mcpBackupAttention([]map[string]any{row})) == 0 {
+			continue
 		}
 		rows = append(rows, row)
 	}
@@ -112,8 +131,8 @@ func mcpBackupOverview(a map[string]any, call mcpAPICall) (any, error) {
 			unprotected = append(unprotected, mcpFields(agent, "agent_id hostname client_name site_name status plat monitoring_type"))
 		}
 	}
-	return map[string]any{"counts": counts, "profiles": rows, "unprotected_total": total, "unprotected_agents": unprotected,
-		"note": "Unprotected means no enabled, unarchived native profile. Backups made by other products or a separate backup controller are not visible here."}, nil
+	return map[string]any{"counts": counts, "profiles": rows, "unprotected_total": total, "unprotected_agents": unprotected, "control_sites": sites,
+		"note": "source=control: profile of a protection plan on the backup controller (site_id needed for its tools). source=legacy: former RMM-native profile, read-only except pausing and archiving. Unprotected means neither an enabled legacy profile nor a controller profile. Backups made by other products are not visible here."}, nil
 }
 
 // Read-only preflight: everything a restore needs, without touching an agent.
@@ -233,6 +252,23 @@ func mcpBackupPlanOptions(a map[string]any, call mcpAPICall) (any, error) {
 	} else {
 		return nil, err
 	}
-	out["next_steps"] = "Use list_backup_sources and browse_backup_source to choose paths, show the complete plan to the user, then create_backup_profile. It is saved paused; the user secures the recovery key in the RMM UI before it can be enabled."
+	plans, err := call("GET", mcpBackupControlBase+"plans/", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	summary := []map[string]any{}
+	for _, plan := range mcpRows(plans) {
+		row := mcpFields(plan, "id name version can_manage limited")
+		members, _ := plan["members"].([]any)
+		row["member_count"] = len(members)
+		for _, item := range members {
+			if m, _ := item.(map[string]any); m != nil && m["agent_id"] == agentID {
+				row["contains_device"] = true
+			}
+		}
+		summary = append(summary, row)
+	}
+	out["protection_plans"] = summary
+	out["next_steps"] = "New backups use protection plans on the backup controller. Pick a plan from protection_plans (or create one with save_backup_plan after showing it to the user), then add_backup_plan_member. existing_profiles are legacy RMM profiles: read-only, pause them once the plan has run."
 	return out, nil
 }

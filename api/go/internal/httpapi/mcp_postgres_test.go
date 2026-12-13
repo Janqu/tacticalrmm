@@ -91,7 +91,7 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	if err := tx.Model(&role).Update("can_write_mcp", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if result := call("archive_backup_profile", map[string]any{"profile_id": 1}); !strings.Contains(result, "MCP access denied") {
+	if result := call("archive_backup_profile", map[string]any{"profile_id": "1"}); !strings.Contains(result, "MCP access denied") {
 		t.Fatalf("MCP write denial: %s", result)
 	}
 	if err := tx.Model(&role).Update("can_write_mcp", true).Error; err != nil {
@@ -121,19 +121,19 @@ func TestMCPRealRoleScopeAndRevocationPostgres(t *testing.T) {
 	if result := call("list_backup_profiles", map[string]any{}); !strings.Contains(result, "Visible backup") || strings.Contains(result, "Hidden backup") || strings.Contains(result, `"isError":true`) {
 		t.Fatalf("backup scope: %s", result)
 	}
-	if result := call("archive_backup_profile", map[string]any{"profile_id": 1}); !strings.Contains(result, "403") {
+	if result := call("archive_backup_profile", map[string]any{"profile_id": "1"}); !strings.Contains(result, "403") {
 		t.Fatalf("read-only mutation: %s", result)
 	}
 	if err := tx.Model(&role).Update("can_manage_sites", true).Error; err != nil {
 		t.Fatal(err)
 	}
-	if result := call("archive_backup_profile", map[string]any{"profile_id": 2}); !strings.Contains(result, "404") {
+	if result := call("archive_backup_profile", map[string]any{"profile_id": "2"}); !strings.Contains(result, "404") {
 		t.Fatalf("cross-site mutation: %s", result)
 	}
-	if result := call("update_backup_profile", map[string]any{"profile_id": 1, "expected_version": 99, "name": "Conflict"}); !strings.Contains(result, "409") {
+	if result := call("update_backup_profile", map[string]any{"profile_id": "1", "expected_version": 99, "enabled": false}); !strings.Contains(result, "409") {
 		t.Fatalf("lost-update protection: %s", result)
 	}
-	if result := call("archive_backup_profile", map[string]any{"profile_id": 1}); strings.Contains(result, `"isError":true`) {
+	if result := call("archive_backup_profile", map[string]any{"profile_id": "1"}); strings.Contains(result, `"isError":true`) {
 		t.Fatalf("authorized archive: %s", result)
 	}
 	var archived bool

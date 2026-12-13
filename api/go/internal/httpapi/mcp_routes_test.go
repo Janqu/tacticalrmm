@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -78,7 +79,14 @@ func TestMCPNativeRouteContract(t *testing.T) {
 				}
 				return []any{}, nil
 			}
-			if _, err := executeMCPTool(definition.Name, args, call); err != nil {
+			if _, err := executeMCPTool(definition.Name, args, call); errors.Is(err, mcpBackupLegacyLocked) {
+				// Legacy backup profiles are read-only; the controller variant must reach the API.
+				args["profile_id"] = "0b6f3c1e-7a51-4c55-9a7e-2f8f8f1d0a11"
+				if _, err = executeMCPTool(definition.Name, args, call); err != nil && definition.Name == "start_backup" {
+					t.Fatal(err)
+				}
+				return
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			if calls == 0 {

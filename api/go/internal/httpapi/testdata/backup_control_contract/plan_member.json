@@ -1,0 +1,13 @@
+{
+  "site_id": 11,
+  "agent_id": "AGENT-PC",
+  "profile_id": "5d0c8a9b-1111-4c55-9a7e-2f8f8f1d0a22",
+  "key_ready": false,
+  "applied_version": 3,
+  "last_state": "done",
+  "last_error": "",
+  "hostname": "PC07",
+  "plat": "windows",
+  "client": "Muster GmbH",
+  "site": "Zentrale"
+}
