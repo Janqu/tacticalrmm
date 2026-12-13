@@ -55,7 +55,7 @@ def activate():
   sql="BEGIN; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s';\n"+(STAGE/'064_documentation_word.sql').read_text()+"\nCOMMIT;"
   subprocess.run(['runuser','-u','postgres','--','psql','-X','-v','ON_ERROR_STOP=1','-d','tacticalrmm'],input=sql,text=True,check=True)
   env={}
-  for line in pathlib.Path('/root/rmm-go-trial-20260927/api.env').read_text().splitlines():
+  for line in pathlib.Path('/etc/qdt-rmm/api.env').read_text().splitlines():
    if '=' in line and not line.lstrip().startswith('#'):
     key,value=line.split('=',1);env[key]=value.strip().strip(chr(34)).strip(chr(39))
   from urllib.parse import urlparse

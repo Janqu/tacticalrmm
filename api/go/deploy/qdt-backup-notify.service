@@ -9,11 +9,27 @@ User=tactical
 Group=tactical
 # DATABASE_URL and QDT_BACKUP_CONTROL_KEY_FILE (or QDT_INVENTORY_ATTACHMENT_KEY_FILE)
 # as used by the backup control API; the service account must be able to read the key file.
-EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+# root:root 0600; systemd reads it before switching to the service user.
+EnvironmentFile=/etc/qdt-rmm/api.env
 ExecStart=/opt/rmm-go-trial/backup-monitor --notify --disk-path=/ --disk-free-percent=10
 TimeoutStartSec=5min
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectSystem=full
-ProtectHome=read-only
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 UMask=0077

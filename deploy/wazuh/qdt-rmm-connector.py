@@ -9,7 +9,8 @@ Runs every minute (qdt-rmm-connector.timer). Talks outbound only:
 and runs the commands the RMM hands back (group, restart, upgrade, delete).
 The Wazuh API credentials never leave this host.
 
-Config: /etc/qdt-rmm-connector/config.json (root, 0600)
+Config: /etc/qdt-rmm-connector/config.json (root, 0600), handed to the
+unprivileged service through systemd LoadCredential ($CREDENTIALS_DIRECTORY)
   {"rmm_url": "https://api.example/wazuh/connector/sync/", "rmm_token": "…",
    "api_user": "qdt-rmm", "api_password": "…", "registration_host": "console.example"}
 """
@@ -24,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 VERSION = "1"
-CONFIG = "/etc/qdt-rmm-connector/config.json"
+CONFIG = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/qdt-rmm-connector"), "config.json")
 STATE = "/var/lib/qdt-rmm-connector/state.json"
 ALERTS = "/var/ossec/logs/alerts/alerts.json"
 API = "https://127.0.0.1:55000"
