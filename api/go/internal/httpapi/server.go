@@ -330,6 +330,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.registerSIEMReads(app)
 	s.registerSIEMExceptions(app)
 	s.registerWazuh(app)
+	s.registerFirewall(app)
 	s.registerAlertWrites(app)
 	s.registerAutomationPolicyWrites(app)
 	s.registerAutomationPolicyTasks(app)
@@ -461,6 +462,15 @@ func timeoutForRequest(method, path string) time.Duration {
 		}
 		if method == fiber.MethodDelete && (parts[4] == "delete-key" || parts[4] == "delete-value") {
 			return 40 * time.Second
+		}
+	}
+	if parts[1] == "agents" && parts[3] == "firewall" {
+		switch {
+		case method == fiber.MethodGet && len(parts) == 6 && parts[4] == "status",
+			method == fiber.MethodPost && len(parts) == 7 && parts[4] == "configs" && parts[5] == "capture":
+			return 70 * time.Second
+		case method == fiber.MethodPost && len(parts) == 6 && parts[4] == "actions":
+			return 610 * time.Second // firmware update waits up to 600 s for the agent
 		}
 	}
 	if method == fiber.MethodGet && parts[1] == "agents" {
