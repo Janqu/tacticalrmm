@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,8 @@ const siemAlertJoins = `JOIN agents_agent a ON a.id=e.agent_id
  JOIN clients_site s ON s.id=e.site_id AND s.id=a.site_id
  JOIN clients_client cl ON cl.id=s.client_id`
 
+var siemSourcePattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+
 const siemAlertColumns = `e.id,a.agent_id,a.hostname,s.name AS site,cl.name AS client,e.stream_id,e.sequence,e.time,
  e.source,e.kind,e.vector,e.severity,e.stage,e.direction,e.source_ip,e.source_port,e.destination_ip,e.destination_port,
  e.protocol,e.process,e.detail,e.event_id`
@@ -123,6 +126,12 @@ func (s *Server) readSIEMAlerts(c fiber.Ctx) error {
 			return fiber.NewError(400, "Invalid SIEM severity.")
 		}
 		query = query.Where("e.severity=?", severity)
+	}
+	if source := c.Query("source"); source != "" {
+		if !siemSourcePattern.MatchString(source) {
+			return fiber.NewError(400, "Invalid SIEM source.")
+		}
+		query = query.Where("e.source=?", source)
 	}
 	gaps := agentScope(db.Table("go_siem_cursor e").Joins(siemAlertJoins), c).
 		Where("e.lost_events>0 OR e.resets>0").

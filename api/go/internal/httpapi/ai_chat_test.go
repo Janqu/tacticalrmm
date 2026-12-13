@@ -140,7 +140,7 @@ func TestAIChatToolDispatch(t *testing.T) {
 	if len(args) != 3 {
 		t.Fatalf("arguments mutated: %v", args)
 	}
-	if len(aiChatTools) != 45 || !aiChatToolIndex["list_clients"].ReadOnly || aiChatToolIndex["run_command"].ReadOnly {
+	if len(aiChatTools) != 48 || !aiChatToolIndex["list_clients"].ReadOnly || aiChatToolIndex["run_command"].ReadOnly {
 		t.Fatal("catalog drift")
 	}
 }

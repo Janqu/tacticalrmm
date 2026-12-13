@@ -352,6 +352,9 @@ func aiDispatch(name string, a map[string]any, call aiCall) (any, error) {
 	if a["kind"] == "task" {
 		resource = "tasks"
 	}
+	if mcpWazuhTools[name] {
+		return executeMCPWazuh(name, a, mcpAPICall(call))
+	}
 	switch name {
 	case "list_clients":
 		rows, err := listOf("/clients/", nil)

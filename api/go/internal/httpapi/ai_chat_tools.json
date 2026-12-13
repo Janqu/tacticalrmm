@@ -1502,5 +1502,75 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "list_wazuh_agents",
+    "description": "List Wazuh agents with status, version, OS, groups, last keepalive and the mapped RMM device. With agent_id, only the Wazuh agent of that RMM device. The answer also lists visible RMM devices without a Wazuh agent (install candidates).",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_security_alerts",
+    "description": "List security (SIEM) alerts, newest first: Wazuh alerts (source \"wazuh\") and the RMM agent's own detections. Filter by device, severity or source. Page with before = next_before of the previous answer.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,32}$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_security_alert",
+    "description": "One security (SIEM) alert with full detail, e.g. the Wazuh rule, level, MITRE techniques and log line.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "alert_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "alert_id"
+      ],
+      "additionalProperties": false
+    }
   }
 ]

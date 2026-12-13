@@ -64,6 +64,9 @@ func executeMCPTool(name string, a map[string]any, call mcpAPICall) (any, error)
 	if mcpRemoteTools[name] {
 		return call("POST", "/remote-control/ai/"+name+"/", nil, a)
 	}
+	if mcpWazuhTools[name] {
+		return executeMCPWazuh(name, a, call)
+	}
 	if mcpArticleMediaTools[name] {
 		return executeMCPArticleMedia(name, a, call)
 	}

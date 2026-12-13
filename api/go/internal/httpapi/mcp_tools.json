@@ -4451,5 +4451,160 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_wazuh_overview",
+    "description": "Wazuh integration status: connector last sync, manager name and version, minimum alert level, alerts received and unmapped, Wazuh groups with agent counts, the install scripts and whether an enrollment password is set. Read this before installing agents or changing groups.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_wazuh_agents",
+    "description": "List Wazuh agents with status, version, OS, groups, last keepalive and the mapped RMM device. With agent_id, only the Wazuh agent of that RMM device. The answer also lists visible RMM devices without a Wazuh agent (install candidates).",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_wazuh_commands",
+    "description": "Recent queued and finished Wazuh commands for one Wazuh agent, with result and who queued them.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wazuh_id": {
+          "type": "string",
+          "pattern": "^[0-9]{3,6}$",
+          "description": "Wazuh agent ID, e.g. \"001\" (from list_wazuh_agents)."
+        }
+      },
+      "required": [
+        "wazuh_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_wazuh_command",
+    "description": "Queue a Wazuh command after user approval: assign_group or remove_group (group required), restart the agent, or upgrade it to the manager version. The connector on the manager runs it within about a minute; check the outcome with list_wazuh_commands. Deleting agents is only possible in the web interface.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wazuh_id": {
+          "type": "string",
+          "pattern": "^[0-9]{3,6}$",
+          "description": "Wazuh agent ID, e.g. \"001\" (from list_wazuh_agents)."
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "assign_group",
+            "remove_group",
+            "restart",
+            "upgrade"
+          ]
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "required": [
+        "wazuh_id",
+        "op"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "install_wazuh_agent",
+    "description": "Install or reinstall the Wazuh agent on an RMM device after user approval, using the library script for its platform (Windows, Linux, macOS). Manager address, version and enrollment password come from the server keystore. Enrolls the agent in the given Wazuh group (default \"default\") and links it to the device. Takes up to 3 minutes.",
+    "readOnly": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "default": "default"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_security_alerts",
+    "description": "List security (SIEM) alerts, newest first: Wazuh alerts (source \"wazuh\") and the RMM agent's own detections. Filter by device, severity or source. Page with before = next_before of the previous answer.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,200}$"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,32}$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_security_alert",
+    "description": "One security (SIEM) alert with full detail, e.g. the Wazuh rule, level, MITRE techniques and log line.",
+    "readOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "alert_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "alert_id"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
