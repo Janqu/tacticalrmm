@@ -5,11 +5,37 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# Dedicated account (see api/go/deploy/SYSTEMD_HARDENING.md):
+#   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qdt-rmm-connector
+# /var/ossec (bundled Python, alerts) is root:wazuh 0750 and the alert files are
+# wazuh:wazuh 0640, so the account needs the wazuh group (ossec before Wazuh 4.3).
+User=qdt-rmm-connector
+Group=qdt-rmm-connector
+SupplementaryGroups=wazuh
 ExecStart=/var/ossec/framework/python/bin/python3 /usr/local/sbin/qdt-rmm-connector.py
 TimeoutStartSec=300
+# config.json stays root:root 0600; systemd passes a private copy in
+# $CREDENTIALS_DIRECTORY. StateDirectory chowns the existing state to the account.
+LoadCredential=config.json:/etc/qdt-rmm-connector/config.json
+StateDirectory=qdt-rmm-connector
+StateDirectoryMode=0700
+UMask=0077
 NoNewPrivileges=yes
-ProtectSystem=strict
-ReadWritePaths=/var/lib/qdt-rmm-connector
-ReadOnlyPaths=/var/ossec/logs/alerts /etc/qdt-rmm-connector
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
 ProtectHome=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

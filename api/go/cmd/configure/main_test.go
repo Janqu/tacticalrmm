@@ -50,7 +50,7 @@ func TestConfigure(t *testing.T) {
 		}
 		values[key] = value
 	}
-	if len(values) != 12 || !strings.HasSuffix(string(data), "\n") {
+	if len(values) != 13 || !strings.HasSuffix(string(data), "\n") {
 		t.Fatal("unexpected configuration shape")
 	}
 	for key, want := range map[string]string{
@@ -74,6 +74,7 @@ func TestConfigure(t *testing.T) {
 		"POSTGRES_ADMIN_PASSWORD":  32,
 		"API_SECRET_KEY":           48,
 		"NATS_PASSWORD":            32,
+		"REDIS_PASSWORD":           32,
 		"BOOTSTRAP_ADMIN_PASSWORD": 24,
 	} {
 		value := values[key]

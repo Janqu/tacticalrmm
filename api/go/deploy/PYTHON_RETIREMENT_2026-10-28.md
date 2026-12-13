@@ -86,6 +86,8 @@ Native Werkzeuge auf Produktion:
 - `/usr/local/sbin/qdt-rmm-server-backup`
 - `/usr/local/sbin/qdt-rmm-server-restore-check BACKUP_DIRECTORY`
 - `qdt-rmm-server-backup.timer`, täglich 00:00 UTC; ersetzt den alten tactical-Cron.
+- Verschlüsselung (age/gpg), Offsite-Hook und Restore verschlüsselter Backups:
+  [SERVER_BACKUP.md](SERVER_BACKUP.md).
 
 Erste private Sicherung: `/rmmbackups/native/20261027T232707Z`, rund 3,9 GB.
 Sie enthält Custom-Dumps beider Datenbanken, DB-Rollen, Go-Binaries, wirksame

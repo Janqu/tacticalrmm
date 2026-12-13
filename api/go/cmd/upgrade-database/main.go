@@ -126,6 +126,8 @@ var migrations = []string{
 	"142_sensor_rules_probes.sql",
 	"143_ai_skills.sql",
 	"144_service_portal_attachments.sql",
+	"150_agent_token_hashes.sql",
+	"151_sealed_secrets.sql",
 	"152_totp_last_counter.sql",
 }
 

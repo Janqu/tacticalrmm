@@ -155,7 +155,7 @@ def activate():
         subprocess.run(["runuser","-u","postgres","--","psql","-X","-v","ON_ERROR_STOP=1","-d","tacticalrmm"],input=sql,text=True,check=True,stdout=subprocess.DEVNULL)
         grant_role_script = """import os,pathlib,re;from urllib.parse import urlparse
 values={}
-for line in pathlib.Path('/root/rmm-go-trial-20260927/api.env').read_text().splitlines():
+for line in pathlib.Path('/etc/qdt-rmm/api.env').read_text().splitlines():
  if '=' in line and not line.lstrip().startswith('#'):
   k,v=line.split('=',1);values[k]=v.strip().strip(chr(34)).strip(chr(39))
 role=urlparse(values['DATABASE_URL']).username

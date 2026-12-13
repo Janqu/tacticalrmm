@@ -84,7 +84,7 @@ def deploy(reuse_backup=None):
  anchor='    # Scoped agent installer API; background workers remain in the primary API.'
  assert before_api.count(anchor)==1
  after_api=before_api.replace(anchor,api_location+'\n'+anchor,1)
- env=env_file('/root/rmm-go-trial-20260927/api.env');url=urllib.parse.urlsplit(env['DATABASE_URL']);database=url.path.lstrip('/');dbuser=urllib.parse.unquote(url.username)
+ env=env_file('/etc/qdt-rmm/api.env');url=urllib.parse.urlsplit(env['DATABASE_URL']);database=url.path.lstrip('/');dbuser=urllib.parse.unquote(url.username)
  psql=['runuser','-u','postgres','--','psql','-X','-At','-v','ON_ERROR_STOP=1','-d',database]
  assert run(psql+['-c',"SELECT count(*) FROM information_schema.columns WHERE table_name='knox_authtoken' AND column_name='setup_only'"]).stdout.strip()==b'0','Production authentication schema changed'
  size=int(run(psql+['-c','SELECT pg_database_size(current_database())']).stdout)
@@ -114,7 +114,7 @@ User=tactical
 Group=www-data
 SupplementaryGroups=tactical
 WorkingDirectory=/rmm/api/tacticalrmm
-EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+EnvironmentFile=/etc/qdt-rmm/api.env
 EnvironmentFile=/etc/rmm-go-trial-agent-release.env
 EnvironmentFile=/etc/rmm-go-installer.env
 EnvironmentFile=/etc/rmm-go-patches.env

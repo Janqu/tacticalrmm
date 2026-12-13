@@ -97,13 +97,13 @@ func (s *Server) serviceDeviceIdentity(db *gorm.DB, c fiber.Ctx, lock bool) (ser
 		Joins("JOIN authtoken_token t ON t.user_id=u.id").
 		Joins("JOIN agents_agent a ON a.id=ds.agent_id AND a.site_id=ds.site_id").
 		Joins("JOIN clients_site cs ON cs.id=a.site_id AND cs.client_id=ds.client_id").
-		Select("ds.*,a.hostname,t.key AS agent_key").
+		Select("ds.*,a.hostname,t.key_hash AS agent_key").
 		Where("ds.digest=? AND ds.expires_at>?", portalDigest(raw), time.Now())
 	if lock {
 		q = q.Clauses(clause.Locking{Strength: "SHARE"})
 	}
 	err := q.Take(&identity).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && portalDigest(identity.AgentKey) != identity.Session.AgentTokenDigest) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && identity.AgentKey != "sha256:"+identity.Session.AgentTokenDigest) {
 		return identity, fiber.NewError(401, "Gerätesitzung wurde beendet. Bitte erneut verbinden.")
 	}
 	return identity, err

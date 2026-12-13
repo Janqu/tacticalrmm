@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -75,7 +76,33 @@ func (s *Server) snmpProbeDevices(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if raw, err = openProbeCommunities(raw); err != nil {
+		return err
+	}
 	c.Set("Cache-Control", "no-store")
 	c.Type("json")
 	return c.Send(raw)
+}
+
+// openProbeCommunities decrypts the sealed community of every device for the probe.
+func openProbeCommunities(raw []byte) ([]byte, error) {
+	var devices []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &devices); err != nil || len(devices) == 0 {
+		return raw, err
+	}
+	for _, device := range devices {
+		var id int64
+		var community string
+		if json.Unmarshal(device["id"], &id) != nil || json.Unmarshal(device["community"], &community) != nil {
+			return nil, errors.New("invalid SNMP device row")
+		}
+		plain, err := openSecret("qdt_snmp_snmpdevice", id, "community", community)
+		if err != nil {
+			return nil, err
+		}
+		if device["community"], err = json.Marshal(plain); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(devices)
 }

@@ -45,7 +45,7 @@ Type=simple
 User=tactical
 Group=www-data
 WorkingDirectory=/rmm/api/tacticalrmm
-EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+EnvironmentFile=/etc/qdt-rmm/api.env
 Environment=CORS_ALLOWED_ORIGINS=https://rmm.q-dt.de
 ExecStart=/opt/rmm-go-trial/dashboard-live-20261106
 Restart=on-failure

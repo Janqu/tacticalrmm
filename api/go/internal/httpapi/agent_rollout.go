@@ -152,7 +152,7 @@ func rolloutPackage(hashes map[string]string, version, base, platform, arch stri
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"url": base + "/" + name, "version": version, "inno": name, "sha256": hashes[name]}, nil
+	return map[string]string{"url": base + "/" + name, "version": version, "inno": name, "sha256": hashes[name], "signature": agentUpdateSignature(hashes, name)}, nil
 }
 func (s *Server) createAgentRollout(c fiber.Ctx) error {
 	return s.createAgentRolloutWithManifest(c, loadAgentUpdateManifest)

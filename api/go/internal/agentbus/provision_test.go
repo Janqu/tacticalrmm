@@ -208,3 +208,30 @@ func TestAgentPublishStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisionerUsesStoredHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	p, err := NewProvisioner(path, "svc", strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := bcrypt.GenerateFromPassword([]byte("new-token"), bcrypt.MinCost)
+	// A hashed row has no plaintext; a row with neither is skipped.
+	creds := []brokerCredential{{AgentID: "agent-a", Hash: string(stored)}, {AgentID: "agent-b"}, {AgentID: "agent-c", Hash: "not-bcrypt"}}
+	if err := p.write(creds); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	var config struct {
+		Authorization struct {
+			Users []brokerUser `json:"users"`
+		} `json:"authorization"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	users := config.Authorization.Users
+	if len(users) != 2 || users[1].User != "agent-a" || users[1].Password != string(stored) {
+		t.Fatalf("unexpected users %+v", users)
+	}
+}

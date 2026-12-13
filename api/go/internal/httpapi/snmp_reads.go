@@ -47,7 +47,11 @@ type snmpDeviceRow struct {
 }
 
 func (r *snmpDeviceRow) prepareResponse(now time.Time) {
-	r.Community = maskToken(r.Community).(string)
+	if plain, err := openSecret("qdt_snmp_snmpdevice", r.ID, "community", r.Community); err == nil {
+		r.Community = maskToken(plain).(string)
+	} else {
+		r.Community = "••••" // sealed without a usable key: show nothing of it
+	}
 	r.Status = "pending"
 	if r.LastSeen != nil {
 		r.Status = "offline"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
 	"github.com/gofiber/fiber/v3"
@@ -28,6 +29,9 @@ func (s *Server) authenticateAgentCallback(c fiber.Ctx) error {
 		return err
 	}
 	c.Locals(agentCallbackPrincipalKey{}, user)
+	if agentTokenRotationDue(user, s.AgentTokenRotation, time.Now()) {
+		c.Set(agentTokenRotateHeader, "1")
+	}
 	return c.Next()
 }
 

@@ -151,6 +151,8 @@ services:
       - ./api/go/migrations/142_sensor_rules_probes.sql:/docker-entrypoint-initdb.d/142_sensor_rules_probes.sql:ro
       - ./api/go/migrations/143_ai_skills.sql:/docker-entrypoint-initdb.d/143_ai_skills.sql:ro
       - ./api/go/migrations/144_service_portal_attachments.sql:/docker-entrypoint-initdb.d/144_service_portal_attachments.sql:ro
+      - ./api/go/migrations/150_agent_token_hashes.sql:/docker-entrypoint-initdb.d/150_agent_token_hashes.sql:ro
+      - ./api/go/migrations/151_sealed_secrets.sql:/docker-entrypoint-initdb.d/151_sealed_secrets.sql:ro
       - ./api/go/migrations/152_totp_last_counter.sql:/docker-entrypoint-initdb.d/152_totp_last_counter.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
@@ -159,18 +161,30 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+    networks: [backend]
 
   redis:
     image: redis:7-alpine
-    command: [redis-server, --appendonly, 'yes']
+    environment:
+      # redis-cli (healthcheck) reads REDISCLI_AUTH. The password reaches
+      # redis-server via stdin, not argv, so host `ps` does not show it.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Add REDIS_PASSWORD=<openssl rand -hex 32> to .env, see README}
+    command:
+      - sh
+      - -c
+      - |
+        exec redis-server - --appendonly yes <<EOF
+        requirepass $$REDISCLI_AUTH
+        EOF
     volumes:
       - redis:/data
     healthcheck:
-      test: [CMD, redis-cli, ping]
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    networks: [backend]
 
   nats:
     image: nats:2.11-alpine
@@ -198,6 +212,7 @@ services:
       db:
         condition: service_healthy
     restart: 'no'
+    networks: [backend]
 
   api:
     image: qdt-rmm-api:local
@@ -207,8 +222,8 @@ services:
     environment:
       DATABASE_URL: postgres://qdt_rmm:${POSTGRES_PASSWORD}@db:5432/qdt_rmm?sslmode=disable
       API_SECRET_KEY: ${API_SECRET_KEY:?Run go run ./api/go/cmd/configure/main.go first}
-      REDIS_URL: redis://redis:6379/0
-      DJANGO_CACHE_REDIS_URL: redis://redis:6379/10
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      DJANGO_CACHE_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/10
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       NATS_USER: qdt-rmm
       NATS_PASSWORD: ${NATS_PASSWORD}
@@ -216,6 +231,8 @@ services:
       NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
       NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
       NATS_AUTH_CONFIG: /app/nats-config/auth.conf
+      # Keyring for sealed database secrets (api/go/deploy/SECRETS_AT_REST.md); empty: secret writes are refused.
+      QDT_ATTACHMENT_KEY: ${QDT_ATTACHMENT_KEY:-}
       SERVICE_DESK_SETTINGS_DIR: /app/service-desk-settings
       AGENT_TELEMETRY: 'true'
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
@@ -254,6 +271,7 @@ services:
     restart: unless-stopped
     networks:
       default:
+      backend:
       remote-proxy:
         ipv4_address: 172.31.254.2
 
@@ -289,6 +307,7 @@ services:
       NATS_TLS_CA_FILE: /app/nats-tls/ca.pem
       NATS_TLS_CERT_FILE: /app/nats-tls/api.pem
       NATS_TLS_KEY_FILE: /app/nats-tls/api-key.pem
+      QDT_ATTACHMENT_KEY: ${QDT_ATTACHMENT_KEY:-}
       QDT_EMAIL_DELIVERIES_ENABLED: ${QDT_EMAIL_DELIVERIES_ENABLED:-false}
       QDT_MATRIX_DELIVERIES_ENABLED: ${QDT_MATRIX_DELIVERIES_ENABLED:-false}
       QDT_SMS_DELIVERIES_ENABLED: ${QDT_SMS_DELIVERIES_ENABLED:-false}
@@ -300,6 +319,7 @@ services:
     volumes:
       - ./nats-tls:/app/nats-tls:ro
     restart: 'no'
+    networks: [default, backend]
 
   web:
     image: qdt-rmm-web:local
@@ -323,6 +343,11 @@ volumes:
   service-desk-settings:
 
 networks:
+  # PostgreSQL and Redis only: web/nginx and NATS are not attached, and the
+  # internal network has no route out. Traffic stays on this host-local
+  # bridge, so the database URLs keep sslmode=disable.
+  backend:
+    internal: true
   remote-proxy:
     internal: true
     ipam:

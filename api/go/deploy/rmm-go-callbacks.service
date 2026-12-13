@@ -8,17 +8,36 @@ User=tactical
 Group=www-data
 SupplementaryGroups=tactical
 WorkingDirectory=/rmm/api/tacticalrmm
-EnvironmentFile=/root/rmm-go-trial-20260927/api.env
+# root:root 0600; systemd reads it before switching to the service user.
+EnvironmentFile=/etc/qdt-rmm/api.env
 EnvironmentFile=/etc/rmm-go-trial-agent-release.env
 EnvironmentFile=/etc/rmm-go-installer.env
 EnvironmentFile=/etc/qdt-rmm/callbacks.env
 ExecStart=/opt/rmm-go-trial/callback-api-20261028
 Restart=on-failure
 RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=full
-ProtectHome=read-only
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+# The API writes only here, and only when the matching feature is configured
+# (service-desk/MDM settings, report assets). Missing paths are ignored.
+ReadWritePaths=-/var/lib/qdt-rmm -/opt/tactical/reporting/assets
+ProtectHome=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 TimeoutStopSec=25
 
 [Install]

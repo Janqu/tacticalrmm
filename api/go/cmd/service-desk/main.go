@@ -61,6 +61,9 @@ func run(logger *slog.Logger) error {
 	app := httpapi.NewServiceDesk(db, logger, origins, config)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := httpapi.LoadSecretKeyring(os.Getenv); err != nil {
+		return err
+	}
 	attachments := &httpapi.Server{DB: db, Logger: logger, Scanner: scanner, Attachments: store}
 	go func() { _ = attachments.RunAttachmentScanner(ctx) }()
 	// Automatic AI analysis of new tickets; idle unless switched on in the KI-Assistent settings.

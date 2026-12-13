@@ -135,7 +135,7 @@ func TestDeviceMessagesPostgres(t *testing.T) {
 	}
 	exec(strings.NewReplacer("public.", schema+".", "SCHEMA IF NOT EXISTS public", "SCHEMA IF NOT EXISTS "+schema, "search_path TO public", "search_path TO "+schema).Replace(string(initial)))
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"070_service_device_sessions.sql", "106_device_messages.sql", "106_device_messages.sql", "109_device_message_permission.sql", "109_device_message_permission.sql"} {
+	for _, name := range []string{"070_service_device_sessions.sql", "150_agent_token_hashes.sql", "106_device_messages.sql", "106_device_messages.sql", "109_device_message_permission.sql", "109_device_message_permission.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

@@ -17,9 +17,13 @@ import (
 	"gorm.io/gorm"
 )
 
+// brokerCredential is one agent's NATS login. Hash is the stored bcrypt of the token
+// (migration 150); Token is the legacy plaintext key, used only while Hash is missing.
 type brokerCredential struct {
+	UserID  int64
 	AgentID string
 	Token   string
+	Hash    string
 	// CheckinSubject: the agent's last check-in arrived on <id>.checkin.
 	CheckinSubject bool
 }
@@ -105,14 +109,30 @@ func (p *Provisioner) Sync(ctx context.Context, db *gorm.DB) error {
 		return errors.New("missing NATS credential database")
 	}
 	var credentials []brokerCredential
-	if err := db.WithContext(ctx).Raw(`SELECT a.agent_id, t.key AS token,
+	if err := db.WithContext(ctx).Raw(`SELECT u.id AS user_id, a.agent_id,
+		CASE WHEN t.key LIKE 'hashed:%' THEN '' ELSE t.key END AS token, COALESCE(t.nats_password_hash,'') AS hash,
 		COALESCE(a.remote_control->>'telemetry_checkin' = 'true', false) AS checkin_subject
 		FROM agents_agent a JOIN accounts_user u ON u.agent_id = a.id
 		JOIN authtoken_token t ON t.user_id = u.id
 		WHERE u.is_active = true AND u.username = a.agent_id ORDER BY a.agent_id`).Scan(&credentials).Error; err != nil {
 		return errors.New("cannot read NATS credentials")
 	}
-	return p.write(credentials)
+	if err := p.write(credentials); err != nil {
+		return err
+	}
+	// Persist bcrypt hashes of legacy plaintext keys, so the plaintext can be dropped later
+	// (see deploy/SECRETS_AT_REST.md). Only rows whose key is unchanged are updated.
+	for _, credential := range credentials {
+		cached, ok := p.hashes[credential.AgentID]
+		if credential.Hash != "" || credential.Token == "" || !ok {
+			continue
+		}
+		if err := db.WithContext(ctx).Exec(`UPDATE authtoken_token SET nats_password_hash=? WHERE user_id=? AND nats_password_hash IS NULL AND key=?`,
+			cached.hash, credential.UserID, credential.Token).Error; err != nil {
+			return errors.New("cannot store NATS credential hash")
+		}
+	}
+	return nil
 }
 
 func (p *Provisioner) write(credentials []brokerCredential) error {
@@ -151,14 +171,20 @@ func (p *Provisioner) write(credentials []brokerCredential) error {
 		id := credential.AgentID
 		// Reserved subjects cannot be agent identities. Invalid records are
 		// excluded so one corrupt row cannot prevent revoking another agent.
-		if !literalSubject(id) || strings.HasPrefix(id, "_") || id == p.serviceUser || credential.Token == "" || len(credential.Token) > 72 {
+		if !literalSubject(id) || strings.HasPrefix(id, "_") || id == p.serviceUser || (credential.Hash == "" && (credential.Token == "" || len(credential.Token) > 72)) {
 			continue
 		}
 		if _, duplicate := next[id]; duplicate {
 			return errors.New("duplicate NATS identity")
 		}
-		agent, err := user(id, credential.Token)
-		if err != nil {
+		var agent brokerUser
+		if credential.Hash != "" {
+			if !strings.HasPrefix(credential.Hash, "$2") {
+				continue
+			}
+			next[id] = passwordHash{hash: credential.Hash}
+			agent = brokerUser{User: id, Password: credential.Hash}
+		} else if agent, err = user(id, credential.Token); err != nil {
 			return err
 		}
 		agent.Permissions = &brokerPermissions{Publish: agentPublish(id, p.strict(credential)), Subscribe: []string{id}}

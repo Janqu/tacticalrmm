@@ -375,7 +375,7 @@ func (s *Server) autoUpdateAgents(ctx context.Context, bus JobPublisher, now tim
 				if err != nil {
 					return errors.New("published agent package has no verified checksum")
 				}
-				details = map[string]any{"url": base + "/" + name, "version": latest, "inno": name, "sha256": hashes[name]}
+				details = map[string]any{"url": base + "/" + name, "version": latest, "inno": name, "sha256": hashes[name], "signature": agentUpdateSignature(hashes, name)}
 				stats.Due++
 				if dryRun {
 					return nil

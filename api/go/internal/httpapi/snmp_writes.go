@@ -325,16 +325,33 @@ func (s *Server) saveSNMPDevice(c fiber.Ctx) error {
 		}
 		now := time.Now().UTC()
 		updates["modified_time"] = now
+		// The community is sealed to the row id, so a new row gets it right after the insert.
+		community, setCommunity := updates["community"].(string)
 		if create {
 			updates["created_time"] = now
+			updates["community"] = ""
 			if err := tx.Table("qdt_snmp_snmpdevice").Create(updates).Error; err != nil {
 				return err
 			}
 			if err := tx.Raw("SELECT currval(pg_get_serial_sequence('qdt_snmp_snmpdevice','id'))").Scan(&id).Error; err != nil {
 				return err
 			}
-		} else if err := tx.Table("qdt_snmp_snmpdevice").Where("id=?", id).Updates(updates).Error; err != nil {
-			return err
+			delete(updates, "community")
+		}
+		if setCommunity {
+			sealed, err := sealSecret("qdt_snmp_snmpdevice", id, "community", community)
+			if err != nil {
+				return err
+			}
+			if create {
+				updates = map[string]any{}
+			}
+			updates["community"] = sealed
+		}
+		if len(updates) > 0 {
+			if err := tx.Table("qdt_snmp_snmpdevice").Where("id=?", id).Updates(updates).Error; err != nil {
+				return err
+			}
 		}
 		if setChannels {
 			if err := tx.Exec("DELETE FROM qdt_snmp_snmpdevice_matrix_channels WHERE snmpdevice_id=?", id).Error; err != nil {

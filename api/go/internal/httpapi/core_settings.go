@@ -54,6 +54,9 @@ func readCore(tx *gorm.DB, lock bool) (map[string]any, error) {
 		row[field] = row[field+"_id"]
 		delete(row, field+"_id")
 	}
+	if err := openCoreSecrets(row); err != nil {
+		return nil, err
+	}
 	return row, nil
 }
 
@@ -211,7 +214,7 @@ func (s *Server) updateCoreSettings(c fiber.Ctx) error {
 		// The shown token is masked; an unchanged masked value keeps the stored one.
 		for _, field := range maskedTokenFields {
 			if text, ok := values[field].(string); ok && strings.Contains(text, "•") {
-				values[field] = before[field]
+				delete(values, field) // not rewritten, so it needs no key and keeps its seal
 			}
 		}
 		after := map[string]any{}
@@ -282,6 +285,9 @@ func (s *Server) updateCoreSettings(c fiber.Ctx) error {
 			}
 		}
 		set = columns
+		if err := sealCoreSecrets(int64(checkResultInt(before["id"])), set); err != nil {
+			return err
+		}
 		if err := tx.Table(coreSettingsTable).Where("id = ?", before["id"]).Updates(set).Error; err != nil {
 			return err
 		}

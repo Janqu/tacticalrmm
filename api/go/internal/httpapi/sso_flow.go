@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
+	"github.com/Janqu/qdt-rmm-go/internal/attachcrypt"
 	"github.com/Janqu/qdt-rmm-go/internal/audit"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
@@ -853,7 +854,7 @@ func (h *ssoHandlers) ssoSignup(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identity 
 		"client_tree_sort": "alphafail", "client_tree_splitter": 11, "loading_bar_color": "red",
 		"dash_info_color": "info", "dash_positive_color": "positive", "dash_negative_color": "negative",
 		"dash_warning_color": "warning", "clear_search_when_switching": true, "is_installer_user": false,
-		"totp_key": base32.StdEncoding.EncodeToString(secret[:]), // pyotp.random_base32(): not used for SSO
+		"totp_key": "", // sealed below, once the row id is known
 		"role_id":  role,
 	}
 	if err := tx.Table("accounts_user").Create(row).Error; err != nil {
@@ -862,6 +863,15 @@ func (h *ssoHandlers) ssoSignup(c fiber.Ctx, tx *gorm.DB, app *ssoApp, identity 
 	if err := tx.Where("username = ?", username).First(user).Error; err != nil {
 		return "", err
 	}
+	// pyotp.random_base32(): not used for SSO. Without a keyring it stays empty, never plaintext.
+	totp, err := secretKeys.Load().SealField(base32.StdEncoding.EncodeToString(secret[:]), attachcrypt.FieldContext("accounts_user", user.ID, "totp_key"))
+	if err != nil && !errors.Is(err, attachcrypt.ErrNoKeyring) {
+		return "", err
+	}
+	if err := tx.Table("accounts_user").Where("id = ?", user.ID).Update("totp_key", totp).Error; err != nil {
+		return "", err
+	}
+	user.TOTPKey = &totp
 	if storedEmail != "" {
 		if err := tx.Table("account_emailaddress").Create(map[string]any{
 			"user_id": user.ID, "email": storedEmail, "verified": identity.EmailVerified, "primary": true,

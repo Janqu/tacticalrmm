@@ -46,6 +46,9 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	if err := httpapi.LoadSecretKeyring(os.Getenv); err != nil {
+		return err
+	}
 	s := &httpapi.Server{DB: db, MatrixDeliveriesEnabled: *matrix, AgentAPIURL: os.Getenv("AGENT_API_URL")}
 	now := time.Now().UTC()
 	if *notify {
