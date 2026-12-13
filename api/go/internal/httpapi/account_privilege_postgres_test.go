@@ -327,3 +327,54 @@ func TestCoreSettingsSecretsMaskedPostgres(t *testing.T) {
 		t.Fatalf("stored secrets %v err=%v", stored, err)
 	}
 }
+
+// block_dashboard_login ends Knox sessions but keeps API keys; blocking,
+// deactivating or changing the role deletes the user's tokens.
+func TestDashboardBlockEndsSessionsPostgres(t *testing.T) {
+	db := accountSecurityDB(t)
+	s := securityServer(db)
+	app := fiber.New(fiber.Config{ErrorHandler: s.handleError})
+	app.Get("/probe", s.authenticate, func(c fiber.Ctx) error { return c.SendStatus(200) })
+	app.Put("/accounts/:pk/users/", s.authenticate, s.updateAccount)
+	if err := db.Create(&accounts.APIKey{Name: "k", UserID: 1, Key: accounts.HashAPIKey("block-test-key")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	session := securitySession(t, db, 1, false)
+	securityCall(t, app, "GET", "/probe", session, "", nil, 200)
+	if err := db.Model(&accounts.User{}).Where("id = 1").Update("block_dashboard_login", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	securityCall(t, app, "GET", "/probe", session, "", nil, 401)
+	securityCall(t, app, "GET", "/probe", "", "block-test-key", nil, 200)
+	if err := db.Model(&accounts.User{}).Where("id = 1").Updates(map[string]any{"block_dashboard_login": false, "is_installer_user": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&accounts.User{}).Where("id = 1").Update("block_dashboard_login", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	securityCall(t, app, "GET", "/probe", session, "", nil, 200) // installer user keeps its Knox token
+	if err := db.Model(&accounts.User{}).Where("id = 1").Updates(map[string]any{"block_dashboard_login": false, "is_installer_user": false}).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := securitySession(t, db, 2, false)
+	for _, change := range []map[string]any{{"first_name": "x"}, {"block_dashboard_login": true}, {"block_dashboard_login": false, "role": nil}} {
+		target := securitySession(t, db, 1, false)
+		securityCall(t, app, "PUT", "/accounts/1/users/", admin, "", change, 200)
+		var tokens int64
+		if err := db.Model(&accounts.Token{}).Where("user_id = 1 AND digest = ?", mustDigest(t, target)).Count(&tokens).Error; err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int64{true: 1, false: 0}[len(change) == 1 && change["first_name"] != nil]; tokens != want {
+			t.Fatalf("%v: %d tokens left, want %d", change, tokens, want)
+		}
+	}
+}
+
+func mustDigest(t *testing.T, raw string) string {
+	t.Helper()
+	digest, err := accounts.TokenDigest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
