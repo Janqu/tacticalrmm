@@ -164,7 +164,9 @@ func (s *Server) discoverSNMPDevice(c fiber.Ctx) error {
 		if err := db.Table("qdt_snmp_snmpdevice").Select("community").Where("id=? AND site_id=?", id, connection.Site).Take(&row).Error; err != nil {
 			return lookupError(err, "SnmpDevice")
 		}
-		connection.Community = row.Community
+		if connection.Community, err = openSecret("qdt_snmp_snmpdevice", id, "community", row.Community); err != nil {
+			return err
+		}
 	}
 	// Stored masked values are untrusted too; validate after resolving the secret.
 	if err := validateSNMPDiscoverCommunity(connection.Community); err != nil {

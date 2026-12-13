@@ -151,6 +151,7 @@ services:
       - ./api/go/migrations/142_sensor_rules_probes.sql:/docker-entrypoint-initdb.d/142_sensor_rules_probes.sql:ro
       - ./api/go/migrations/143_ai_skills.sql:/docker-entrypoint-initdb.d/143_ai_skills.sql:ro
       - ./api/go/migrations/144_service_portal_attachments.sql:/docker-entrypoint-initdb.d/144_service_portal_attachments.sql:ro
+      - ./api/go/migrations/151_sealed_secrets.sql:/docker-entrypoint-initdb.d/151_sealed_secrets.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

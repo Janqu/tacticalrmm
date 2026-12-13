@@ -174,6 +174,9 @@ func (s *Server) loadRustDeskOIDC(db *gorm.DB) (*rustDeskOIDCConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.SigningKey, err = openSecretBytes("qdt_rustdesk_oidc", int64(cfg.ID), "signing_key", cfg.SigningKey); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 
@@ -225,7 +228,13 @@ func (s *Server) rustDeskOIDCSettings(c fiber.Ctx) error {
 				return err
 			}
 			out["client_id"] = cfg.ClientID
-			return tx.Save(cfg).Error
+			stored := *cfg
+			sealed, err := sealSecret("qdt_rustdesk_oidc", int64(cfg.ID), "signing_key", string(cfg.SigningKey))
+			if err != nil {
+				return err
+			}
+			stored.SigningKey = []byte(sealed)
+			return tx.Save(&stored).Error
 		})
 		if err != nil {
 			return err

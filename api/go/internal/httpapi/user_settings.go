@@ -54,8 +54,12 @@ func (s *Server) setupTOTP(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		sealed, err := sealSecret("accounts_user", user.ID, "totp_key", secret)
+		if err != nil {
+			return err
+		}
 		// Django saves with update_fields=["totp_key"]. Audit timestamps stay unchanged.
-		if err := tx.Model(&user).UpdateColumn("totp_key", secret).Error; err != nil {
+		if err := tx.Model(&user).UpdateColumn("totp_key", sealed).Error; err != nil {
 			return err
 		}
 		response = struct {
@@ -204,9 +208,9 @@ func requireAccountReauthentication(tx *gorm.DB, c fiber.Ctx) error {
 		return err
 	}
 	valid, _ := accounts.VerifyPassword(input.Password, user.Password)
-	secret := ""
-	if user.TOTPKey != nil {
-		secret = *user.TOTPKey
+	secret, err := totpSecret(user)
+	if err != nil {
+		return err
 	}
 	if !user.IsActive || !valid || !accounts.VerifyTOTP(secret, input.TOTP, time.Now()) {
 		return fiber.NewError(403, "Current password and two-factor code are required.")

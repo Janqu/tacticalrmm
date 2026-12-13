@@ -121,6 +121,7 @@ func New(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s.Scanner = config.Scanner
 	s.Attachments = config.Attachments
 	s.CredentialKeys = config.CredentialKeys
+	UseSecretKeyring(config.CredentialKeys)
 	s.AutomationFlowsEnabled = config.AutomationFlowsEnabled
 	s.WindowsSetupFile = config.WindowsSetupFile
 	s.WindowsSetupSHA256 = config.WindowsSetupSHA256

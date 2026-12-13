@@ -150,9 +150,9 @@ func (s *Server) login(c fiber.Ctx) error {
 		if !user.IsSuperuser && core.BlockLocalUserLogon {
 			return nil
 		}
-		secret := ""
-		if user.TOTPKey != nil {
-			secret = *user.TOTPKey
+		secret, err := totpSecret(user)
+		if err != nil {
+			return err
 		}
 		if check && secret != "" {
 			status, response = 200, fiber.Map{"totp": true}

@@ -34,6 +34,9 @@ func run() error {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
+	if err := httpapi.LoadSecretKeyring(os.Getenv); err != nil {
+		return err
+	}
 	server := &httpapi.Server{DB: db}
 	if *preview != "" {
 		result, err := server.PreviewLegacyReport(ctx, *id, time.Now().UTC())
