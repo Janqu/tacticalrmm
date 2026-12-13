@@ -78,6 +78,18 @@ func (s *Server) agentTerminalWS(c fiber.Ctx, origins []string) error {
 			_, err := s.terminalTicketPrincipal(ctx, ticket, time.Now())
 			return err
 		}
+	} else {
+		// access_token-Weg: agentSessionValidator teilt sich das Kommando-WS und prüft
+		// keine Einwilligung; das Terminal sperrt eine nachträglich verlangte trotzdem.
+		authorized := validate
+		validate = func(ctx context.Context) error {
+			if err := authorized(ctx); err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return s.requireNoRemoteConsent(ctx, id)
+		}
 	}
 	t := terminalSession{agentID: id, sessionID: strings.Clone(sessionID), plat: agent.Plat, defaultShell: shell, validate: validate,
 		record: s.terminalAuditor(principal(c).User.Username, agent.Hostname, id, strings.Clone(sessionID), strings.Clone(c.IP()))}
@@ -125,13 +137,15 @@ func (s *Server) terminalSession(w *wsConn, t terminalSession) {
 		startedAt time.Time
 		shells    []string
 	)
-	record := func(event string, metadata map[string]any) {
+	record := func(event string, metadata map[string]any) error {
 		if t.record == nil {
-			return
+			return nil
 		}
-		if err := t.record(context.Background(), event, metadata); err != nil {
+		err := t.record(context.Background(), event, metadata)
+		if err != nil {
 			s.Logger.Error("terminal audit failed", "agent_id", t.agentID, "event", event, "error", err)
 		}
+		return err
 	}
 	defer func() {
 		if !startedAt.IsZero() {
@@ -236,12 +250,20 @@ func (s *Server) terminalSession(w *wsConn, t terminalSession) {
 			if err == nil {
 				err = publish("terminal_start", map[string]any{"shell": shell}, map[string]any{"run_as_user": runAsUser})
 			}
+			if err == nil && record("start", map[string]any{"shell": shell, "run_as_user": runAsUser}) != nil {
+				// Ohne Start-Audit läuft keine Shell: sofort beenden und dem Client melden.
+				publish("terminal_kill", map[string]any{}, nil)
+				started.Store(false)
+				if terminalError("Terminal session could not be audited.", "terminal_audit_failed") != nil {
+					return
+				}
+				continue
+			}
 			if err == nil {
 				if startedAt.IsZero() {
 					startedAt = time.Now()
 				}
 				shells = append(shells, shell)
-				record("start", map[string]any{"shell": shell, "run_as_user": runAsUser})
 			}
 			if err != nil {
 				s.Logger.Error("terminal start failed", "agent_id", t.agentID, "error", err)

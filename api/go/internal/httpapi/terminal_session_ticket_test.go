@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,6 +191,10 @@ func TestTerminalTicketPrincipalConsentAndAudit(t *testing.T) {
 	if got := status("/agents/agent-a-0123456789abcdefgh/files/mkdir/"); got != 409 {
 		t.Fatalf("file write despite required consent: %d", got)
 	}
+	// Dieselbe Prüfung läuft alle 5 s und vor jedem Frame der offenen Sitzung.
+	if _, err := s.terminalTicketPrincipal(ctx, ticket, now); err == nil {
+		t.Fatal("open terminal session survives required consent")
+	}
 
 	record := s.terminalAuditor("alice", "host-a", "agent-a-0123456789abcdefgh", "sid", "192.0.2.1")
 	if err := record(ctx, "end", map[string]any{"duration_seconds": int64(3), "shells": []string{"bash"}}); err != nil {
@@ -197,5 +203,95 @@ func TestTerminalTicketPrincipalConsentAndAudit(t *testing.T) {
 	var row struct{ Action, Message string }
 	if err := tx.Raw(`SELECT action, message FROM logs_auditlog WHERE username='alice' AND agent_id='agent-a-0123456789abcdefgh' AND debug_info->>'ip'='192.0.2.1' AND (after_value->>'duration_seconds')::int=3`).Scan(&row).Error; err != nil || row.Action != "terminal_session" {
 		t.Fatal("audit entry missing", err, row)
+	}
+}
+
+// Wird während einer offenen Sitzung eine Einwilligung verlangt, scheitert der
+// Validator: der nächste Frame beendet die Sitzung, ein neuer Start erreicht den Agent nicht.
+func TestTerminalSessionClosesWhenConsentTurnsOn(t *testing.T) {
+	broker := fakeBroker(t)
+	agent := newFakeAgent(t, broker)
+	s := testServer(broker)
+	var consentRequired atomic.Bool
+	url, done := serveWS(t, func(w *wsConn) {
+		s.terminalSession(w, terminalSession{agentID: wsTestAgent, sessionID: uuid.NewString(), plat: "linux", defaultShell: "bash",
+			validate: func(context.Context) error {
+				if consentRequired.Load() {
+					return fiber.NewError(409, remoteConsentBlocked)
+				}
+				return nil
+			}})
+	})
+	ws := dialWS(t, url)
+	sendJSON(t, ws, map[string]any{"action": "start"})
+	if got := agent.next(); got["func"] != "terminal_start" {
+		t.Fatal(got)
+	}
+	sendJSON(t, ws, map[string]any{"action": "kill"})
+	if got := agent.next(); got["func"] != "terminal_kill" {
+		t.Fatal(got)
+	}
+	consentRequired.Store(true)
+	sendJSON(t, ws, map[string]any{"action": "start"})
+	waitDone(t, done)
+	agent.none()
+}
+
+func TestTerminalStartAuditFailureKillsShell(t *testing.T) {
+	broker := fakeBroker(t)
+	agent := newFakeAgent(t, broker)
+	s := testServer(broker)
+	url, done := serveWS(t, func(w *wsConn) {
+		s.terminalSession(w, terminalSession{agentID: wsTestAgent, sessionID: uuid.NewString(), plat: "linux", defaultShell: "bash",
+			record: func(context.Context, string, map[string]any) error { return io.ErrUnexpectedEOF }})
+	})
+	ws := dialWS(t, url)
+	sendJSON(t, ws, map[string]any{"action": "start"})
+	if got := agent.next(); got["func"] != "terminal_start" {
+		t.Fatal(got)
+	}
+	if got := agent.next(); got["func"] != "terminal_kill" {
+		t.Fatal("shell kept running without audit", got)
+	}
+	if got := recvJSON(t, ws); got["action"] != "terminal_error" || got["code"] != "terminal_audit_failed" {
+		t.Fatal(got)
+	}
+	sendJSON(t, ws, map[string]any{"action": "input", "data": "ls\r"}) // not started: dropped
+	agent.none()
+	ws.Close()
+	waitDone(t, done)
+}
+
+// Offene Terminal-Tickets sind je Benutzer (8) und je Agent (4) begrenzt; der globale
+// Speicher lässt sich so nur über viele Konten füllen.
+func TestTerminalTicketPendingLimits(t *testing.T) {
+	s := &Server{}
+	now := time.Now()
+	store := func(user int64, agent string) bool {
+		_, ok := s.storeRemoteSessionTicket(remoteSessionTicket{ID: uuid.NewString(), AgentID: agent, UserID: user, TokenDigest: "d",
+			Kind: remoteSessionKindTerminal, ExpiresAt: now.Add(remoteTicketTTL)}, now)
+		return ok
+	}
+	for i := 0; i < 4; i++ {
+		if !store(1, "agent-a") {
+			t.Fatal("ticket below agent limit rejected", i)
+		}
+	}
+	if store(2, "agent-a") {
+		t.Fatal("fifth ticket for one agent accepted")
+	}
+	for i := 0; i < 4; i++ {
+		if !store(1, "agent-"+strconv.Itoa(i+10)) {
+			t.Fatal("ticket below user limit rejected", i)
+		}
+	}
+	if store(1, "agent-z") {
+		t.Fatal("ninth ticket for one user accepted")
+	}
+	if !store(2, "agent-z") {
+		t.Fatal("limit of one user blocked another")
+	}
+	if _, ok := s.newRemoteSessionTicket("agent-y", "host", 1, "alice", "d", now); !ok {
+		t.Fatal("terminal tickets count against the desktop limit")
 	}
 }

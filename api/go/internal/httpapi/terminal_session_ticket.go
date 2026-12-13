@@ -70,7 +70,7 @@ func (s *Server) terminalWSAuthenticate(origins []string) fiber.Handler {
 }
 
 // terminalTicketPrincipal prüft bei jedem Aufruf neu, ob das Token des Ticket-Inhabers
-// noch gilt und Terminal- sowie Standortrecht bestehen. Anders als remoteSessionPrincipal
+// noch gilt, Terminal- sowie Standortrecht bestehen und keine Einwilligung verlangt ist. Anders als remoteSessionPrincipal
 // verlangt es can_use_terminal statt can_use_mesh.
 func (s *Server) terminalTicketPrincipal(ctx context.Context, ticket remoteSessionTicket, now time.Time) (*accounts.Principal, error) {
 	if ticket.UserID <= 0 || ticket.TokenDigest == "" || ticket.Kind != remoteSessionKindTerminal {
@@ -99,6 +99,10 @@ func (s *Server) terminalTicketPrincipal(ctx context.Context, ticket remoteSessi
 		return nil, errForbidden()
 	}
 	if err := s.hasPermOnAgentFor(ctx, p, ticket.AgentID); err != nil {
+		return nil, err
+	}
+	// Auch während der Sitzung: eine nachträglich verlangte Einwilligung beendet sie.
+	if err := s.requireNoRemoteConsent(ctx, ticket.AgentID); err != nil {
 		return nil, err
 	}
 	return p, nil
