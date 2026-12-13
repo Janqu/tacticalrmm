@@ -52,7 +52,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	for _, u := range users[1:] {
 		perm := u.Permissions
 		// Agents without <id>.checkin keep publishing telemetry on <id>.
-		if want := []string{u.User, u.User + ".checkin", u.User + ".terminal.*", u.User + ".remote.*", "_INBOX." + u.User + ".>"}; !slices.Equal(perm.Publish, want) || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
+		if want := []string{u.User, u.User + ".checkin", u.User + ".terminal.*", u.User + ".remote.*", u.User + ".cmdoutput.*", "_INBOX." + u.User + ".>"}; !slices.Equal(perm.Publish, want) || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
 			t.Fatalf("cross-agent permissions: %v", perm.Publish)
 		}
 	}
@@ -152,10 +152,28 @@ func TestProvisionerBroker(t *testing.T) {
 	sub.Unsubscribe()
 	a.Subscribe("agent-a", func(m *nats.Msg) { a.Publish(m.Reply, []byte("reply")) })
 	a.Flush()
-	response, err := service.Request("agent-a", []byte("rpc"), time.Second)
+	// The server replies via its per-agent inbox (Client.requestBytes); agents may not publish elsewhere in _INBOX.
+	replies, err := service.SubscribeSync("_INBOX.agent-a.rpc1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.PublishRequest("agent-a", "_INBOX.agent-a.rpc1", []byte("rpc"))
+	response, err := replies.NextMsg(time.Second)
 	if err != nil || string(response.Data) != "reply" {
 		t.Fatal("RPC failed", err)
 	}
+	// Streamed command output (agent command.go) reaches the server's subscription.
+	output, err := service.SubscribeSync("agent-a.cmdoutput.abc1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.Flush()
+	a.Publish("agent-a.cmdoutput.abc1", []byte("line"))
+	a.Flush()
+	if msg, err := output.NextMsg(time.Second); err != nil || string(msg.Data) != "line" {
+		t.Fatal("command output not delivered", err)
+	}
+	output.Unsubscribe()
 	denied := make(chan error, 4)
 	a.SetErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err })
 	a.Subscribe("agent-b", func(*nats.Msg) {})
@@ -203,7 +221,8 @@ func TestAgentPublishStrict(t *testing.T) {
 	}{{"", legacy, true}, {"", current, false}, {"off", current, true}, {"all", legacy, false}} {
 		p.StrictPublish = c.mode
 		publish := agentPublish(c.cred.AgentID, p.strict(c.cred))
-		if slices.Contains(publish, c.cred.AgentID) != c.ownSubject || !slices.Contains(publish, c.cred.AgentID+".checkin") || slices.Contains(publish, "_INBOX.>") {
+		if slices.Contains(publish, c.cred.AgentID) != c.ownSubject || !slices.Contains(publish, c.cred.AgentID+".checkin") ||
+			!slices.Contains(publish, c.cred.AgentID+".cmdoutput.*") || slices.Contains(publish, "_INBOX.>") {
 			t.Fatalf("mode %q %+v: %v", c.mode, c.cred, publish)
 		}
 	}

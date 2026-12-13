@@ -243,8 +243,9 @@ func (p *Provisioner) strict(credential brokerCredential) bool {
 // so agents that check in on <id>.checkin lose it. Replies go only to the
 // server's per-agent inboxes (Client.requestBytes); allow_responses would let
 // self-published requests grant cross-agent publication rights.
+// <id>.cmdoutput.<cmd_id> carries streamed rawcmd output (ws_agent_cmd.go).
 func agentPublish(id string, strict bool) []string {
-	publish := []string{id + ".checkin", id + ".terminal.*", id + ".remote.*", "_INBOX." + id + ".>"}
+	publish := []string{id + ".checkin", id + ".terminal.*", id + ".remote.*", id + ".cmdoutput.*", "_INBOX." + id + ".>"}
 	if strict {
 		return publish
 	}
