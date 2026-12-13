@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/accounts"
@@ -17,6 +19,7 @@ import (
 func NewRemoteDesktop(db *gorm.DB, logger *slog.Logger, config Config) *fiber.App {
 	s := &Server{DB: db, Logger: logger, Auth: accounts.Authenticator{DB: db}, Login: config.Login,
 		RootUser: config.RootUser, NATS: config.NATS, tickets: newServerState()}
+	warnRemoteBridgePolicy(logger, os.Getenv)
 	app := fiber.New(fiber.Config{AppName: "QDT Remote Desktop", StrictRouting: true, CaseSensitive: true,
 		BodyLimit: 128 << 10, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, ErrorHandler: s.handleError})
 	app.Use(requestid.New(), recover.New(), securityHeaders)
@@ -31,4 +34,17 @@ func NewRemoteDesktop(db *gorm.DB, logger *slog.Logger, config Config) *fiber.Ap
 	s.registerAgentRemoteWS(app, config.Origins)
 	s.registerRemoteDesktopBridge(app)
 	return app
+}
+
+// warnRemoteBridgePolicy: die MCP-Brücke prüft QDT_MCP_ALLOWED_WRITE_TOOLS und
+// QDT_MCP_WRITE_USER_IDS im eigenen Prozess. Fehlen sie hier, weil sie nur der API gesetzt
+// wurden, lehnt die Brücke jedes schreibende Fernsteuerungs-Werkzeug ab bzw. prüft die
+// Benutzerliste nicht ein zweites Mal.
+func warnRemoteBridgePolicy(logger *slog.Logger, getenv func(string) string) {
+	if logger == nil || len(getenv("QDT_REMOTE_INTERNAL_TOKEN")) < 32 {
+		return
+	}
+	if strings.TrimSpace(getenv("QDT_MCP_ALLOWED_WRITE_TOOLS")) == "" {
+		logger.Warn("MCP remote bridge has no QDT_MCP_ALLOWED_WRITE_TOOLS; every remote write tool is refused. Set it and QDT_MCP_WRITE_USER_IDS for this service exactly as for the api (deploy/MCP_SECURITY.md).")
+	}
 }

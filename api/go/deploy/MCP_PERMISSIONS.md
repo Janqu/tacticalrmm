@@ -45,7 +45,9 @@ QDT_MCP_WRITE_USER_IDS optionally restricts all MCP write tools to exact,
 comma-separated numeric user IDs, including superusers. Empty/unset preserves
 the existing role and global-tool policy. A configured list never grants role
 permissions or enables tools by itself. Use a numeric ID so renaming a user does
-not change the policy. Changing this environment setting requires an API restart.
+not change the policy. Changing this environment setting requires an API restart
+(and a restart of the remote-desktop service, which needs the same value; see
+[MCP_SECURITY.md](MCP_SECURITY.md#remote-control-bridge-remote-desktop-service)).
 
 ## Service desk and inventory
 

@@ -140,3 +140,23 @@ func TestRemoteLiveSessionsListing(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteBridgeWarnsWithoutWriteAllowlist(t *testing.T) {
+	env := map[string]string{}
+	warned := func() bool {
+		var out bytes.Buffer
+		warnRemoteBridgePolicy(slog.New(slog.NewTextHandler(&out, nil)), func(key string) string { return env[key] })
+		return strings.Contains(out.String(), "QDT_MCP_ALLOWED_WRITE_TOOLS")
+	}
+	if warned() {
+		t.Fatal("warned although the bridge is off")
+	}
+	env["QDT_REMOTE_INTERNAL_TOKEN"] = testInternalToken
+	if !warned() {
+		t.Fatal("bridge without write allowlist did not warn")
+	}
+	env["QDT_MCP_ALLOWED_WRITE_TOOLS"] = "remote_open"
+	if warned() {
+		t.Fatal("warned although the allowlist is set")
+	}
+}

@@ -17,6 +17,26 @@ contacting the internal API. Headers and tool arguments cannot override the gate
 The policy is global to this API instance; existing per-key permissions still
 apply and a grant never elevates the API key's role.
 
+## Remote-control bridge (remote-desktop service)
+
+With `QDT_REMOTE_DESKTOP_URL` set, the API forwards the `remote_*` MCP tools to the
+remote-desktop service (`cmd/remote-desktop`, `rmm-go-remote-desktop.service`,
+`127.0.0.1:18088`). That service checks the write gate **again in its own process**
+and reads both variables from its own environment:
+
+```text
+QDT_MCP_ALLOWED_WRITE_TOOLS=<same value as for the api>
+QDT_MCP_WRITE_USER_IDS=<same value as for the api>
+```
+
+Put them into the remote-desktop unit exactly as for the api. Production: copy the
+`mcp-policy` drop-in of the api service to
+`/etc/systemd/system/rmm-go-remote-desktop.service.d/`, then run
+`systemctl daemon-reload` and restart both services after every change. Without the
+allowlist the bridge refuses every remote write tool (`remote_open`, `remote_action`, …)
+and logs `MCP remote bridge has no QDT_MCP_ALLOWED_WRITE_TOOLS` at start. Without the user
+list it does not repeat the account restriction that the api already applied.
+
 ## Least privilege
 
 - Use a dedicated non-superuser MCP API key scoped to the required sites.
