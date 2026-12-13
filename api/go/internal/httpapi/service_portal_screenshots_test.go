@@ -44,9 +44,62 @@ func TestValidatePortalScreenshot(t *testing.T) {
 	}
 }
 
+func testWebM(docType string) []byte {
+	header := append([]byte{0x42, 0x86, 0x81, 0x01, 0x42, 0x82, byte(0x80 | len(docType))}, docType...)
+	data := append([]byte{0x1A, 0x45, 0xDF, 0xA3, byte(0x80 | len(header))}, header...)
+	return append(data, 0x18, 0x53, 0x80, 0x67)
+}
+
+func TestValidatePortalAttachment(t *testing.T) {
+	webm := testWebM("webm")
+	oversized := append(append([]byte{}, webm...), make([]byte, 8*1024*1024)...)
+	valid := []struct {
+		kind, ext, mime string
+		data            []byte
+	}{
+		{"video", "webm", "video/webm", webm},
+		{"eventlog", "txt", "text/plain; charset=utf-8", []byte("Fehler 41: Kernel-Power\nÄnderung")},
+		{"problems", "txt", "text/plain; charset=utf-8", []byte("x")},
+	}
+	for _, tc := range valid {
+		if ext, mime, err := validatePortalAttachment(tc.kind, tc.data); err != nil || ext != tc.ext || mime != tc.mime {
+			t.Fatalf("valid %s: %s %s %v", tc.kind, ext, mime, err)
+		}
+	}
+	invalid := []struct {
+		kind string
+		data []byte
+	}{
+		{"video", nil},
+		{"video", []byte{0x1A}},
+		{"video", testWebM("matroska")},
+		{"video", webm[:8]},
+		{"video", append([]byte("RIFF"), webm[4:]...)},
+		{"video", oversized},
+		{"eventlog", nil},
+		{"eventlog", []byte{0xff, 0xfe, 'a'}},
+		{"eventlog", []byte("a\x00b")},
+		{"problems", make([]byte, 2*1024*1024+1)},
+		{"problems", []byte{0xc3}},
+		{"audio", []byte("x")},
+		{"file", []byte("x")},
+	}
+	for _, tc := range invalid {
+		if _, _, err := validatePortalAttachment(tc.kind, tc.data); err == nil {
+			t.Fatalf("invalid %s accepted (%d bytes)", tc.kind, len(tc.data))
+		}
+	}
+	if _, _, err := validatePortalAttachment("eventlog", []byte(strings.Repeat("a", 2*1024*1024))); err != nil {
+		t.Fatalf("2 MiB event log rejected: %v", err)
+	}
+	if _, _, err := validatePortalAttachment("screenshot", webm); err == nil {
+		t.Fatal("WebM accepted as screenshot")
+	}
+}
+
 func testPortalScreenshotAccess(t *testing.T, db *gorm.DB, call func(string, string, string, string, bool, int) ([]byte, *http.Response), sessions ...string) {
 	t.Helper()
-	for _, name := range []string{"067_service_portal_screenshots.sql", "102_service_attachments.sql", "103_service_attachment_s3.sql", "104_service_ticket_plus.sql"} {
+	for _, name := range []string{"067_service_portal_screenshots.sql", "102_service_attachments.sql", "103_service_attachment_s3.sql", "104_service_ticket_plus.sql", "144_service_portal_attachments.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -184,4 +237,78 @@ func testPortalScreenshotAccess(t *testing.T, db *gorm.DB, call func(string, str
 	}
 	third, _ := json.Marshal(map[string]any{"data": pngData.Bytes(), "request_id": "cccccccc-1111-4111-8111-111111111111"})
 	call("POST", path, string(third), alice, true, 429)
+	testPortalHilfeAttachments(t, db, call, path, ticket.ID, alice)
+}
+
+// testPortalHilfeAttachments covers videos and text reports sent by the QDT Hilfe app as JSON.
+func testPortalHilfeAttachments(t *testing.T, db *gorm.DB, call func(string, string, string, string, bool, int) ([]byte, *http.Response), path string, ticketID int64, alice string) {
+	t.Helper()
+	upload := func(kind, requestID string, data []byte, want int) []byte {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"data": data, "request_id": requestID, "kind": kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := call("POST", path, string(body), alice, true, want)
+		return out
+	}
+	upload("video", "eeeeeeee-1111-4111-8111-111111111111", testWebM("matroska"), 400)
+	upload("eventlog", "eeeeeeee-1111-4111-8111-111111111111", []byte("a\x00b"), 400)
+	upload("file", "eeeeeeee-1111-4111-8111-111111111111", []byte("a"), 400)
+	for _, tc := range []struct {
+		kind, requestID, prefix, mime, comment string
+		data                                   []byte
+	}{
+		{"video", "eeeeeeee-1111-4111-8111-111111111111", "Video-", "video/webm", "Video gesendet: ", testWebM("webm")},
+		{"eventlog", "ffffffff-1111-4111-8111-111111111111", "Ereignisprotokoll-", "text/plain; charset=utf-8", "Ereignisprotokoll gesendet: ", []byte("Ereignis 41")},
+		{"problems", "abababab-1111-4111-8111-111111111111", "Probleme-", "text/plain; charset=utf-8", "Problembericht gesendet: ", []byte("Drucker offline")},
+	} {
+		var got portalScreenshotFile
+		if err := json.Unmarshal(upload(tc.kind, tc.requestID, tc.data, 201), &got); err != nil || got.Kind != tc.kind || !strings.HasPrefix(got.Name, tc.prefix) || got.MIME != tc.mime {
+			t.Fatalf("%s upload: %+v %v", tc.kind, got, err)
+		}
+		var retry portalScreenshotFile
+		if err := json.Unmarshal(upload(tc.kind, tc.requestID, tc.data, 201), &retry); err != nil || retry.ID != got.ID {
+			t.Fatalf("%s retry created a second file", tc.kind)
+		}
+		// Without a scanner the verdict is "unscanned": only technicians get such files.
+		if err := db.Exec("UPDATE go_service_portal_screenshot SET scan_status='clean' WHERE id=?", got.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		body, res := call("GET", fmt.Sprintf("%s%d/", path, got.ID), "", alice, true, 200)
+		if !bytes.Equal(body, tc.data) || res.Header.Get("Content-Type") != tc.mime {
+			t.Fatalf("%s download: %q %s", tc.kind, body, res.Header.Get("Content-Type"))
+		}
+		var comments int64
+		if err := db.Table("go_service_comment").Where("record_id=? AND public AND body=?", ticketID, tc.comment+got.Name).Count(&comments).Error; err != nil || comments != 1 {
+			t.Fatalf("%s comment: %d %v", tc.kind, comments, err)
+		}
+	}
+	// Same bytes under the same request_id but a different kind is a different upload.
+	upload("eventlog", "abababab-1111-4111-8111-111111111111", []byte("Drucker offline"), 409)
+	// The legacy screenshots/ list shows Hilfe-app kinds but never arbitrary files.
+	if err := db.Exec("INSERT INTO go_service_portal_screenshot(record_id,actor,kind,name,mime,data,scan_status) VALUES(?, 'x', 'file', 'x.pdf', 'application/pdf', 'x', 'clean')", ticketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	listing, _ := call("GET", path, "", alice, true, 200)
+	var list struct{ Results []portalScreenshotFile }
+	if err := json.Unmarshal(listing, &list); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, file := range list.Results {
+		kinds[file.Kind]++
+	}
+	if kinds["video"] != 1 || kinds["eventlog"] != 1 || kinds["problems"] != 1 || kinds["file"] != 0 || kinds["screenshot"] < 20 {
+		t.Fatalf("legacy list kinds: %v", kinds)
+	}
+	if err := db.Exec("SAVEPOINT portal_kind_check").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO go_service_portal_screenshot(record_id,actor,kind,name,mime,data) VALUES(?, 'x', 'audio', 'x', 'audio/ogg', 'x')", ticketID).Error; err == nil {
+		t.Fatal("unknown kind accepted by the table")
+	}
+	if err := db.Exec("ROLLBACK TO SAVEPOINT portal_kind_check").Error; err != nil {
+		t.Fatal(err)
+	}
 }
