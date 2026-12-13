@@ -32,7 +32,7 @@ func envTruthy(name string) bool {
 }
 
 func run() error {
-	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-presence-events | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | agent-rollout | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache | sync-rustdesk | firewall-config-backup")
+	job := flag.String("job", "", "one-shot job: resolve-pending-actions | auto-approve-win-updates | send-due-reports | inventory-due-digest | unsnooze-alerts | prune-agent-history | prune-resolved-alerts | prune-snmp-readings | prune-presence-events | prune-backup-retention | sync-posix-tasks | agent-availability | sync-windows-tasks | run-scheduled-tasks | run-backup-profiles | install-scheduled-win-updates | agent-auto-update | agent-rollout | resolve-alerts | cache-db-fields | refresh-client-site-checks | core-maintenance | remove-orphaned-tasks | sync-policy-cache | sync-rustdesk | firewall-config-capture")
 	latest := flag.String("latest-agent-version", os.Getenv("LATEST_AGENT_VER"), "configured latest agent version")
 	dryRun := flag.Bool("dry-run", false, "report eligible work without changing state or publishing")
 	at := flag.String("now", "", "explicit RFC3339 job clock; defaults to current UTC time")
@@ -58,7 +58,7 @@ func run() error {
 	defer stop()
 
 	switch *job {
-	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-presence-events", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "agent-rollout", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache", "sync-rustdesk", "firewall-config-backup":
+	case "send-due-reports", "inventory-due-digest", "unsnooze-alerts", "prune-agent-history", "prune-resolved-alerts", "prune-snmp-readings", "prune-presence-events", "prune-backup-retention", "sync-posix-tasks", "agent-availability", "sync-windows-tasks", "run-scheduled-tasks", "run-backup-profiles", "install-scheduled-win-updates", "agent-auto-update", "agent-rollout", "resolve-alerts", "cache-db-fields", "refresh-client-site-checks", "core-maintenance", "remove-orphaned-tasks", "sync-policy-cache", "sync-rustdesk", "firewall-config-capture":
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		db, err := database.Open(ctx, dsn)
@@ -126,7 +126,7 @@ func run() error {
 				worker.NATS = natsClient(address)
 			}
 			report, err = worker.SyncRustDesk(ctx, now, *dryRun)
-		} else if *job == "firewall-config-backup" {
+		} else if *job == "firewall-config-capture" {
 			if address := strings.TrimSpace(os.Getenv("NATS_URL")); address != "" && !*dryRun {
 				worker.NATS = natsClient(address)
 			}
@@ -249,7 +249,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(report)
 
 	default:
-		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-presence-events|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles|install-scheduled-win-updates|agent-auto-update|resolve-alerts|cache-db-fields|refresh-client-site-checks|core-maintenance|remove-orphaned-tasks|sync-policy-cache|sync-rustdesk|firewall-config-backup is required")
+		return errors.New("--job resolve-pending-actions|auto-approve-win-updates|send-due-reports|inventory-due-digest|unsnooze-alerts|prune-agent-history|prune-resolved-alerts|prune-snmp-readings|prune-presence-events|prune-backup-retention|sync-posix-tasks|agent-availability|sync-windows-tasks|run-scheduled-tasks|run-backup-profiles|install-scheduled-win-updates|agent-auto-update|resolve-alerts|cache-db-fields|refresh-client-site-checks|core-maintenance|remove-orphaned-tasks|sync-policy-cache|sync-rustdesk|firewall-config-capture is required")
 	}
 }
 

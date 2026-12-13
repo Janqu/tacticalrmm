@@ -335,7 +335,7 @@ func newestFirewallSHA(db *gorm.DB, agentPK int64) (string, error) {
 	return sum, err
 }
 
-// FirewallConfigBackup is the firewall-config-backup scheduled job.
+// FirewallConfigBackup is the firewall-config-capture scheduled job.
 // ponytail: agents are asked one after another; parallelise once there are
 // more firewalls than fit into the job's 10 minutes.
 func (s *Server) FirewallConfigBackup(ctx context.Context, now time.Time, dryRun bool) (map[string]any, error) {
