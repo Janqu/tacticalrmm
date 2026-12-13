@@ -673,7 +673,10 @@ uninstall exactly once, then commits; NATS failures are recorded in the debug lo
 `NATS_AUTH_CONFIG`, the committed delete (and user edit/delete) regenerates the
 NATS authorization include immediately (Python `reload_nats`) on the
 provisioner's goroutine; a failure is debug-logged and the two-second
-synchronization retries. A valid CodeSign POST answers
+synchronization retries. Agents that check in on `<id>.checkin` lose publish
+rights on `<id>` (their command subject); older agents keep them until updated.
+`AGENT_BUS_STRICT_PUBLISH=all` removes them for every agent, `off` keeps them
+for all. A valid CodeSign POST answers
 501: Django would force upstream code-signed builds onto QDT agents.
 
 ### Publish transport and the first scheduled job

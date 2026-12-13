@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Janqu/qdt-rmm-go/internal/sensors"
@@ -18,8 +19,29 @@ import (
 
 var errInvalidTelemetry = errors.New("invalid agent telemetry")
 
-// RunTelemetry consumes only agent check-ins; ordinary RPC requests are ignored.
-// Broker ACLs must restrict agents to publishing on their own agent ID.
+const telemetryCheckinSuffix = ".checkin"
+
+// markTelemetryCheckin records in the remote_control snapshot that the agent
+// sent this check-in on <id>.checkin; the NATS provisioner then removes its
+// publish right on <id>. Only a message on that subject sets it.
+func markTelemetryCheckin(updates map[string]any) {
+	raw, ok := updates["remote_control"].(string)
+	if !ok {
+		return
+	}
+	var snapshot map[string]any
+	if json.Unmarshal([]byte(raw), &snapshot) != nil {
+		return
+	}
+	snapshot["telemetry_checkin"] = true
+	if encoded, err := json.Marshal(snapshot); err == nil {
+		updates["remote_control"] = string(encoded)
+	}
+}
+
+// RunTelemetry consumes only agent check-ins (on <id> and <id>.checkin);
+// ordinary RPC requests are ignored. Broker ACLs restrict agents to their own
+// agent ID.
 func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Logger) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -39,9 +61,10 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		return err
 	}
 	defer nc.Close()
-	// Last hello per agent; callbacks of one subscription run serially.
+	// Last hello per agent, shared by both subscriptions below.
 	hellos := map[string]time.Time{}
-	sub, err := nc.QueueSubscribe("*", "qdt-rmm-telemetry", func(msg *nats.Msg) {
+	var hellosMu sync.Mutex
+	handle := func(msg *nats.Msg, viaCheckin bool) {
 		if msg.Reply == "agent-sensors" {
 			report, err := telemetrySensors(msg, time.Now())
 			if err != nil {
@@ -63,24 +86,42 @@ func (c *Client) RunTelemetry(ctx context.Context, db *gorm.DB, logger *slog.Log
 		if updates == nil {
 			return
 		}
+		if viaCheckin {
+			markTelemetryCheckin(updates)
+		}
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if err := storeTelemetry(callCtx, db, msg.Subject, updates); err != nil {
 			logger.Error("agent telemetry update failed", "error", err)
 			return
 		}
-		if msg.Reply == "agent-hello" && helloStartsSession(hellos, msg.Subject, time.Now()) {
+		hellosMu.Lock()
+		startsSession := msg.Reply == "agent-hello" && helloStartsSession(hellos, msg.Subject, time.Now())
+		hellosMu.Unlock()
+		if startsSession {
 			if err := sendSensorsConfig(callCtx, nc, db, msg.Subject); err != nil {
 				logger.Debug("sensor configuration not sent", "error", err)
 			}
 		}
+	}
+	// Agents that know <id>.checkin publish telemetry there and lose publish
+	// rights on <id> (their RPC subject); older agents still use <id>.
+	legacy, err := nc.QueueSubscribe("*", "qdt-rmm-telemetry", func(msg *nats.Msg) { handle(msg, false) })
+	if err != nil {
+		return err
+	}
+	defer legacy.Unsubscribe()
+	checkin, err := nc.QueueSubscribe("*.checkin", "qdt-rmm-telemetry", func(msg *nats.Msg) {
+		handle(&nats.Msg{Subject: strings.TrimSuffix(msg.Subject, telemetryCheckinSuffix), Reply: msg.Reply, Data: msg.Data}, true)
 	})
 	if err != nil {
 		return err
 	}
-	defer sub.Unsubscribe()
-	if err := sub.SetPendingLimits(256, 8<<20); err != nil {
-		return err
+	defer checkin.Unsubscribe()
+	for _, sub := range []*nats.Subscription{legacy, checkin} {
+		if err := sub.SetPendingLimits(256, 8<<20); err != nil {
+			return err
+		}
 	}
 	if err := nc.FlushTimeout(3 * time.Second); err != nil {
 		return err

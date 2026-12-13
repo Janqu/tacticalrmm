@@ -20,6 +20,8 @@ import (
 type brokerCredential struct {
 	AgentID string
 	Token   string
+	// CheckinSubject: the agent's last check-in arrived on <id>.checkin.
+	CheckinSubject bool
 }
 
 type brokerUser struct {
@@ -40,8 +42,11 @@ type passwordHash struct {
 
 type Provisioner struct {
 	path, serviceUser, servicePassword string
-	hashes                             map[string]passwordHash
-	reload                             chan chan error
+	// StrictPublish is AGENT_BUS_STRICT_PUBLISH: "" strict for agents that
+	// check in on <id>.checkin, "off" never, "all" for every agent.
+	StrictPublish string
+	hashes        map[string]passwordHash
+	reload        chan chan error
 }
 
 // NewProvisioner configures the atomic NATS authorization include writer.
@@ -100,7 +105,8 @@ func (p *Provisioner) Sync(ctx context.Context, db *gorm.DB) error {
 		return errors.New("missing NATS credential database")
 	}
 	var credentials []brokerCredential
-	if err := db.WithContext(ctx).Raw(`SELECT a.agent_id, t.key AS token
+	if err := db.WithContext(ctx).Raw(`SELECT a.agent_id, t.key AS token,
+		COALESCE(a.remote_control->>'telemetry_checkin' = 'true', false) AS checkin_subject
 		FROM agents_agent a JOIN accounts_user u ON u.agent_id = a.id
 		JOIN authtoken_token t ON t.user_id = u.id
 		WHERE u.is_active = true AND u.username = a.agent_id ORDER BY a.agent_id`).Scan(&credentials).Error; err != nil {
@@ -155,10 +161,7 @@ func (p *Provisioner) write(credentials []brokerCredential) error {
 		if err != nil {
 			return err
 		}
-		// ponytail: shared unpredictable reply inboxes until telemetry and RPC use
-		// separate subjects; allow_responses would let self-published requests
-		// grant arbitrary cross-agent publication rights.
-		agent.Permissions = &brokerPermissions{Publish: []string{id, id + ".terminal.*", id + ".remote.*", "_INBOX.>"}, Subscribe: []string{id}}
+		agent.Permissions = &brokerPermissions{Publish: agentPublish(id, p.strict(credential)), Subscribe: []string{id}}
 		users = append(users, agent)
 	}
 	// NATS config accepts JSON but not Go JSON HTML escapes such as \u003e.
@@ -197,4 +200,26 @@ func (p *Provisioner) write(credentials []brokerCredential) error {
 	}
 	p.hashes = next
 	return nil
+}
+
+func (p *Provisioner) strict(credential brokerCredential) bool {
+	switch p.StrictPublish {
+	case "off":
+		return false
+	case "all":
+		return true
+	}
+	return credential.CheckinSubject
+}
+
+// agentPublish: <id> is the agent's own RPC subject. Publishing there let
+// anyone holding the agent token send it commands (rawcmd as SYSTEM/root),
+// so agents that check in on <id>.checkin lose it. allow_responses would let
+// self-published requests grant cross-agent publication rights.
+func agentPublish(id string, strict bool) []string {
+	publish := []string{id + ".checkin", id + ".terminal.*", id + ".remote.*", "_INBOX.>"}
+	if strict {
+		return publish
+	}
+	return append([]string{id}, publish...)
 }

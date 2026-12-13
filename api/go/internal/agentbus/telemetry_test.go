@@ -2,6 +2,7 @@ package agentbus
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -233,5 +234,25 @@ func TestHelloStartsSession(t *testing.T) {
 	t0 := time.Now()
 	if !helloStartsSession(hellos, "a", t0) || helloStartsSession(hellos, "a", t0.Add(60*time.Second)) || !helloStartsSession(hellos, "a", t0.Add(5*time.Minute)) {
 		t.Fatal("config must be resent on first hello and after a gap only")
+	}
+}
+
+func TestMarkTelemetryCheckin(t *testing.T) {
+	updates := map[string]any{"remote_control": `{"mode":"go_agent"}`}
+	markTelemetryCheckin(updates)
+	var snapshot map[string]any
+	if err := json.Unmarshal([]byte(updates["remote_control"].(string)), &snapshot); err != nil || snapshot["telemetry_checkin"] != true || snapshot["mode"] != "go_agent" {
+		t.Fatal(updates, err)
+	}
+	// Without a remote_control snapshot (hello, disks) nothing changes.
+	hello := map[string]any{"version": "2.9.0"}
+	markTelemetryCheckin(hello)
+	if len(hello) != 1 {
+		t.Fatal(hello)
+	}
+	// An agent cannot claim the marker itself: telemetryRemoteControl drops unknown keys.
+	raw, ok := telemetryRemoteControl(map[string]any{"mode": "go_agent", "telemetry_checkin": true})
+	if !ok || strings.Contains(raw, "telemetry_checkin") {
+		t.Fatal(raw)
 	}
 }

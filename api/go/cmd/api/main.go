@@ -307,6 +307,14 @@ func run(logger *slog.Logger) error {
 		if err != nil {
 			return errConfiguration
 		}
+		switch provisioner.StrictPublish = os.Getenv("AGENT_BUS_STRICT_PUBLISH"); provisioner.StrictPublish {
+		case "", "all":
+		case "off":
+			logger.Warn("AGENT_BUS_STRICT_PUBLISH=off: agents may publish on their own command subject")
+		default:
+			logger.Warn("AGENT_BUS_STRICT_PUBLISH unknown; using default (strict for agents checking in on <id>.checkin)")
+			provisioner.StrictPublish = ""
+		}
 		if err := provisioner.Sync(ctx, db); err != nil {
 			return err
 		}

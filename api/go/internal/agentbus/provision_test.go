@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 		}
 		return config.Authorization.Users
 	}
-	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}, {"evil.*", "token"}, {"_INBOX.hijack", "token"}}
+	creds := []brokerCredential{{AgentID: "agent-a", Token: "token-a"}, {AgentID: "agent-b", Token: "token-b"}, {AgentID: "evil.*", Token: "token"}, {AgentID: "_INBOX.hijack", Token: "token"}}
 	if err := p.write(creds); err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +51,9 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	}
 	for _, u := range users[1:] {
 		perm := u.Permissions
-		if len(perm.Publish) != 4 || perm.Publish[0] != u.User || perm.Publish[1] != u.User+".terminal.*" || perm.Publish[2] != u.User+".remote.*" || perm.Publish[3] != "_INBOX.>" || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
-			t.Fatal("cross-agent permissions")
+		// Agents without <id>.checkin keep publishing telemetry on <id>.
+		if want := []string{u.User, u.User + ".checkin", u.User + ".terminal.*", u.User + ".remote.*", "_INBOX.>"}; !slices.Equal(perm.Publish, want) || len(perm.Subscribe) != 1 || perm.Subscribe[0] != u.User {
+			t.Fatalf("cross-agent permissions: %v", perm.Publish)
 		}
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(users[1].Password), []byte("token-a")); err != nil {
@@ -65,7 +67,7 @@ func TestProvisionerScopeRotationAndRevocation(t *testing.T) {
 	if !os.SameFile(before, after) {
 		t.Fatal("unchanged sync rewrote file")
 	}
-	if err := p.write([]brokerCredential{{"agent-a", "rotated"}}); err != nil {
+	if err := p.write([]brokerCredential{{AgentID: "agent-a", Token: "rotated"}}); err != nil {
 		t.Fatal(err)
 	}
 	users = read()
@@ -96,7 +98,7 @@ func TestProvisionerBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	creds := []brokerCredential{{"agent-a", "token-a"}, {"agent-b", "token-b"}}
+	creds := []brokerCredential{{AgentID: "agent-a", Token: "token-a"}, {AgentID: "agent-b", Token: "token-b"}}
 	if err := p.write(creds); err != nil {
 		t.Fatal(err)
 	}
@@ -187,4 +189,22 @@ func TestProvisionerBroker(t *testing.T) {
 		t.Fatal("surviving credential rejected", err)
 	}
 	b.Close()
+}
+
+// An agent that checks in on <id>.checkin must not publish on <id>: that is
+// its own RPC subject, and a local user with the token could send it rawcmd.
+func TestAgentPublishStrict(t *testing.T) {
+	p := &Provisioner{}
+	legacy, current := brokerCredential{AgentID: "a"}, brokerCredential{AgentID: "b", CheckinSubject: true}
+	for _, c := range []struct {
+		mode       string
+		cred       brokerCredential
+		ownSubject bool
+	}{{"", legacy, true}, {"", current, false}, {"off", current, true}, {"all", legacy, false}} {
+		p.StrictPublish = c.mode
+		publish := agentPublish(c.cred.AgentID, p.strict(c.cred))
+		if slices.Contains(publish, c.cred.AgentID) != c.ownSubject || !slices.Contains(publish, c.cred.AgentID+".checkin") {
+			t.Fatalf("mode %q %+v: %v", c.mode, c.cred, publish)
+		}
+	}
 }
