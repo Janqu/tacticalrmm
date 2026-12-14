@@ -394,8 +394,11 @@ Deploy order
    ```
    GRANT UPDATE (phone, note) ON go_service_contact TO cetvwjar;
    GRANT UPDATE (comment_id, internal) ON go_service_portal_screenshot TO cetvwjar;
+   GRANT UPDATE (record_id) ON go_service_portal_screenshot TO cetvwjar;
    ```
-   (`DELETE` on `go_service_portal_screenshot` exists since 103.)
+   (`DELETE` on `go_service_portal_screenshot` exists since 103.) Merging tickets moves
+   screenshots with `UPDATE … SET record_id`; without the `record_id` grant every merge
+   fails with `permission denied for table go_service_portal_screenshot` (HTTP 500).
 3. Restart **both** `service-desk` and `api` right after the migration, together: the
    new code inserts the new columns (needs 104), and old processes may answer one request
    per pooled connection with "cached plan must not change result type" for `SELECT p.*`
