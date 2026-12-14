@@ -1629,7 +1629,7 @@
         "sensor": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{1,39}$",
-          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, external_disk, raid, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, ups, uptime, time_sync, antivirus, security, services, database, mail_server, web_server, backup, certificates, hyperv, bitlocker, activation."
         },
         "state": {
           "type": "string",
@@ -1667,7 +1667,7 @@
         "sensor": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{1,39}$",
-          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, external_disk, raid, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, ups, uptime, time_sync, antivirus, security, services, database, mail_server, web_server, backup, certificates, hyperv, bitlocker, activation."
         },
         "state": {
           "type": "string",
@@ -1696,7 +1696,7 @@
         "sensor": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{1,39}$",
-          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, uptime, time_sync."
+          "description": "Sensor type, e.g. disk_usage, disk_health, disk_errors, external_disk, raid, updates, critical_events, memory, cpu, gpu, fan, temperature, network, firmware, battery, ups, uptime, time_sync, antivirus, security, services, database, mail_server, web_server, backup, certificates, hyperv, bitlocker, activation."
         },
         "metric": {
           "type": "string",
