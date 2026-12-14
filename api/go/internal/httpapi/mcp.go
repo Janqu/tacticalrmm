@@ -41,6 +41,11 @@ const mcpOriginHeader = "X-Qdt-Mcp-Origin"
 func (s *Server) registerMCP(app *fiber.App, origins []string) {
 	s.registerMCPOAuth(app, origins)
 	phone := s.registerMCPPhone(app)
+	// The setup page shows what Claude may do for the signed-in user.
+	app.Get("/mcp/oauth/me", s.tokenAuthentication, func(c fiber.Ctx) error {
+		p := principal(c)
+		return c.JSON(mcpSelfAccess(p, phone != nil, phone != nil && p.User.ID == phone.owner, len(mcpAllowedWriteTools())))
+	})
 	var approvals []func(context.Context, string, string, map[string]any) error
 	if phone != nil {
 		approvals = append(approvals, func(ctx context.Context, credential, tool string, args map[string]any) error {
@@ -104,6 +109,20 @@ func (s *Server) registerMCP(app *fiber.App, origins []string) {
 			}
 			return c.Next()
 		}, guard, accountRate, adaptor.HTTPHandlerWithContext(handler))
+	}
+}
+
+// mcpSelfAccess mirrors mcpRoleAllows, mcpWriteUserAllowed and the execution
+// gates for one user; it grants nothing.
+func mcpSelfAccess(p *accounts.Principal, phone, phoneOwner bool, writeTools int) fiber.Map {
+	use := mcpRoleAllows(p, true) && (!phone || phoneOwner)
+	write := use && mcpRoleAllows(p, false) && mcpWriteUserAllowed(p.User.ID) && writeTools > 0
+	return fiber.Map{
+		"use": use, "write": write,
+		"run_commands":   write && p.Can("can_mcp_run_commands"),
+		"run_scripts":    write && p.Can("can_mcp_run_scripts"),
+		"superuser":      p.User.IsSuperuser || (p.Role != nil && p.Role.IsSuperuser),
+		"phone_approval": phone, "write_tools_enabled": writeTools,
 	}
 }
 
