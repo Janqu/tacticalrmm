@@ -233,7 +233,8 @@ func (s *Server) mcpOAuthAuthorize(c fiber.Ctx, frontend string) error {
 	redirect := c.Query("redirect_uri")
 	valid := false
 	for _, r := range redirects {
-		if r == redirect {
+		// Re-check: clients registered before a tighter allowlist must not authorize.
+		if r == redirect && mcpOAuthRedirect(r) {
 			valid = true
 		}
 	}

@@ -61,6 +61,10 @@ func TestMCPOAuthPKCEAndRedirect(t *testing.T) {
 			t.Fatalf("invalid redirect accepted: %s", value)
 		}
 	}
+	t.Setenv("QDT_MCP_OAUTH_REDIRECT_HOSTS", "localhost")
+	if mcpOAuthRedirect("https://claude.ai/api/mcp/auth_callback") || !mcpOAuthRedirect("http://localhost:1234/callback") {
+		t.Fatal("device-only allowlist not enforced")
+	}
 	t.Setenv("QDT_MCP_OAUTH_REDIRECT_HOSTS", " Claude.AI ,chatgpt.com")
 	for value, want := range map[string]bool{"https://claude.ai/api/mcp/auth_callback": true, "https://CHATGPT.com/cb": true,
 		"https://client.example/callback": false, "http://127.0.0.1:1234/callback": true, "https://claude.ai.evil.example/cb": false} {
