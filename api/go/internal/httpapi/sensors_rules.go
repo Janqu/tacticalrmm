@@ -239,7 +239,10 @@ func (s *Server) sensorEscalate(ctx context.Context, now time.Time) error {
 				if err != nil {
 					return err
 				}
-				return syncServiceRMMTicket(tx, step.AlertID, agent, map[string]any{"sensor_create_ticket": true}, "sensor", now)
+				if err := syncServiceRMMTicket(tx, step.AlertID, agent, map[string]any{"sensor_create_ticket": true}, "sensor", now); err != nil {
+					return err
+				}
+				return linkSensorTicket(tx, step.AlertID)
 			}
 			users := []int64{step.TargetID}
 			if step.TargetType == "role" {

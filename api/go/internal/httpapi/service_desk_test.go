@@ -207,7 +207,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	}
 	exec(string(watchMigration))
 	exec(string(watchMigration))
-	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql", "067_service_portal_screenshots.sql", "102_service_attachments.sql", "103_service_attachment_s3.sql", "104_service_ticket_plus.sql", "105_ai_provider_hetzner.sql", "107_ticket_ai.sql", "108_documentation_video.sql", "109_device_message_permission.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "122_asset_notes.sql", "123_asset_credentials.sql", "124_portal_tags.sql", "136_service_mail_sender_verification.sql"} {
+	for _, file := range []string{"049_rustdesk.sql", "087_service_desk_rustdesk.sql", "088_service_desk_macros.sql", "089_service_desk_recurring.sql", "090_rustdesk_sync.sql", "092_service_desk_closed_at.sql", "093_remote_consent.sql", "101_documentation_audience.sql", "067_service_portal_screenshots.sql", "102_service_attachments.sql", "103_service_attachment_s3.sql", "104_service_ticket_plus.sql", "105_ai_provider_hetzner.sql", "107_ticket_ai.sql", "108_documentation_video.sql", "109_device_message_permission.sql", "114_portal_users.sql", "115_avatars.sql", "116_portal_photo_source.sql", "122_asset_notes.sql", "123_asset_credentials.sql", "124_portal_tags.sql", "136_service_mail_sender_verification.sql", "072_automation_flows.sql", "141_agent_sensors.sql", "153_ticket_collaboration.sql"} {
 		m, e := os.ReadFile("../../migrations/" + file)
 		if e != nil {
 			t.Fatal(e)
@@ -477,6 +477,7 @@ func TestServiceDeskPostgres(t *testing.T) {
 	testServiceLinksPostgres(t, tx, s, call, secret.ID)
 	testServiceAssignmentPostgres(t, tx, call)
 	testServiceWatchPostgres(t, tx)
+	testServiceCollabPostgres(t, tx)
 	testServiceRustDeskPostgres(t, tx)
 	testServiceMacrosPostgres(t, tx)
 	testServiceBulkPostgres(t, tx)

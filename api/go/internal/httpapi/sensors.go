@@ -720,6 +720,10 @@ func (s *Server) sensorAlert(tx *gorm.DB, e sensorEvent) (bool, error) {
 		if err := setLink(nil, false); err != nil {
 			return paused, err
 		}
+		// A ticket of this alert gets the recovery comment like check tickets.
+		if err := syncServiceRMMTicket(tx, id, agent, map[string]any{"sensor_create_ticket": true}, "sensor", now); err != nil {
+			return paused, err
+		}
 		if paused {
 			return paused, tx.Exec("UPDATE qdt_sensor_notification SET resolved_state='skipped',resolved_at=? WHERE alert_id=? AND resolved_state IS NULL", now, id).Error
 		}

@@ -129,6 +129,7 @@ var migrations = []string{
 	"150_agent_token_hashes.sql",
 	"151_sealed_secrets.sql",
 	"152_totp_last_counter.sql",
+	"153_ticket_collaboration.sql",
 }
 
 const baselineTables = "accounts_user agents_agent agents_agenthistory agents_note agents_pushtoken alerts_alert alerts_matrixdelivery autotasks_automatedtask qdt_inventory_asset qdt_snmp_snmpdevice go_script_note_completion qdt_matrix_delivery_queue qdt_task_dispatch"

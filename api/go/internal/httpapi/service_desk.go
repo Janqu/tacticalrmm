@@ -98,6 +98,7 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceMail(app)
 	s.registerServiceLinks(app)
 	s.registerServiceWatch(app)
+	s.registerServiceCollab(app)
 	s.registerServiceMacros(app)
 	s.registerServiceBulk(app)
 	s.registerServiceRecurrences(app)
@@ -384,8 +385,12 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 		return err
 	}
 	watchers := []serviceWatcher{}
+	sensorContext := []serviceSensorContext{}
 	var rating *serviceRating
 	if r.Kind == "tickets" {
+		if sensorContext, err = serviceSensorContexts(db, r.ID); err != nil {
+			return err
+		}
 		if watchers, err = serviceWatchers(db, r.ID); err != nil {
 			return err
 		}
@@ -393,7 +398,7 @@ func (s *Server) serviceDetail(c fiber.Ctx) error {
 			return err
 		}
 	}
-	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "csat": rating, "portal_agents": portalAgents})
+	return c.JSON(fiber.Map{"record": r, "comments": comments, "comments_has_more": more, "time_entries": entries, "time_entries_has_more": entriesMore, "total_minutes": minutes, "device": device, "watchers": watchers, "sensor_context": sensorContext, "csat": rating, "portal_agents": portalAgents})
 }
 func validateServiceRecord(r *serviceRecord) error {
 	if r.Kind == "tickets" {
@@ -688,6 +693,9 @@ func (s *Server) serviceAddComment(c fiber.Ctx) error {
 			return e
 		}
 		if e = linkStaffAttachments(tx, r.ID, comment.ID, comment.Author, attachments, comment.Public); e != nil {
+			return e
+		}
+		if e = recordMentions(tx, r, comment.ID, comment.Author, comment.Body); e != nil {
 			return e
 		}
 		if e = tx.Table("go_service_record").Where("id=?", r.ID).Updates(updates).Error; e != nil {
