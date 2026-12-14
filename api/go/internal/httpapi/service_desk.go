@@ -99,6 +99,7 @@ func (s *Server) registerServiceDesk(app *fiber.App) {
 	s.registerServiceLinks(app)
 	s.registerServiceWatch(app)
 	s.registerServiceCollab(app)
+	s.registerServiceTeam(app)
 	s.registerServiceMacros(app)
 	s.registerServiceBulk(app)
 	s.registerServiceRecurrences(app)

@@ -155,6 +155,7 @@ services:
       - ./api/go/migrations/151_sealed_secrets.sql:/docker-entrypoint-initdb.d/151_sealed_secrets.sql:ro
       - ./api/go/migrations/152_totp_last_counter.sql:/docker-entrypoint-initdb.d/152_totp_last_counter.sql:ro
       - ./api/go/migrations/153_ticket_collaboration.sql:/docker-entrypoint-initdb.d/153_ticket_collaboration.sql:ro
+      - ./api/go/migrations/154_team_integration.sql:/docker-entrypoint-initdb.d/154_team_integration.sql:ro
       - ./docker/qdt-rmm/999-grants.sql:/docker-entrypoint-initdb.d/999-grants.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U qdt_rmm -d qdt_rmm']

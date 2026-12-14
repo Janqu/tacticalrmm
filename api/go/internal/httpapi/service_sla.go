@@ -188,7 +188,7 @@ func (s *Server) RunServiceDeskSLA(ctx context.Context) error {
 	for {
 		attempt, cancel := context.WithTimeout(ctx, 50*time.Second)
 		now := time.Now().UTC()
-		err := errors.Join(s.EscalateServiceSLA(attempt, now), s.RunServiceRecurrences(attempt, now), s.SendServiceWatchEvents(attempt), s.SendServiceMentions(attempt), s.prunePresence(attempt, now))
+		err := errors.Join(s.EscalateServiceSLA(attempt, now), s.RunServiceRecurrences(attempt, now), s.SendServiceWatchEvents(attempt), s.SendServiceMentions(attempt), s.prunePresence(attempt, now), s.SyncTeamBookings(attempt))
 		cancel()
 		if err != nil && ctx.Err() == nil && s.Logger != nil {
 			s.Logger.Error("Service desk SLA escalation failed", "error", err)
